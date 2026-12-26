@@ -56,7 +56,7 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
     `;
     const res = parseExtractedText('bofa_checking.pdf', bofaChecking, false, 'local:pdf.js');
     expect(res.kind).toBe('bofa_statement');
-    expect(res.kindLabel).toBe('Bank of America Checking');
+    expect(res.kindLabel).toBe('BofA Checking');
     expect(res.transactions).toHaveLength(4);
     expect(res.transactions[0]).toMatchObject({
       date: '2026-10-08',
@@ -66,42 +66,126 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
       bucketId: 'food-dining',
     });
     expect(res.transactions[1].bucketId).toBe('subscriptions');
-    // Card bill payment on checking must be auto-unchecked as transfer to avoid double counting
-    expect(res.transactions[2]).toMatchObject({ bucketId: 'transfers', selected: false });
+    // Without Chase card statements tracked yet, Chase payment stays outgoing; with treatChasePaymentsAsTransfer it becomes transfer
+    expect(res.transactions[2]).toMatchObject({ direction: 'debit', selected: true });
     expect(res.transactions[3]).toMatchObject({
       direction: 'credit',
       bucketId: 'income-salary',
       selected: true,
     });
 
+    const withChaseTracked = parseExtractedText(
+      'bofa_checking.pdf',
+      bofaChecking,
+      false,
+      'local:pdf.js',
+      [],
+      { treatChasePaymentsAsTransfer: true },
+    );
+    expect(withChaseTracked.transactions[2]).toMatchObject({ bucketId: 'transfers', selected: false });
+
     const bofaCard = `
       Bank of America Customized Cash Rewards
-      Statement Closing Date 06/09/2026
-      Total Credit Line $12,000.00
+      Statement Closing Date 06/17/2026
+      New Balance Total $56.49
+      Total Credit Line $10,000.00
       Minimum Payment Due $35.00
       Payments and Other Credits
-      05/18  05/18  ONLINE PAYMENT THANK YOU  4412  9182  -450.00
+      06/12  06/12  ONLINE/MOBILE RECURRING FROM SAV 7854  8326  1753  −21.27
+      06/12  06/13  PAYMENT FROM CHK 7825 CONF#11y3918s9  3399  1753  −150.00
       Purchases and Adjustments
-      05/12  05/13  SQ *BLUE BOTTLE COFFEE BOSTON MA  7492  9182  6.50
-      05/14  05/15  DD *DOORDASH CHIPOTLE  8811  9182  22.40
+      05/24  05/25  RAO NHStateParks 888-232-2593 NH  3600  1753  16.00
+      05/27  05/28  AMAZON MKTPL*9O17Y8SF3 Amzn.com/billWA  4834  1753  133.43
+      06/05  06/05  AMAZON RETA* VG6YD9N23 WWW.AMAZON.COWA  2120  1753  7.15
+      06/15  06/16  OPENAI OPENAI.COM CA  8180  1753  21.25
     `;
     const cardRes = parseExtractedText('bofa_card.pdf', bofaCard, false, 'local:pdf.js');
-    expect(cardRes.kindLabel).toBe('Bank of America Credit Card');
-    expect(cardRes.transactions).toHaveLength(3);
-    expect(cardRes.transactions[0]).toMatchObject({ direction: 'credit', selected: false });
-    expect(cardRes.transactions[1]).toMatchObject({
-      direction: 'debit',
-      amount: 6.5,
-      bucketId: 'beverages-coffee',
-      selected: true,
+    expect(cardRes.accountHint).toMatchObject({
+      institution: 'Bank of America',
+      type: 'credit_card',
+      last4: '1753',
+      endingBalance: 56.49,
+      creditLimit: 10000,
+      statementCloseDay: 17,
     });
-    expect(cardRes.transactions[1].merchant).not.toContain('7492');
-    expect(cardRes.transactions[2]).toMatchObject({
-      direction: 'debit',
-      amount: 22.4,
-      bucketId: 'food-delivery',
-      selected: true,
+    expect(cardRes.transactions).toHaveLength(6);
+    // Unicode minus payments parsed as neutral credit transfers
+    expect(cardRes.transactions[0]).toMatchObject({ direction: 'credit', amount: 21.27, bucketId: 'transfers', selected: false });
+    expect(cardRes.transactions[1]).toMatchObject({ direction: 'credit', amount: 150, bucketId: 'transfers', selected: false });
+    expect(cardRes.transactions[2]).toMatchObject({ amount: 16, bucketId: 'entertainment', selected: true });
+    expect(cardRes.transactions[3]).toMatchObject({ amount: 133.43, bucketId: 'shopping', selected: true });
+    expect(cardRes.transactions[4]).toMatchObject({ amount: 7.15, bucketId: 'shopping', selected: true });
+    expect(cardRes.transactions[5]).toMatchObject({ amount: 21.25, bucketId: 'subscriptions', selected: true });
+  });
+
+  it('parses real BofA SafeBalance Checking and BofA Savings statements with occurrence-aware dedup', () => {
+    const bofaChecking = `
+      Your Adv SafeBalance Banking
+      BofA Rewards Preferred Plus
+      for May 9, 2026 to June 9, 2026
+      Ending balance on June 9, 2026 $2,128.82
+      Deposits and other additions
+      05/22/26  Berkshire Grey, DES:Expensify ID:R00UIRt0vUyM  2,856.73
+      05/22/26  BERKSHIRE GREY I DES:PAYROLL ID:659078462116KJV  1,931.65
+      05/28/26  IRS TREAS 310 DES: TAX REF ID:00918  2,798.00
+      Withdrawals and other subtractions
+      ATM and debit card subtractions
+      05/12/26  PMNT SENT 0511 RH BROKERAGE DEPOSIT ROBINHOOD.COMCA  -500.00
+      05/12/26  PMNT SENT 0511 RH BROKERAGE DEPOSIT ROBINHOOD.COMCA  -500.00
+      05/26/26  BKOFAMERICA ATM 05/23 #000002707 WITHDRWL QUINCY CVS STORE QUINCY MA  -100.00
+      06/05/26  PURCHASE 0604 APPLE.COM/BILL 866-712-7753 CA  -2.19
+      Other subtractions
+      05/12/26  KELLEY & RYAN DES:MUNICIPAL ID:000000008030250  -789.24
+      05/22/26  HONDA PMT DES:8005435636 ID:2WBABMXFL598P9X  -718.44
+      05/26/26  Online Banking transfer to SAV 7854 Confirmation# 827559851  -3,800.00
+      05/29/26  Robinhood Card DES:Payment ID: INDN:MOHAMMED IRFAN ALI  -25.00
+      06/05/26  Zelle payment to Osayd Conf# wpcnbutd8  -1,600.00
+    `;
+    const chkRes = parseExtractedText('bofa_chk.pdf', bofaChecking, false, 'local:pdf.js');
+    expect(chkRes.accountHint).toMatchObject({
+      type: 'checking',
+      endingBalance: 2128.82,
+      balanceAsOf: '2026-06-09',
     });
+    expect(chkRes.transactions[0]).toMatchObject({ direction: 'credit', amount: 2856.73, bucketId: 'income-other', selected: true });
+    expect(chkRes.transactions[1]).toMatchObject({ direction: 'credit', amount: 1931.65, bucketId: 'income-salary', selected: true });
+    expect(chkRes.transactions[2]).toMatchObject({ direction: 'credit', amount: 2798, bucketId: 'income-other', selected: true });
+    // Two identical $500 Robinhood deposits on same day must get distinct occurrence hashes!
+    expect(chkRes.transactions[3]).toMatchObject({ amount: 500, bucketId: 'investments', selected: true });
+    expect(chkRes.transactions[4]).toMatchObject({ amount: 500, bucketId: 'investments', selected: true });
+    expect(chkRes.transactions[3].importedHash).not.toBe(chkRes.transactions[4].importedHash);
+    // ATM at CVS Store must NOT be classified as Health!
+    expect(chkRes.transactions[5].bucketId).toBe('other');
+    expect(chkRes.transactions[6].bucketId).toBe('subscriptions');
+    expect(chkRes.transactions[7].bucketId).toBe('utilities');
+    expect(chkRes.transactions[8]).toMatchObject({ amount: 718.44, bucketId: 'loans-auto', selected: true });
+    expect(chkRes.transactions[9]).toMatchObject({ amount: 3800, bucketId: 'transfers', selected: false });
+    expect(chkRes.transactions[10]).toMatchObject({ amount: 25, bucketId: 'transfers', selected: false });
+    expect(chkRes.transactions[11]).toMatchObject({ amount: 1600, direction: 'debit', selected: true });
+
+    const bofaSavings = `
+      Account summary
+      Beginning balance on May 16, 2026 $1,203.38
+      Ending balance on June 16, 2026 $4,982.24
+      Annual Percentage Yield Earned this statement period: 0.04%.
+      Interest Paid Year To Date: $0.21.
+      Deposits and other additions
+      05/26/26  Online Banking transfer from CHK 7825 Confirmation# 827559851  3,800.00
+      06/16/26  Interest Earned  0.13
+      Withdrawals and other subtractions
+      Other subtractions
+      06/12/26  Online Scheduled Payment to ACCT# 1753 Confirmation# 2113090832  -21.27
+    `;
+    const savRes = parseExtractedText('bofa_sav.pdf', bofaSavings, false, 'local:pdf.js');
+    expect(savRes.accountHint).toMatchObject({
+      institution: 'Bank of America',
+      type: 'savings',
+      endingBalance: 4982.24,
+      balanceAsOf: '2026-06-16',
+    });
+    expect(savRes.transactions[0]).toMatchObject({ bucketId: 'transfers', selected: false });
+    expect(savRes.transactions[1]).toMatchObject({ direction: 'credit', amount: 0.13, bucketId: 'income-other', selected: true });
+    expect(savRes.transactions[2]).toMatchObject({ bucketId: 'transfers', selected: false });
   });
 
   it('handles PDF.js double-spaced BofA Deposits headers and Honda Finance Auto EMIs', () => {
@@ -155,7 +239,7 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
     expect(res.kind).toBe('bofa_statement');
     expect(res.warnings).toHaveLength(0);
     expect(res.transactions).toHaveLength(5);
-    expect(res.transactions[0].bucketId).toBe('transfers');
+    expect(res.transactions[0].bucketId).toBe('income-other');
     expect(res.transactions[1]).toMatchObject({ bucketId: 'income-salary', selected: true });
     // Robinhood Brokerage -> investments (auto-selected)
     expect(res.transactions[2]).toMatchObject({ amount: 500, bucketId: 'investments', selected: true });

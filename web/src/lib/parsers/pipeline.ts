@@ -1,23 +1,17 @@
 import type { MerchantRule, ServerOcrCapabilities } from '../types';
-import { parseBankStatementText } from './bankParsers';
+import { parseBankStatementText, type ParseOptions } from './bankParsers';
 import { extractFileText, type ExtractProgress } from './extractors';
 import { isLikelyInvestmentStatement, parseInvestmentStatementText } from './investmentParser';
 import { parsePaymentScreenshotText } from './paymentOcrParsers';
 import type { IngestResult } from './types';
 
-/**
- * Unified auto-detecting local ingestion pipeline.
- * Automatically identifies whether an uploaded file is:
- *  - Payment screenshot (Apple Pay, GPay, PhonePe, Paytm, UPI)
- *  - Investment PDF (CAMS/CAS, Zerodha, Groww, Robinhood, Fidelity, Schwab, Vanguard)
- *  - Bank statement PDF (SBI, ICICI, Bank of America, Chase, Generic)
- */
 export function parseExtractedText(
   filename: string,
   rawText: string,
   isImage: boolean,
   engine: string,
   customRules: MerchantRule[] = [],
+  parseOpts: ParseOptions = {},
 ): IngestResult {
   if (isImage) {
     const ocrRes = parsePaymentScreenshotText(rawText, customRules);
@@ -33,9 +27,6 @@ export function parseExtractedText(
     };
   }
 
-  // Auto-detect Investment PDFs without asking the user; if 0 holdings extract,
-  // fall through cleanly to bank statement parsing so bank statements mentioning
-  // brokerages (e.g. BofA transfers to Robinhood) are never dropped.
   if (isLikelyInvestmentStatement(rawText)) {
     const invRes = parseInvestmentStatementText(rawText);
     if (invRes.holdings.length > 0) {
@@ -51,7 +42,7 @@ export function parseExtractedText(
       };
     }
 
-    const fallbackBank = parseBankStatementText(rawText, customRules);
+    const fallbackBank = parseBankStatementText(rawText, customRules, parseOpts);
     if (fallbackBank.transactions.length > 0) {
       return {
         filename,
@@ -59,6 +50,7 @@ export function parseExtractedText(
         kindLabel: fallbackBank.kindLabel,
         engine,
         rawText,
+        accountHint: fallbackBank.accountHint,
         transactions: fallbackBank.transactions,
         holdings: [],
         warnings: [],
@@ -77,8 +69,7 @@ export function parseExtractedText(
     };
   }
 
-  // Otherwise parse as Bank / Credit Card statement PDF
-  const bankRes = parseBankStatementText(rawText, customRules);
+  const bankRes = parseBankStatementText(rawText, customRules, parseOpts);
   const warnings: string[] = [];
   if (bankRes.transactions.length === 0) {
     warnings.push(
@@ -91,6 +82,7 @@ export function parseExtractedText(
     kindLabel: bankRes.kindLabel,
     engine,
     rawText,
+    accountHint: bankRes.accountHint,
     transactions: bankRes.transactions,
     holdings: [],
     warnings,
@@ -104,6 +96,7 @@ export async function ingestFile(
     serverOcr: ServerOcrCapabilities;
     preferServerFallback: boolean;
     forceServer?: boolean;
+    parseOpts?: ParseOptions;
     onProgress?: (p: ExtractProgress) => void;
   },
 ): Promise<IngestResult> {
@@ -118,5 +111,5 @@ export async function ingestFile(
     onProgress: opts.onProgress,
   });
 
-  return parseExtractedText(file.name, text, isImage, engine, opts.customRules);
+  return parseExtractedText(file.name, text, isImage, engine, opts.customRules, opts.parseOpts);
 }

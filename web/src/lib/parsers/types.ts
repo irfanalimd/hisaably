@@ -1,10 +1,11 @@
-import type { AssetClass, Currency } from '../types';
+import type { AccountType, AssetClass, Currency } from '../types';
 
 export type DetectedDocumentKind =
   | 'sbi_statement'
   | 'icici_statement'
   | 'bofa_statement'
   | 'chase_statement'
+  | 'robinhood_card_statement'
   | 'generic_bank_statement'
   | 'apple_pay_screenshot'
   | 'gpay_screenshot'
@@ -13,6 +14,19 @@ export type DetectedDocumentKind =
   | 'upi_screenshot'
   | 'investment_statement'
   | 'unknown';
+
+export interface DetectedAccountHint {
+  institution: string;
+  suggestedName: string;
+  type: AccountType;
+  last4?: string;
+  currency: Currency;
+  endingBalance?: number;
+  balanceAsOf?: string;
+  creditLimit?: number;
+  statementCloseDay?: number;
+  fingerprint: string;
+}
 
 export interface ParsedTransactionDraft {
   date: string; // YYYY-MM-DD
@@ -23,11 +37,13 @@ export interface ParsedTransactionDraft {
   bucketId: string;
   isSubscription: boolean;
   source: string;
+  accountId?: string;
   account?: string;
   note?: string;
   confidence: number; // 0..1
   importedHash: string;
   selected: boolean;
+  alreadyImported?: boolean;
 }
 
 export interface ParsedHoldingDraft {
@@ -50,6 +66,7 @@ export interface IngestResult {
   kindLabel: string;
   engine: string;
   rawText: string;
+  accountHint?: DetectedAccountHint;
   transactions: ParsedTransactionDraft[];
   holdings: ParsedHoldingDraft[];
   warnings: string[];

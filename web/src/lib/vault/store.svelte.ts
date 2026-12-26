@@ -12,6 +12,8 @@ import {
   wrapDek,
 } from '../crypto/e2ee';
 import type {
+  Account,
+  AccountType,
   AuthStatusResponse,
   Bucket,
   GitSyncStatus,
@@ -26,11 +28,15 @@ import type {
   WindowMode,
 } from '../types';
 import {
+  ATM_WITHDRAWAL_RE,
+  buildImportHash,
   CARD_BILL_PAYOFF_RE,
   classifyMerchant,
   EARNINGS_SIGNAL_RE,
+  INTERNAL_TRANSFER_RE,
   INVESTMENT_CONTRIBUTION_RE,
 } from '../parsers/categorizer';
+import type { DetectedAccountHint } from '../parsers/types';
 import { convertCurrency, summarizeNetWorth, toISODate } from './analytics';
 import { createEmptyVault, DEFAULT_MERCHANT_RULES } from './defaults';
 
@@ -156,6 +162,7 @@ class VaultStore {
   // Active UI controls
   activeModule = $state<string>('overview');
   windowMode = $state<WindowMode>('30d');
+  selectedAccountId = $state<string>('all'); // 'all' | 'group:credit_card' | 'group:bank' | Account.id
   quickAddOpen = $state(false);
 
   // One-time recovery key banner shown immediately after registration/rotation
@@ -426,30 +433,34 @@ class VaultStore {
     const transactions = (raw.transactions ?? []).map((tx) => {
       const hay = `${tx.merchant} ${tx.note ?? ''}`;
 
-      // 0. Heal inbound Payroll / Direct Deposit / Tax Refunds that were wrongly parsed as debit
-      //    due to PDF.js double-spacing in "Deposits  and  other  additions"!
+      // 0a. Heal inbound Payroll / Expensify / Direct Deposit / Tax Refunds wrongly parsed as debit
       if (
-        /\b(des:payroll|direct deposit|des:expense|irs treas.*tax ref|zelle payment from)\b/i.test(hay) &&
+        /\b(des:payroll|direct deposit|des:expensify|expensify|des:expense|irs treas.*tax ref|interest earned)\b/i.test(
+          hay,
+        ) &&
         (tx.bucketId === 'other' || tx.bucketId === 'transfers' || tx.direction === 'debit')
       ) {
-        const isZelle = /\bzelle payment from\b/i.test(hay);
         const isSalary = /\b(payroll|salary|paycheck|direct deposit)\b/i.test(hay);
         return {
           ...tx,
           direction: 'credit' as const,
-          bucketId: isZelle ? 'transfers' : isSalary ? 'income-salary' : 'income-other',
+          bucketId: isSalary ? 'income-salary' : 'income-other',
         };
       }
 
-      // 1. Credit card bill payoffs stuck in Other -> transfers (prevents double-counting)
-      if (
-        (tx.bucketId === 'other' || tx.bucketId === 'shopping') &&
-        CARD_BILL_PAYOFF_RE.test(hay)
-      ) {
-        return { ...tx, bucketId: 'transfers' };
+      // 0b. Heal BofA ATM cash withdrawals wrongly matched as CVS Health
+      if (ATM_WITHDRAWAL_RE.test(hay) && tx.bucketId === 'health') {
+        return { ...tx, bucketId: 'other' };
       }
 
-      // 2. Brokerage funding (e.g. Rh Brokerag, Fidelity) stuck in transfers/other -> investments
+      // 1. Internal bank-to-bank transfers & own card bill payoffs -> transfers
+      if (INTERNAL_TRANSFER_RE.test(hay) || CARD_BILL_PAYOFF_RE.test(hay)) {
+        if (tx.bucketId !== 'transfers') {
+          return { ...tx, bucketId: 'transfers' };
+        }
+      }
+
+      // 2. Brokerage funding (e.g. Rh Brokerage, Fidelity) -> investments
       if (
         tx.direction === 'debit' &&
         (tx.bucketId === 'transfers' || tx.bucketId === 'other') &&
@@ -459,9 +470,9 @@ class VaultStore {
         return { ...tx, bucketId: 'investments' };
       }
 
-      // 3. Auto loans / Honda Finance / Mortgage EMIs stuck in other -> Loans & EMIs
+      // 3. Auto loans / Honda PMT / Honda Finance / Mortgage EMIs -> Loans & EMIs
       if (tx.direction === 'debit' && tx.bucketId === 'other') {
-        if (/\b(honda fin|american honda|toyota financial|chase auto|ally auto|auto loan|car loan)\b/i.test(hay)) {
+        if (/\b(honda pmt|honda fin|american honda|toyota financial|chase auto|ally auto|auto loan|car loan)\b/i.test(hay)) {
           return { ...tx, bucketId: 'loans-auto' };
         }
         if (/\b(mortgage|home loan|rocket mortgage|mr cooper|pennymac)\b/i.test(hay)) {
@@ -481,12 +492,105 @@ class VaultStore {
       return tx;
     });
 
+    // Lossless migration to first-class Account entities (schemaVersion 2)
+    const now = new Date().toISOString();
+    const accounts: Account[] = [...(raw.accounts ?? [])];
+    const ACCOUNT_COLORS: Record<AccountType, string> = {
+      credit_card: '#3B82F6',
+      checking: '#10B981',
+      savings: '#0EA5E9',
+      loan: '#F59E0B',
+      brokerage: '#8B5CF6',
+      wallet: '#F97316',
+    };
+
+    const ensureAccountForSource = (src: string, currency: 'INR' | 'USD'): string | undefined => {
+      const s = (src || '').trim();
+      if (!s || s.toLowerCase() === 'manual') return undefined;
+      const lower = s.toLowerCase();
+      const existing = accounts.find(
+        (a) => a.aliases?.some((al) => al.toLowerCase() === lower) || a.name.toLowerCase() === lower,
+      );
+      if (existing) return existing.id;
+
+      let institution = 'Bank';
+      let type: AccountType = 'checking';
+      let name = s.replace(/\s*PDF$/i, '').trim();
+
+      if (lower.includes('bofa')) {
+        institution = 'Bank of America';
+        type = lower.includes('card') ? 'credit_card' : lower.includes('sav') ? 'savings' : 'checking';
+        name =
+          type === 'credit_card'
+            ? 'BofA Credit Card'
+            : type === 'savings'
+              ? 'BofA Savings'
+              : 'BofA Checking';
+      } else if (lower.includes('chase')) {
+        institution = 'Chase';
+        type = lower.includes('card') || lower.includes('sapphire') || lower.includes('freedom') ? 'credit_card' : 'checking';
+        name = type === 'credit_card' ? 'Chase Credit Card' : 'Chase Checking';
+      } else if (lower.includes('robinhood')) {
+        institution = 'Robinhood';
+        type = 'credit_card';
+        name = 'Robinhood Gold Card';
+      } else if (lower.includes('sbi')) {
+        institution = 'SBI';
+        type = lower.includes('card') ? 'credit_card' : 'savings';
+        name = type === 'credit_card' ? 'SBI Credit Card' : 'SBI Savings';
+      } else if (lower.includes('icici')) {
+        institution = 'ICICI Bank';
+        type = lower.includes('card') ? 'credit_card' : 'savings';
+        name = type === 'credit_card' ? 'ICICI Credit Card' : 'ICICI Savings';
+      } else if (/\b(gpay|phonepe|paytm|upi|apple pay)\b/i.test(lower)) {
+        institution = name;
+        type = 'wallet';
+      } else if (/\b(card|amex|discover|citi|capital one)\b/i.test(lower)) {
+        institution = name;
+        type = 'credit_card';
+      }
+
+      const byInstType = accounts.find(
+        (a) =>
+          a.institution.toLowerCase() === institution.toLowerCase() &&
+          a.type === type &&
+          a.currency === currency,
+      );
+      if (byInstType) {
+        byInstType.aliases = Array.from(new Set([...(byInstType.aliases ?? []), s]));
+        return byInstType.id;
+      }
+
+      const id = `acc-${institution.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${type}-${currency.toLowerCase()}`;
+      accounts.push({
+        id,
+        name,
+        institution,
+        type,
+        currency,
+        color: ACCOUNT_COLORS[type],
+        aliases: [s],
+        includeInNetWorth: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      return id;
+    };
+
+    const linkedTransactions = transactions.map((tx) => {
+      if (tx.accountId && accounts.some((a) => a.id === tx.accountId)) return tx;
+      const inferredId = ensureAccountForSource(tx.source, tx.currency);
+      return inferredId ? { ...tx, accountId: inferredId } : tx;
+    });
+
     return {
       ...base,
       ...raw,
+      schemaVersion: 2,
       preferences: { ...base.preferences, ...(raw.preferences ?? {}) },
+      accounts,
       buckets,
-      transactions,
+      transactions: linkedTransactions,
       subscriptions: raw.subscriptions ?? [],
       holdings: raw.holdings ?? [],
       netWorthAccounts: raw.netWorthAccounts ?? [],
@@ -597,25 +701,224 @@ class VaultStore {
     }
   }
 
+  // --- Bulletproof Deduplication & Account Helpers ---
+
+  /**
+   * Builds a set of all canonical fingerprints already stored in the vault,
+   * supporting BOTH occurrence-indexed hashes (`...#2`) and legacy unindexed hashes.
+   */
+  buildExistingTxFingerprints(): Set<string> {
+    const keys = new Set<string>();
+    const occCounts = new Map<string, number>();
+
+    for (const t of this.vault.transactions) {
+      if (t.importedHash) keys.add(t.importedHash);
+      const base = buildImportHash(t.date, t.amount, t.currency, t.merchant, t.direction, 1);
+      const occ = (occCounts.get(base) ?? 0) + 1;
+      occCounts.set(base, occ);
+      keys.add(buildImportHash(t.date, t.amount, t.currency, t.merchant, t.direction, occ));
+      // Also match legacy hashes saved without direction (pre-PR#7)
+      const legacyBase = `${t.date}|${t.amount.toFixed(2)}|${t.currency}|${t.merchant
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '')
+        .slice(0, 28)}`;
+      keys.add(legacyBase);
+    }
+    return keys;
+  }
+
+  isDraftAlreadyImported(
+    draft: Pick<Transaction, 'date' | 'amount' | 'currency' | 'merchant' | 'direction' | 'importedHash'>,
+    existingKeys = this.buildExistingTxFingerprints(),
+  ): boolean {
+    if (draft.importedHash && existingKeys.has(draft.importedHash)) return true;
+    const base = buildImportHash(
+      draft.date,
+      draft.amount,
+      draft.currency,
+      draft.merchant,
+      draft.direction,
+      1,
+    );
+    if (!draft.importedHash?.includes('#') && existingKeys.has(base)) return true;
+    return false;
+  }
+
+  hasAccountForInstitution(institution: string, type?: AccountType): boolean {
+    const needle = institution.toLowerCase();
+    return this.vault.accounts.some(
+      (a) =>
+        !a.archived &&
+        a.institution.toLowerCase().includes(needle) &&
+        (!type || a.type === type),
+    );
+  }
+
+  findMatchingAccount(hint: DetectedAccountHint): Account | undefined {
+    const accounts = this.vault.accounts;
+    if (hint.last4) {
+      const exact = accounts.find(
+        (a) =>
+          a.last4 === hint.last4 &&
+          a.type === hint.type &&
+          a.institution.toLowerCase() === hint.institution.toLowerCase(),
+      );
+      if (exact) return exact;
+    }
+    const byFp = accounts.find((a) => a.aliases?.includes(hint.fingerprint));
+    if (byFp) return byFp;
+    return accounts.find(
+      (a) =>
+        a.institution.toLowerCase() === hint.institution.toLowerCase() &&
+        a.type === hint.type &&
+        a.currency === hint.currency &&
+        (!a.last4 || !hint.last4),
+    );
+  }
+
+  upsertAccountFromHint(hint: DetectedAccountHint, updateBalance = true): Account {
+    const existing = this.findMatchingAccount(hint);
+    const now = new Date().toISOString();
+
+    if (existing) {
+      this.mutate((v) => {
+        const target = v.accounts.find((a) => a.id === existing.id);
+        if (!target) return;
+        if (hint.last4 && !target.last4) {
+          target.last4 = hint.last4;
+          if (!target.name.includes(hint.last4)) {
+            target.name = `${target.name} ···${hint.last4}`;
+          }
+        }
+        if (hint.creditLimit && !target.creditLimit) target.creditLimit = hint.creditLimit;
+        if (hint.statementCloseDay && !target.statementCloseDay) {
+          target.statementCloseDay = hint.statementCloseDay;
+        }
+        if (
+          updateBalance &&
+          typeof hint.endingBalance === 'number' &&
+          (!target.balanceAsOf || !hint.balanceAsOf || hint.balanceAsOf >= target.balanceAsOf)
+        ) {
+          target.currentBalance = hint.endingBalance;
+          if (hint.balanceAsOf) target.balanceAsOf = hint.balanceAsOf;
+        }
+        target.aliases = Array.from(new Set([...(target.aliases ?? []), hint.fingerprint]));
+        target.updatedAt = now;
+      });
+      return this.vault.accounts.find((a) => a.id === existing.id)!;
+    }
+
+    const palette: Record<AccountType, string> = {
+      credit_card: '#3B82F6',
+      checking: '#10B981',
+      savings: '#0EA5E9',
+      loan: '#F59E0B',
+      brokerage: '#8B5CF6',
+      wallet: '#F97316',
+    };
+    const created: Account = {
+      id: crypto.randomUUID(),
+      name: hint.suggestedName,
+      institution: hint.institution,
+      type: hint.type,
+      last4: hint.last4,
+      currency: hint.currency,
+      color: palette[hint.type],
+      currentBalance: updateBalance ? hint.endingBalance : undefined,
+      balanceAsOf: updateBalance ? hint.balanceAsOf : undefined,
+      creditLimit: hint.creditLimit,
+      statementCloseDay: hint.statementCloseDay,
+      aliases: [hint.fingerprint],
+      includeInNetWorth: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.mutate((v) => {
+      v.accounts.push(created);
+    });
+    return created;
+  }
+
+  upsertAccount(acc: Omit<Account, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }): string {
+    const now = new Date().toISOString();
+    let finalId = acc.id ?? crypto.randomUUID();
+    this.mutate((v) => {
+      if (acc.id) {
+        const idx = v.accounts.findIndex((a) => a.id === acc.id);
+        if (idx >= 0) {
+          v.accounts[idx] = { ...v.accounts[idx], ...acc, id: acc.id, updatedAt: now };
+          return;
+        }
+      }
+      v.accounts.push({ ...acc, id: finalId, createdAt: now, updatedAt: now });
+    });
+    this.recordNetWorthSnapshot();
+    return finalId;
+  }
+
+  mergeAccounts(fromId: string, toId: string) {
+    if (fromId === toId) return;
+    this.mutate((v) => {
+      const src = v.accounts.find((a) => a.id === fromId);
+      const dst = v.accounts.find((a) => a.id === toId);
+      if (!src || !dst) return;
+      for (const tx of v.transactions) {
+        if (tx.accountId === fromId) tx.accountId = toId;
+      }
+      dst.aliases = Array.from(new Set([...(dst.aliases ?? []), ...(src.aliases ?? []), src.name]));
+      v.accounts = v.accounts.filter((a) => a.id !== fromId);
+    });
+  }
+
+  deleteAccount(id: string) {
+    this.mutate((v) => {
+      for (const tx of v.transactions) {
+        if (tx.accountId === id) tx.accountId = undefined;
+      }
+      v.accounts = v.accounts.filter((a) => a.id !== id);
+    });
+    if (this.selectedAccountId === id) this.selectedAccountId = 'all';
+    this.recordNetWorthSnapshot();
+  }
+
   // --- Domain Helpers ---
 
   addTransactions(items: Omit<Transaction, 'id' | 'createdAt'>[]) {
-    const existingHashes = new Set(
-      this.vault.transactions.map((t) => t.importedHash).filter(Boolean),
-    );
+    const existingKeys = this.buildExistingTxFingerprints();
     let added = 0;
+    let skipped = 0;
 
     this.mutate((v) => {
       const now = new Date().toISOString();
       for (const item of items) {
-        if (item.importedHash && existingHashes.has(item.importedHash)) continue;
+        const hash =
+          item.importedHash ||
+          buildImportHash(item.date, item.amount, item.currency, item.merchant, item.direction, 1);
+
+        if (existingKeys.has(hash)) {
+          skipped++;
+          continue;
+        }
+        // Also prevent duplicate against legacy un-directioned hash when occurrence is 1
+        if (!hash.includes('#')) {
+          const legacyKey = `${item.date}|${item.amount.toFixed(2)}|${item.currency}|${item.merchant
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, '')
+            .slice(0, 28)}`;
+          if (existingKeys.has(legacyKey)) {
+            skipped++;
+            continue;
+          }
+        }
+
         const id = crypto.randomUUID();
         v.transactions.unshift({
           ...item,
+          importedHash: hash,
           id,
           createdAt: now,
         });
-        if (item.importedHash) existingHashes.add(item.importedHash);
+        existingKeys.add(hash);
         added++;
 
         // Auto-sync into subscription bucket if marked as subscription
@@ -642,7 +945,7 @@ class VaultStore {
       v.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     });
 
-    return added;
+    return { added, skipped };
   }
 
   /**
