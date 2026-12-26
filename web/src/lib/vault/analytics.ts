@@ -975,3 +975,285 @@ export function buildInstitutionEcosystem(
     return scoreB - scoreA;
   });
 }
+
+/**
+ * Returns the immediately preceding window of identical day-length for clean period-over-period deltas.
+ */
+export function resolvePreviousDateRange(range: DateRange): DateRange {
+  const start = parseISODate(range.start);
+  const prevEnd = new Date(start);
+  prevEnd.setDate(prevEnd.getDate() - 1);
+  const prevStart = new Date(prevEnd);
+  prevStart.setDate(prevStart.getDate() - Math.max(0, range.days - 1));
+  return {
+    start: toISODate(prevStart),
+    end: toISODate(prevEnd),
+    label: `Prior ${range.days}d`,
+    days: range.days,
+  };
+}
+
+export interface PeriodDeltaSummary {
+  current: CashflowSummary;
+  previous: CashflowSummary;
+  earnedDeltaPct: number | null;
+  spentDeltaPct: number | null;
+  savingsRateDeltaPts: number | null;
+  hasPreviousData: boolean;
+}
+
+export function buildPeriodDelta(
+  allTransactions: Transaction[],
+  buckets: Bucket[],
+  range: DateRange,
+  prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+): PeriodDeltaSummary {
+  const prevRange = resolvePreviousDateRange(range);
+  const currTxs = filterTransactionsInRange(allTransactions, range);
+  const prevTxs = filterTransactionsInRange(allTransactions, prevRange);
+  const current = buildCashflowSummary(currTxs, buckets, prefs);
+  const previous = buildCashflowSummary(prevTxs, buckets, prefs);
+
+  const pct = (c: number, p: number): number | null => {
+    if (p <= 0) return null;
+    return ((c - p) / p) * 100;
+  };
+
+  return {
+    current,
+    previous,
+    earnedDeltaPct: pct(current.earned, previous.earned),
+    spentDeltaPct: pct(current.spent, previous.spent),
+    savingsRateDeltaPts:
+      current.savingsRate !== null && previous.savingsRate !== null
+        ? current.savingsRate - previous.savingsRate
+        : null,
+    hasPreviousData: previous.earned > 0 || previous.spent > 0,
+  };
+}
+
+export interface TopMerchantItem {
+  merchant: string;
+  total: number;
+  count: number;
+  share: number;
+  bucketId: string;
+  bucketColor: string;
+}
+
+export function buildTopMerchants(
+  transactions: Transaction[],
+  buckets: Bucket[],
+  prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+  limit = 8,
+): TopMerchantItem[] {
+  const bucketMap = new Map(buckets.map((b) => [b.id, b]));
+  const map = new Map<
+    string,
+    { merchant: string; total: number; count: number; bucketId: string; bucketColor: string }
+  >();
+
+  for (const t of transactions) {
+    const role = classifyCashflowRole(t, bucketMap);
+    if (role !== 'spend' && role !== 'refund') continue;
+    const rawVal = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    const val = role === 'refund' ? -rawVal : rawVal;
+
+    // Strip "Refund: " prefix so refunds net against the merchant cleanly
+    const canonicalName = t.merchant.replace(/^refund:\s*/i, '').trim() || t.merchant;
+    const key = canonicalName.toLowerCase();
+    const rootId = resolveRootBucketId(t.bucketId, bucketMap);
+    const color = bucketMap.get(rootId)?.color ?? '#71717A';
+
+    const prev = map.get(key) ?? {
+      merchant: canonicalName,
+      total: 0,
+      count: 0,
+      bucketId: rootId,
+      bucketColor: color,
+    };
+    prev.total += val;
+    if (role === 'spend') prev.count += 1;
+    map.set(key, prev);
+  }
+
+  const positive = Array.from(map.values()).filter((m) => m.total > 0);
+  const grand = positive.reduce((s, m) => s + m.total, 0);
+  return positive
+    .sort((a, b) => b.total - a.total)
+    .slice(0, limit)
+    .map((m) => ({
+      ...m,
+      share: grand > 0 ? (m.total / grand) * 100 : 0,
+    }));
+}
+
+export interface BudgetPacingItem {
+  bucket: Bucket;
+  spent: number;
+  budget: number;
+  usedPct: number;
+  pacePct: number; // % of current billing period elapsed
+  remaining: number;
+  status: 'on_track' | 'watch' | 'over';
+}
+
+export function buildBudgetPacing(
+  transactions: Transaction[],
+  buckets: Bucket[],
+  range: DateRange,
+  prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+  now = new Date(),
+): { items: BudgetPacingItem[]; totalBudget: number; totalSpentInBudgeted: number; pacePct: number } {
+  const breakdown = buildBucketBreakdown(transactions, buckets, prefs);
+  const spentByRoot = new Map(breakdown.map((b) => [b.bucket.id, b.total]));
+
+  // Prorate monthly budgets cleanly for the active window (exact 1.0x for ~30d / cycle)
+  const scale = range.days >= 27 && range.days <= 32 ? 1 : range.days / 30;
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const pacePct = Math.min(100, Math.max(4, (now.getDate() / daysInMonth) * 100));
+
+  const items: BudgetPacingItem[] = [];
+  let totalBudget = 0;
+  let totalSpentInBudgeted = 0;
+
+  for (const b of buckets) {
+    if (b.parentId || !b.monthlyBudget || b.monthlyBudget <= 0) continue;
+    const baseBudget = convertCurrency(
+      b.monthlyBudget,
+      b.budgetCurrency ?? prefs.displayCurrency,
+      prefs.displayCurrency,
+      prefs.usdToInrRate,
+    );
+    const budget = baseBudget * scale;
+    const spent = spentByRoot.get(b.id) ?? 0;
+    const usedPct = budget > 0 ? (spent / budget) * 100 : 0;
+    const status: BudgetPacingItem['status'] =
+      usedPct > 100 ? 'over' : usedPct > pacePct + 12 ? 'watch' : 'on_track';
+
+    totalBudget += budget;
+    totalSpentInBudgeted += spent;
+    items.push({
+      bucket: b,
+      spent,
+      budget,
+      usedPct,
+      pacePct,
+      remaining: budget - spent,
+      status,
+    });
+  }
+
+  items.sort((a, b) => b.usedPct - a.usedPct);
+  return { items, totalBudget, totalSpentInBudgeted, pacePct };
+}
+
+export interface SmartInsight {
+  id: string;
+  tone: 'positive' | 'warning' | 'neutral';
+  label: string;
+  detail: string;
+  action?: {
+    module: string;
+    filterBucket?: string;
+    searchQuery?: string;
+    openBudgets?: boolean;
+  };
+}
+
+export function buildSmartInsights(
+  allAccountTransactions: Transaction[],
+  buckets: Bucket[],
+  subscriptions: SubscriptionItem[],
+  range: DateRange,
+  prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+  now = new Date(),
+): SmartInsight[] {
+  const insights: SmartInsight[] = [];
+  const currTxs = filterTransactionsInRange(allAccountTransactions, range);
+  const prevRange = resolvePreviousDateRange(range);
+  const prevTxs = filterTransactionsInRange(allAccountTransactions, prevRange);
+  const bucketMap = new Map(buckets.map((b) => [b.id, b]));
+  const cur = prefs.displayCurrency;
+
+  // 1. Uncategorized items waiting in "Other"
+  const otherCount = currTxs.filter(
+    (t) => t.direction === 'debit' && resolveRootBucketId(t.bucketId, bucketMap) === 'other',
+  ).length;
+  if (otherCount > 0) {
+    insights.push({
+      id: 'triage-other',
+      tone: 'warning',
+      label: `${otherCount} uncategorized`,
+      detail: `Review "Other" items to sharpen charts`,
+      action: { module: 'expenses', filterBucket: 'other' },
+    });
+  }
+
+  // 2. Budget pacing alert (if any budgeted category is over or ahead of pace)
+  const pacing = buildBudgetPacing(currTxs, buckets, range, prefs, now);
+  const topAlert = pacing.items.find((p) => p.status === 'over' || p.status === 'watch');
+  if (topAlert) {
+    insights.push({
+      id: `budget-${topAlert.bucket.id}`,
+      tone: topAlert.status === 'over' ? 'warning' : 'neutral',
+      label:
+        topAlert.status === 'over'
+          ? `${topAlert.bucket.name} over by ${formatMoney(Math.abs(topAlert.remaining), cur)}`
+          : `${topAlert.bucket.name} at ${topAlert.usedPct.toFixed(0)}% of target`,
+      detail: `${formatMoney(topAlert.spent, cur)} / ${formatMoney(topAlert.budget, cur)}`,
+      action: { module: 'expenses', filterBucket: topAlert.bucket.id },
+    });
+  }
+
+  // 3. Biggest spending category mover vs previous period
+  if (prevTxs.length > 0 && currTxs.length > 0) {
+    const currBreak = buildBucketBreakdown(currTxs, buckets, prefs);
+    const prevBreak = buildBucketBreakdown(prevTxs, buckets, prefs);
+    const prevMap = new Map(prevBreak.map((b) => [b.bucket.id, b.total]));
+
+    let bestMover: { name: string; id: string; delta: number } | null = null;
+    for (const item of currBreak) {
+      const prevAmt = prevMap.get(item.bucket.id) ?? 0;
+      const delta = item.total - prevAmt;
+      if (Math.abs(delta) >= 50 && (!bestMover || Math.abs(delta) > Math.abs(bestMover.delta))) {
+        bestMover = { name: item.bucket.name, id: item.bucket.id, delta };
+      }
+    }
+    if (bestMover) {
+      const up = bestMover.delta > 0;
+      insights.push({
+        id: `mover-${bestMover.id}`,
+        tone: up ? 'neutral' : 'positive',
+        label: `${bestMover.name} ${up ? '↑' : '↓'} ${formatMoney(Math.abs(bestMover.delta), cur)}`,
+        detail: `vs ${prevRange.label.toLowerCase()}`,
+        action: { module: 'expenses', filterBucket: bestMover.id },
+      });
+    }
+  }
+
+  // 4. Upcoming bill due within 7 days
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dueSoon = subscriptions
+    .filter((s) => s.active)
+    .map((s) => {
+      const dt = parseISODate(s.nextBillDate);
+      const diff = Math.round((dt.getTime() - today.getTime()) / 86_400_000);
+      return { sub: s, diff };
+    })
+    .filter((x) => x.diff >= 0 && x.diff <= 7)
+    .sort((a, b) => a.diff - b.diff);
+
+  if (dueSoon.length > 0) {
+    const next = dueSoon[0];
+    insights.push({
+      id: `due-${next.sub.id}`,
+      tone: 'neutral',
+      label: `${next.sub.name} ${next.diff === 0 ? 'due today' : `in ${next.diff}d`}`,
+      detail: formatMoney(next.sub.amount, next.sub.currency),
+      action: { module: 'subscriptions' },
+    });
+  }
+
+  return insights.slice(0, 3);
+}

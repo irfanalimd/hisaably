@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest';
 import type { Account, Transaction } from '../types';
 import {
   buildBucketBreakdown,
+  buildBudgetPacing,
   buildCashflowSeries,
   buildCashflowSummary,
   buildInstitutionEcosystem,
+  buildPeriodDelta,
+  buildSmartInsights,
   buildSpendStructure,
+  buildTopMerchants,
   filterTransactionsByAccount,
   matchTransactionBucket,
   resolveDateRange,
+  resolvePreviousDateRange,
 } from './analytics';
 import { DEFAULT_BUCKETS } from './defaults';
 
@@ -282,5 +287,94 @@ describe('Hierarchical Categories, Cross-Tagging & Non-Overlapping Charts', () =
     const rhFiltered = filterTransactionsByAccount(txs, 'inst:Robinhood', accounts);
     expect(rhFiltered).toHaveLength(1);
     expect(rhFiltered[0].merchant).toBe('Delta Airlines');
+  });
+
+  it('computes period-over-period deltas, top merchants (net of refunds), budget pacing, and smart insights', () => {
+    const prefs = { displayCurrency: 'USD' as const, usdToInrRate: 85.5 };
+    const range = resolveDateRange('30d', { billingCycleStartDay: 1, customRollingDays: 30 }, new Date(2026, 11, 26));
+    const prevRange = resolvePreviousDateRange(range);
+    expect(prevRange.days).toBe(30);
+    expect(prevRange.end < range.start).toBe(true);
+
+    const budgetedBuckets = buckets.map((b) =>
+      b.id === 'food' ? { ...b, monthlyBudget: 100, budgetCurrency: 'USD' as const } : b,
+    );
+
+    const txs: Transaction[] = [
+      // Current 30d window
+      {
+        id: 'c1',
+        date: '2026-12-10',
+        merchant: 'Amazon',
+        amount: 200,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'shopping',
+        source: 'Robinhood Gold Card CSV',
+        createdAt: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'c2',
+        date: '2026-12-12',
+        merchant: 'Refund: Amazon',
+        amount: 50,
+        currency: 'USD',
+        direction: 'credit',
+        bucketId: 'shopping',
+        source: 'Robinhood Gold Card CSV',
+        createdAt: '2026-12-12T00:00:00Z',
+      },
+      {
+        id: 'c3',
+        date: '2026-12-15',
+        merchant: 'Halal Eatz',
+        amount: 140,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'food-dining',
+        source: 'Robinhood Gold Card CSV',
+        createdAt: '2026-12-15T00:00:00Z',
+      },
+      {
+        id: 'c4',
+        date: '2026-12-18',
+        merchant: 'USPS',
+        amount: 25,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'other',
+        source: 'Robinhood Gold Card CSV',
+        createdAt: '2026-12-18T00:00:00Z',
+      },
+      // Previous 30d window
+      {
+        id: 'p1',
+        date: '2026-11-10',
+        merchant: 'Amazon',
+        amount: 400,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'shopping',
+        source: 'Robinhood Gold Card CSV',
+        createdAt: '2026-11-10T00:00:00Z',
+      },
+    ];
+
+    const delta = buildPeriodDelta(txs, budgetedBuckets, range, prefs);
+    // Current spend = (200-50) + 140 + 25 = 315; prev = 400 -> -21.25%
+    expect(delta.current.spent).toBeCloseTo(315, 2);
+    expect(delta.previous.spent).toBeCloseTo(400, 2);
+    expect(delta.spentDeltaPct!).toBeCloseTo(-21.25, 1);
+
+    const currTxs = txs.filter((t) => t.date >= range.start);
+    const merchants = buildTopMerchants(currTxs, budgetedBuckets, prefs);
+    expect(merchants[0]).toMatchObject({ merchant: 'Amazon', total: 150, count: 1 });
+
+    const pacing = buildBudgetPacing(currTxs, budgetedBuckets, range, prefs, new Date(2026, 11, 26));
+    expect(pacing.items[0]).toMatchObject({ status: 'over', spent: 140, budget: 100 });
+
+    const ins = buildSmartInsights(txs, budgetedBuckets, [], range, prefs, new Date(2026, 11, 26));
+    expect(ins.some((i) => i.id === 'triage-other')).toBe(true);
+    expect(ins.some((i) => i.id === 'budget-food')).toBe(true);
   });
 });

@@ -20,10 +20,15 @@
   const prefs = $derived(vaultStore.vault.preferences);
   const currency = $derived(prefs.displayCurrency);
 
-  let query = $state('');
-  let selectedBucket = $state<string>('all');
+  let query = $state(vaultStore.expenseSearchQuery);
+  let selectedBucket = $state<string>(vaultStore.expenseFilterBucket);
   let scope = $state<'window' | 'all'>('window');
   let managerOpen = $state(false);
+
+  $effect(() => {
+    vaultStore.expenseSearchQuery = query;
+    vaultStore.expenseFilterBucket = selectedBucket;
+  });
 
   // Single-row swift category/cross-tag picker
   let pickerOpen = $state(false);
