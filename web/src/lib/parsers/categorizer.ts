@@ -9,6 +9,11 @@ export function classifyMerchant(
   const haystack = `${merchant} ${note}`.toLowerCase().trim();
   const rules = [...customRules, ...DEFAULT_MERCHANT_RULES];
 
+  // Explicit P2P / bank transfer / payroll prefixes take priority over loose substrings
+  if (/\b(zelle payment|online banking transfer|wire transfer|des:payroll|tax ref|self transfer|cc payment|autopay payment thank you)\b/i.test(haystack)) {
+    return { bucketId: 'transfers', isSubscription: false };
+  }
+
   for (const rule of rules) {
     if (!rule.pattern) continue;
     if (haystack.includes(rule.pattern.toLowerCase())) {
