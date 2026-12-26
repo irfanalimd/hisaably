@@ -110,8 +110,36 @@ export function detectBankKind(text: string): {
     };
   }
   if (
+    headLower.includes('jpmorgan chase') ||
+    headLower.includes('chase.com') ||
+    headLower.includes('chase total checking') ||
+    headLower.includes('chase savings') ||
+    headLower.includes('consolidated balance summary') ||
+    headLower.includes('ultimate rewards') ||
+    headLower.includes('sapphire preferred') ||
+    headLower.includes('sapphire reserve') ||
+    headLower.includes('freedom unlimited') ||
+    headLower.includes('freedom flex')
+  ) {
+    let label = isCard ? 'Chase Credit Card' : isSavings ? 'Chase Savings' : 'Chase Checking';
+    if (lower.includes('sapphire preferred')) label = 'Chase Sapphire Preferred';
+    else if (lower.includes('sapphire reserve')) label = 'Chase Sapphire Reserve';
+    else if (lower.includes('freedom unlimited')) label = 'Chase Freedom Unlimited';
+    else if (lower.includes('freedom flex')) label = 'Chase Freedom Flex';
+    return {
+      kind: 'chase_statement',
+      label,
+      institution: 'Chase',
+      accountType: isCard ? 'credit_card' : isSavings ? 'savings' : 'checking',
+      isCard,
+    };
+  }
+  if (
+    headLower.includes('bank of america') ||
+    headLower.includes('bankofamerica.com') ||
+    headLower.includes('safebalance banking') ||
+    headLower.includes('bofa rewards') ||
     lower.includes('bank of america') ||
-    lower.includes('bofa') ||
     lower.includes('bankofamerica.com') ||
     lower.includes('safebalance banking') ||
     lower.includes('bkofamerica') ||
@@ -135,7 +163,6 @@ export function detectBankKind(text: string): {
   if (
     lower.includes('jpmorgan chase') ||
     lower.includes('chase.com') ||
-    /\bchase\b/.test(lower) ||
     lower.includes('sapphire') ||
     lower.includes('freedom unlimited') ||
     lower.includes('freedom flex')
@@ -297,8 +324,9 @@ function extractAccountHint(
 
   let creditLimit: number | undefined;
   if (meta.isCard) {
-    const limMatch =
-      norm.match(/(?:total credit line|credit access line|credit limit)\s+\$?([\d,]+\.\d{2})/i);
+    const limMatch = norm.match(
+      /(?:total credit line|credit access line|credit limit)\s+\$?([\d,]+(?:\.\d{2})?)/i,
+    );
     if (limMatch) {
       const val = parseAmount(limMatch[1]);
       if (Number.isFinite(val) && val > 0) creditLimit = val;
@@ -427,9 +455,10 @@ function makeDraft(
     parseOpts,
   );
   const isInternalTransfer = INTERNAL_TRANSFER_RE.test(rawDesc);
+  const isChasePayoff = CHASE_CARD_PAYMENT_RE.test(rawDesc);
   const isCardPayoff =
-    CARD_BILL_PAYOFF_RE.test(rawDesc) ||
-    (Boolean(parseOpts.treatChasePaymentsAsTransfer) && CHASE_CARD_PAYMENT_RE.test(rawDesc));
+    (isChasePayoff && parseOpts.treatChasePaymentsAsTransfer !== false) ||
+    (!isChasePayoff && CARD_BILL_PAYOFF_RE.test(rawDesc));
 
   const finalBucket = isInternalTransfer || isCardPayoff ? 'transfers' : bucketId;
   const isTransfer = finalBucket === 'transfers';
@@ -687,10 +716,10 @@ function parseBofA(
 
 function parseChase(
   text: string,
-  meta: { isCard: boolean; label: string },
+  meta: { isCard: boolean; label: string; institution: string; accountType: AccountType },
   customRules: MerchantRule[],
   parseOpts: ParseOptions,
-): ParsedTransactionDraft[] {
+): { drafts: ParsedTransactionDraft[]; accountHints?: DetectedAccountHint[] } {
   const period = inferStatementPeriod(text);
   const lines = text.split(/\r?\n/).map(normalizeLine).filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
@@ -699,6 +728,127 @@ function parseChase(
   const lineRe =
     /^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+(?:\d{1,2}\/\d{1,2}\s+)?(.+?)\s+(-?\$?\d{1,3}(?:,\d{3})*\.\d{2})(?:\s+-?\$?\d{1,3}(?:,\d{3})*\.\d{2})?$/;
 
+  // Check if this is a Combined Chase Checking + Savings single PDF
+  const hasCheckingSummary = /\bchecking summary\b/i.test(text);
+  const hasSavingsSummary = /\bsavings summary\b/i.test(text);
+  const isCombinedBankPdf = !meta.isCard && (hasCheckingSummary || hasSavingsSummary);
+
+  if (isCombinedBankPdf) {
+    const norm = normalizeLine(text);
+    const chkConsol = norm.match(
+      /chase\s+(?:total\s+|sapphire\s+|premier\s+|secure\s+)?checking\s+0*([0-9]{4,})\s+\$?([\d,]+\.\d{2})\s+\$?([\d,]+\.\d{2})/i,
+    );
+    const savConsol = norm.match(
+      /chase\s+(?:premier\s+)?savings\s+0*([0-9]{4,})\s+\$?([\d,]+\.\d{2})\s+\$?([\d,]+\.\d{2})/i,
+    );
+
+    const chkLast4 = chkConsol ? chkConsol[1].slice(-4) : undefined;
+    const savLast4 = savConsol ? savConsol[1].slice(-4) : undefined;
+
+    let chkEnding = chkConsol ? parseAmount(chkConsol[3]) : undefined;
+    let savEnding = savConsol ? parseAmount(savConsol[3]) : undefined;
+
+    const checkingHint: DetectedAccountHint = {
+      institution: 'Chase',
+      suggestedName: chkLast4 ? `Chase Total Checking ···${chkLast4}` : 'Chase Total Checking',
+      type: 'checking',
+      last4: chkLast4,
+      currency: 'USD',
+      color: '#0284C7',
+      endingBalance: chkEnding,
+      balanceAsOf: period.closingDate,
+      fingerprint: `chase:checking:${chkLast4 ?? 'default'}`,
+    };
+    const savingsHint: DetectedAccountHint = {
+      institution: 'Chase',
+      suggestedName: savLast4 ? `Chase Savings ···${savLast4}` : 'Chase Savings',
+      type: 'savings',
+      last4: savLast4,
+      currency: 'USD',
+      color: '#0EA5E9',
+      endingBalance: savEnding,
+      balanceAsOf: period.closingDate,
+      fingerprint: `chase:savings:${savLast4 ?? 'default'}`,
+    };
+
+    let activeSub: 'checking' | 'savings' = hasCheckingSummary ? 'checking' : 'savings';
+    let inTxDetail = false;
+    let sawCheckingTxs = false;
+    let sawSavingsTxs = false;
+
+    for (const line of lines) {
+      if (/^checking summary\b/i.test(line)) {
+        activeSub = 'checking';
+        inTxDetail = false;
+        continue;
+      }
+      if (/^savings summary\b/i.test(line)) {
+        activeSub = 'savings';
+        inTxDetail = false;
+        continue;
+      }
+      if (/^transaction detail\b/i.test(line)) {
+        inTxDetail = true;
+        continue;
+      }
+      if (/^ending balance\b/i.test(line)) {
+        const eb = line.match(/\$?([\d,]+\.\d{2})\s*$/);
+        if (eb) {
+          const val = parseAmount(eb[1]);
+          if (Number.isFinite(val)) {
+            if (activeSub === 'checking' && checkingHint.endingBalance === undefined) {
+              checkingHint.endingBalance = val;
+            }
+            if (activeSub === 'savings' && savingsHint.endingBalance === undefined) {
+              savingsHint.endingBalance = val;
+            }
+          }
+        }
+        continue;
+      }
+      if (!inTxDetail || SKIP_LINE_RE.test(line)) continue;
+
+      const m = line.match(lineRe);
+      if (!m) continue;
+      const date = normalizeDateString(m[1], period.year, true, period.closingMonth);
+      if (!date) continue;
+
+      const desc = m[2].trim();
+      const rawAmt = parseAmount(m[3]);
+      if (!Number.isFinite(rawAmt) || rawAmt === 0) continue;
+
+      // In Chase Checking/Savings TRANSACTION DETAIL, amount sign determines direction directly:
+      // negative = withdrawal (debit), positive = deposit / payroll / interest (credit)
+      const direction: 'debit' | 'credit' = rawAmt < 0 ? 'debit' : 'credit';
+      const activeHint = activeSub === 'savings' ? savingsHint : checkingHint;
+      const sourceLabel = activeSub === 'savings' ? 'Chase Savings PDF' : 'Chase Checking PDF';
+
+      const draft = makeDraft(
+        date,
+        desc,
+        Math.abs(rawAmt),
+        'USD',
+        direction,
+        sourceLabel,
+        false,
+        customRules,
+        occCounts,
+        parseOpts,
+        0.95,
+      );
+      draft.account = activeHint.fingerprint;
+      drafts.push(draft);
+      if (activeSub === 'savings') sawSavingsTxs = true;
+      else sawCheckingTxs = true;
+    }
+
+    const hints: DetectedAccountHint[] = [];
+    if (hasCheckingSummary || sawCheckingTxs || chkConsol) hints.push(checkingHint);
+    if (hasSavingsSummary || sawSavingsTxs || savConsol) hints.push(savingsHint);
+    return { drafts, accountHints: hints };
+  }
+
+  // Single-account Chase Credit Card (e.g., Sapphire Preferred) or standalone Chase bank statement
   let sectionDir: 'debit' | 'credit' = 'debit';
   for (const line of lines) {
     if (/payments and other credits|deposits and additions/i.test(line)) {
@@ -723,11 +873,11 @@ function parseChase(
     let direction: 'debit' | 'credit';
     if (meta.isCard) {
       direction =
-        rawAmt < 0 || sectionDir === 'credit' || /\bPAYMENT THANK YOU\b/i.test(desc)
+        rawAmt < 0 || sectionDir === 'credit' || /\bPAYMENT[\s-]+THANK YOU\b/i.test(desc)
           ? 'credit'
           : 'debit';
     } else {
-      direction = rawAmt < 0 ? 'debit' : sectionDir;
+      direction = rawAmt < 0 ? 'debit' : 'credit';
     }
 
     drafts.push(
@@ -742,12 +892,12 @@ function parseChase(
         customRules,
         occCounts,
         parseOpts,
-        0.92,
+        0.94,
       ),
     );
   }
 
-  return drafts;
+  return { drafts };
 }
 
 function parseGenericStatement(
@@ -822,12 +972,14 @@ export function parseBankStatementText(
   kind: DetectedDocumentKind;
   kindLabel: string;
   accountHint: DetectedAccountHint;
+  accountHints?: DetectedAccountHint[];
   transactions: ParsedTransactionDraft[];
 } {
   const meta = detectBankKind(text);
   const period = inferStatementPeriod(text);
   let transactions: ParsedTransactionDraft[] = [];
   let detectedLast4: string | undefined;
+  let multiHints: DetectedAccountHint[] | undefined;
 
   switch (meta.kind) {
     case 'sbi_statement':
@@ -842,9 +994,14 @@ export function parseBankStatementText(
       detectedLast4 = bofa.detectedLast4;
       break;
     }
-    case 'chase_statement':
-      transactions = parseChase(text, meta, customRules, parseOpts);
+    case 'chase_statement': {
+      const chase = parseChase(text, meta, customRules, parseOpts);
+      transactions = chase.drafts;
+      if (chase.accountHints && chase.accountHints.length > 0) {
+        multiHints = chase.accountHints;
+      }
       break;
+    }
     default:
       transactions = parseGenericStatement(text, meta.isCard, meta.label, customRules, parseOpts);
       break;
@@ -854,6 +1011,31 @@ export function parseBankStatementText(
     transactions = parseGenericStatement(text, meta.isCard, meta.label, customRules, parseOpts);
   }
 
+  if (multiHints && multiHints.length > 1) {
+    return {
+      kind: meta.kind,
+      kindLabel: 'Chase Checking & Savings',
+      accountHint: multiHints[0],
+      accountHints: multiHints,
+      transactions,
+    };
+  }
+  if (multiHints && multiHints.length === 1) {
+    return {
+      kind: meta.kind,
+      kindLabel: multiHints[0].suggestedName,
+      accountHint: multiHints[0],
+      accountHints: multiHints,
+      transactions,
+    };
+  }
+
   const accountHint = extractAccountHint(text, meta, period, detectedLast4);
-  return { kind: meta.kind, kindLabel: accountHint.suggestedName, accountHint, transactions };
+  return {
+    kind: meta.kind,
+    kindLabel: accountHint.suggestedName,
+    accountHint,
+    accountHints: [accountHint],
+    transactions,
+  };
 }
