@@ -1,5 +1,6 @@
 import type { MerchantRule, ServerOcrCapabilities } from '../types';
 import { parseBankStatementText, type ParseOptions } from './bankParsers';
+import { isLikelyCsvText, parseCsvStatementText } from './csvParser';
 import { extractFileText, type ExtractProgress } from './extractors';
 import { isLikelyInvestmentStatement, parseInvestmentStatementText } from './investmentParser';
 import { parsePaymentScreenshotText } from './paymentOcrParsers';
@@ -24,6 +25,21 @@ export function parseExtractedText(
       transactions: ocrRes.transactions,
       holdings: [],
       warnings: ocrRes.warnings,
+    };
+  }
+
+  if (!isImage && isLikelyCsvText(filename, rawText)) {
+    const csvRes = parseCsvStatementText(filename, rawText, customRules, parseOpts);
+    return {
+      filename,
+      kind: csvRes.kind,
+      kindLabel: csvRes.kindLabel,
+      engine,
+      rawText,
+      accountHint: csvRes.accountHint,
+      transactions: csvRes.transactions,
+      holdings: [],
+      warnings: csvRes.warnings,
     };
   }
 

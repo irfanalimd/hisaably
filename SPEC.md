@@ -83,12 +83,15 @@ Hisably exposes a typed `HisablyModule` registry on the frontend (`src/lib/modul
 
 ## 6. Local-First Parsing, OCR & Optional OpenAI Fallback
 
-### Bank Statement PDFs (Deterministic Local Parsers)
-- **State Bank of India (SBI)**
-- **ICICI Bank**
-- **Bank of America (BofA)**
-- **Chase Bank**
-- **Generic Tabular Statement Fallback** (coordinate/regex row extraction)
+### Bank & Card Statement PDFs / CSVs (Deterministic Local Parsers)
+- **Robinhood Gold Credit Card (CSV)** — auto-skips `Declined`, keeps `Payment` as neutral transfers, preserves identical hashes from `Pending` → `Posted`, separates Fuel vs Wholesale, normalizes merchant/description pairs, and extracts latest posted card balance.
+- **Bank of America (BofA)** — distinct Checking (`Adv SafeBalance`), Savings (`APY Earned`), and Credit Card (`ACCT ···last4`, Unicode minus payments, credit line & closing day).
+- **Chase Bank** (PDF & CSV)
+- **State Bank of India (SBI)** & **ICICI Bank**
+- **Generic Tabular PDF & CSV Statement Fallbacks**
+
+### Occurrence-Aware Deduplication
+- Every imported row receives a deterministic occurrence-indexed hash (`date|direction|amount|currency|merchant[#n]`) so legitimate same-day identical charges (e.g., two `$500` brokerage deposits or two `$2.40` transit rides) both import cleanly, while re-uploading overlapping PDFs or CSVs skips 100% of already-saved entries and marks them `Saved`.
 
 ### Payment Screenshot OCR (Client-Side Tesseract.js WASM)
 - **Apple Pay**
@@ -115,6 +118,13 @@ Hisably exposes a typed `HisablyModule` registry on the frontend (`src/lib/modul
 - [x] Bank PDF parsers (SBI, ICICI, BofA, Chase), Investment PDF auto-parser, Payment screenshot OCR parsers (Apple Pay, UPI, GPay, PhonePe, Paytm), Smart Categorizer (Food, Beverages, Subscriptions, etc.), and optional OpenAI fallback
 - [x] Apple/Robinhood-grade Svelte 5 PWA (Overview, Expenses, Subscriptions, Investments, Net Worth, Import Studio, Settings & Admin)
 - [x] Docker Compose (memory-tuned Go + Postgres 16) and single-binary deployment docs
+
+### Implemented (v0.2 Multi-Account, Cashflow & CSV Ingestion)
+- [x] First-class `Account` model (`schemaVersion: 2`) with automatic statement discovery (balances, credit limits, closing days), `AccountSwitcher` across Overview & Expenses, `By Account & Card` clickable breakdown, and synced Cash & Banking + Credit Cards (with utilization bars) in Net Worth
+- [x] Diverging Earned/Spent + Net cashflow chart, Fixed vs Variable spend segregation, Income (`Salary & Payroll`, `Other Earnings`), Investments (`Invested` cashflow), and `Loans & EMIs` (`Auto / Car EMI`, `Mortgage`, `Student & Personal EMI`)
+- [x] Dedicated **Robinhood Gold Card CSV** parser + generic bank/card CSV parser + clipboard CSV paste
+- [x] Real-statement tuned BofA Checking, Savings, and Credit Card parsing with occurrence-aware zero-duplicate re-upload protection
+- [x] Seamless browser-refresh vault persistence via non-extractable Web Crypto `CryptoKey` in IndexedDB (wiped immediately on Lock / Sign Out)
 
 ### Planned / Future Modules
 - [ ] Shared household / split expenses vault (per-group shared key)
