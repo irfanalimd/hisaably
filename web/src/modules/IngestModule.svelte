@@ -339,8 +339,11 @@
                 bind:value={tx.bucketId}
                 class="input-clean py-1 px-2 text-xs col-span-5 sm:col-span-2"
               >
-                {#each vaultStore.vault.buckets as b}
-                  <option value={b.id}>{b.name}</option>
+                {#each vaultStore.vault.buckets.filter((b) => !b.parentId) as root}
+                  <option value={root.id}>{root.name}</option>
+                  {#each vaultStore.vault.buckets.filter((s) => s.parentId === root.id) as sub}
+                    <option value={sub.id}>↳ {root.name} / {sub.name}</option>
+                  {/each}
                 {/each}
               </select>
               <select

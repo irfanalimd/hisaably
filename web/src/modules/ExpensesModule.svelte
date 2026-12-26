@@ -1,10 +1,16 @@
 <script lang="ts">
-  import { Plus, Search, Trash2 } from 'lucide-svelte';
+  import { ArrowRightLeft, FolderTree, Plus, Search, Tag, Trash2, X } from 'lucide-svelte';
+  import CategoryManagerDrawer from '../components/CategoryManagerDrawer.svelte';
+  import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
+  import type { Bucket, Transaction } from '../lib/types';
   import {
     convertCurrency,
     filterTransactionsInRange,
     formatMoney,
+    getBucketDisplayPath,
+    matchTransactionBucket,
     resolveDateRange,
+    resolveRootBucketId,
   } from '../lib/vault/analytics';
   import { vaultStore } from '../lib/vault/store.svelte';
 
@@ -14,58 +20,173 @@
   let query = $state('');
   let selectedBucket = $state<string>('all');
   let scope = $state<'window' | 'all'>('window');
-  let showNewBucket = $state(false);
-  let newBucketName = $state('');
-  let newBucketColor = $state('#10B981');
+  let managerOpen = $state(false);
+
+  // Single-row swift category/cross-tag picker
+  let pickerOpen = $state(false);
+  let pickerMode = $state<'single' | 'bulk-primary' | 'bulk-cross'>('single');
+  let activeTxId = $state<string | null>(null);
+
+  // Multi-select bulk move (supports Shift+Click range selection!)
+  let selectedIds = $state<string[]>([]);
+  let lastClickedIdx = $state<number | null>(null);
+
+  // Merchant bulk-apply smart toast after moving a single transaction
+  let merchantPrompt = $state<{
+    merchant: string;
+    bucketId: string;
+    bucketLabel: string;
+    otherMatches: number;
+  } | null>(null);
+  let promptTimer: ReturnType<typeof setTimeout> | null = null;
 
   const range = $derived(resolveDateRange(vaultStore.windowMode, prefs));
   const bucketMap = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
+  const rootBuckets = $derived(vaultStore.vault.buckets.filter((b) => !b.parentId));
 
-  const filtered = $derived.by(() => {
+  // Subcategories under the currently selected parent category (if any)
+  const activeParentId = $derived(
+    selectedBucket === 'all' ? null : resolveRootBucketId(selectedBucket, bucketMap),
+  );
+  const visibleSubcategories = $derived(
+    activeParentId ? vaultStore.vault.buckets.filter((b) => b.parentId === activeParentId) : [],
+  );
+
+  const filteredRows = $derived.by(() => {
     const base =
       scope === 'window'
         ? filterTransactionsInRange(vaultStore.vault.transactions, range)
         : vaultStore.vault.transactions;
 
     const q = query.trim().toLowerCase();
-    return base.filter((t) => {
-      if (selectedBucket !== 'all' && t.bucketId !== selectedBucket) return false;
-      if (!q) return true;
-      return (
-        t.merchant.toLowerCase().includes(q) ||
-        t.source.toLowerCase().includes(q) ||
-        (t.note ?? '').toLowerCase().includes(q) ||
-        (bucketMap.get(t.bucketId)?.name ?? '').toLowerCase().includes(q)
-      );
-    });
+    const out: { tx: Transaction; isSecondary: boolean }[] = [];
+
+    for (const tx of base) {
+      const match = matchTransactionBucket(tx, selectedBucket, bucketMap);
+      if (!match.matched) continue;
+
+      if (q) {
+        const primaryPath = getBucketDisplayPath(tx.bucketId, bucketMap).toLowerCase();
+        const extraNames = (tx.extraBucketIds ?? [])
+          .map((id) => getBucketDisplayPath(id, bucketMap).toLowerCase())
+          .join(' ');
+        const hit =
+          tx.merchant.toLowerCase().includes(q) ||
+          tx.source.toLowerCase().includes(q) ||
+          (tx.note ?? '').toLowerCase().includes(q) ||
+          primaryPath.includes(q) ||
+          extraNames.includes(q);
+        if (!hit) continue;
+      }
+
+      out.push({ tx, isSecondary: match.isSecondary });
+    }
+    return out;
   });
 
   const filteredDebitTotal = $derived(
-    filtered.reduce((sum, t) => {
-      if (t.direction !== 'debit') return sum;
-      return sum + convertCurrency(t.amount, t.currency, currency, prefs.usdToInrRate);
+    filteredRows.reduce((sum, r) => {
+      if (r.tx.direction !== 'debit') return sum;
+      return sum + convertCurrency(r.tx.amount, r.tx.currency, currency, prefs.usdToInrRate);
     }, 0),
   );
 
-  function createBucket(e: SubmitEvent) {
-    e.preventDefault();
-    if (!newBucketName.trim()) return;
-    vaultStore.addBucket({
-      name: newBucketName.trim(),
-      color: newBucketColor,
-      icon: 'tag',
-      kind: 'expense',
-    });
-    newBucketName = '';
-    showNewBucket = false;
+  const secondaryCount = $derived(filteredRows.filter((r) => r.isSecondary).length);
+
+  const activeTx = $derived(
+    activeTxId ? vaultStore.vault.transactions.find((t) => t.id === activeTxId) ?? null : null,
+  );
+
+  function openRowPicker(tx: Transaction) {
+    pickerMode = 'single';
+    activeTxId = tx.id;
+    pickerOpen = true;
+  }
+
+  function openBulkPicker(mode: 'bulk-primary' | 'bulk-cross') {
+    pickerMode = mode;
+    activeTxId = null;
+    pickerOpen = true;
+  }
+
+  function handlePickerPrimary(bucketId: string) {
+    if (pickerMode === 'single' && activeTxId) {
+      const res = vaultStore.updateTransactionBucket(activeTxId, bucketId, true);
+      if (res.otherMatches > 0) {
+        merchantPrompt = {
+          merchant: res.merchant,
+          bucketId,
+          bucketLabel: getBucketDisplayPath(bucketId, bucketMap),
+          otherMatches: res.otherMatches,
+        };
+        if (promptTimer) clearTimeout(promptTimer);
+        promptTimer = setTimeout(() => (merchantPrompt = null), 8000);
+      }
+    } else if (pickerMode === 'bulk-primary' && selectedIds.length > 0) {
+      vaultStore.bulkMoveTransactions(selectedIds, bucketId);
+      selectedIds = [];
+    } else if (pickerMode === 'bulk-cross' && selectedIds.length > 0) {
+      vaultStore.bulkAddExtraBucket(selectedIds, bucketId);
+      selectedIds = [];
+    }
+  }
+
+  function handleToggleExtra(bucketId: string) {
+    if (pickerMode === 'single' && activeTxId) {
+      vaultStore.toggleTransactionExtraBucket(activeTxId, bucketId);
+    }
+  }
+
+  function applyMerchantMove() {
+    if (!merchantPrompt) return;
+    vaultStore.applyBucketToMerchant(merchantPrompt.merchant, merchantPrompt.bucketId);
+    merchantPrompt = null;
+  }
+
+  function toggleRowSelection(idx: number, txId: string, shiftKey: boolean) {
+    const set = new Set(selectedIds);
+    if (shiftKey && lastClickedIdx !== null) {
+      const start = Math.min(lastClickedIdx, idx);
+      const end = Math.max(lastClickedIdx, idx);
+      for (let i = start; i <= end; i++) {
+        const row = filteredRows[i];
+        if (row) set.add(row.tx.id);
+      }
+    } else if (set.has(txId)) {
+      set.delete(txId);
+    } else {
+      set.add(txId);
+    }
+    lastClickedIdx = idx;
+    selectedIds = Array.from(set);
+  }
+
+  function toggleSelectAll() {
+    if (selectedIds.length === filteredRows.length && filteredRows.length > 0) {
+      selectedIds = [];
+    } else {
+      selectedIds = filteredRows.map((r) => r.tx.id);
+    }
+  }
+
+  function bulkDelete() {
+    vaultStore.bulkDeleteTransactions(selectedIds);
+    selectedIds = [];
+  }
+
+  function bucketColor(bucketId: string): string {
+    return bucketMap.get(bucketId)?.color ?? '#71717A';
   }
 </script>
 
-<div class="space-y-6">
+<div class="space-y-5">
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
       <div class="text-xs font-medium text-[var(--text-muted)]">
-        {scope === 'window' ? range.label : 'All time'} · {filtered.length} entries
+        {scope === 'window' ? range.label : 'All time'} · {filteredRows.length} entries
+        {#if secondaryCount > 0}
+          <span class="text-[var(--accent)]">· includes {secondaryCount} cross-tagged</span>
+        {/if}
       </div>
       <h1 class="text-3xl font-semibold tracking-tight hero-num mt-1">
         {formatMoney(filteredDebitTotal, currency)}
@@ -73,6 +194,15 @@
     </div>
 
     <div class="flex items-center gap-2">
+      <button
+        type="button"
+        class="btn-ghost surface px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
+        onclick={() => (managerOpen = true)}
+      >
+        <FolderTree class="w-3.5 h-3.5" />
+        Categories
+      </button>
+
       <div class="flex rounded-full surface-subtle p-0.5 text-xs font-medium">
         <button
           type="button"
@@ -86,9 +216,10 @@
           class="px-3 py-1.5 rounded-full {scope === 'all' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
           onclick={() => (scope = 'all')}
         >
-          All Time
+          All
         </button>
       </div>
+
       <button
         type="button"
         class="btn-primary px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
@@ -100,19 +231,20 @@
     </div>
   </div>
 
-  <!-- Search + Bucket Pills -->
-  <div class="space-y-3">
+  <!-- Search + Hierarchical Category / Subcategory Pills -->
+  <div class="space-y-2.5">
     <div class="relative">
       <Search class="w-4 h-4 text-[var(--text-faint)] absolute left-3.5 top-1/2 -translate-y-1/2" />
       <input
         type="search"
         class="input-clean w-full pl-10 text-sm"
-        placeholder="Search merchant, UPI app, bank, or bucket..."
+        placeholder="Search merchant, category, subcategory, UPI app, or bank..."
         bind:value={query}
       />
     </div>
 
-    <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+    <!-- Top-Level Categories -->
+    <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
       <button
         type="button"
         class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition-colors {selectedBucket === 'all'
@@ -120,12 +252,13 @@
           : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
         onclick={() => (selectedBucket = 'all')}
       >
-        All Buckets
+        All
       </button>
-      {#each vaultStore.vault.buckets as b}
+      {#each rootBuckets as b (b.id)}
+        {@const active = activeParentId === b.id}
         <button
           type="button"
-          class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 inline-flex items-center gap-1.5 transition-colors {selectedBucket === b.id
+          class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 inline-flex items-center gap-1.5 transition-colors {active
             ? 'bg-[var(--text)] text-[var(--bg)]'
             : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
           onclick={() => (selectedBucket = b.id)}
@@ -137,81 +270,230 @@
       <button
         type="button"
         class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 border border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)]"
-        onclick={() => (showNewBucket = !showNewBucket)}
+        onclick={() => (managerOpen = true)}
       >
-        + Bucket
+        + Manage
       </button>
     </div>
 
-    {#if showNewBucket}
-      <form onsubmit={createBucket} class="surface-subtle rounded-xl p-3 flex items-center gap-2">
-        <input type="color" bind:value={newBucketColor} class="w-8 h-8 rounded-lg border-0 bg-transparent cursor-pointer" />
-        <input
-          type="text"
-          class="input-clean flex-1 py-1.5 text-xs"
-          placeholder="New bucket name (e.g., Fitness, Pets, Work)"
-          bind:value={newBucketName}
-          required
-        />
-        <button type="submit" class="btn-primary px-3.5 py-1.5 text-xs">Create</button>
-      </form>
+    <!-- Nested Subcategories for the Selected Category -->
+    {#if visibleSubcategories.length > 0 && activeParentId}
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pl-1">
+        <button
+          type="button"
+          class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 {selectedBucket === activeParentId
+            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+            : 'text-[var(--text-muted)] hover:text-[var(--text)] surface-subtle'}"
+          onclick={() => (selectedBucket = activeParentId)}
+        >
+          All {bucketMap.get(activeParentId)?.name}
+        </button>
+        {#each visibleSubcategories as sub (sub.id)}
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 inline-flex items-center gap-1.5 {selectedBucket === sub.id
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)] surface-subtle'}"
+            onclick={() => (selectedBucket = sub.id)}
+          >
+            <span class="w-1.5 h-1.5 rounded-full" style={`background:${sub.color}`}></span>
+            {sub.name}
+          </button>
+        {/each}
+      </div>
     {/if}
   </div>
 
   <!-- Ledger List -->
-  {#if filtered.length === 0}
+  {#if filteredRows.length === 0}
     <div class="surface-subtle rounded-2xl p-10 text-center">
       <p class="text-sm font-medium">No matching transactions</p>
       <p class="text-xs text-[var(--text-muted)] mt-1">
-        Adjust your filters or import a bank statement PDF / payment screenshot.
+        Adjust your filters or drop a bank PDF / payment screenshot in Import Studio.
       </p>
     </div>
   {:else}
-    <div class="surface rounded-2xl divide-y divide-[var(--border)]">
-      {#each filtered as tx (tx.id)}
-        <div class="px-4 py-3 flex items-center justify-between gap-3 group">
-          <div class="min-w-0 flex-1">
-            <div class="text-sm font-medium truncate">{tx.merchant}</div>
-            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] mt-1 tabular">
-              <span>{tx.date}</span>
-              <span>·</span>
-              <span>{tx.source}</span>
-              {#if tx.note}
-                <span class="hidden md:inline text-[var(--text-faint)] truncate max-w-[240px]">· {tx.note}</span>
-              {/if}
-            </div>
-          </div>
+    <div class="surface rounded-2xl overflow-hidden">
+      <!-- Slim Selection Header -->
+      <div class="px-4 py-2 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+        <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={selectedIds.length > 0 && selectedIds.length === filteredRows.length}
+            onchange={toggleSelectAll}
+            class="accent-[var(--accent)] rounded"
+          />
+          <span>
+            {selectedIds.length > 0
+              ? `${selectedIds.length} selected`
+              : 'Select (Shift+Click for range)'}
+          </span>
+        </label>
+        <span class="hidden sm:inline">Click any category pill to move or cross-tag</span>
+      </div>
 
-          <div class="flex items-center gap-2.5 shrink-0">
-            <!-- Inline bucket reassignment (automatically learns merchant rule!) -->
-            <select
-              aria-label="Bucket"
-              class="text-[11px] font-medium rounded-full px-2.5 py-1 surface-subtle cursor-pointer focus:outline-none"
-              value={tx.bucketId}
-              onchange={(e) => vaultStore.updateTransactionBucket(tx.id, e.currentTarget.value, true)}
-            >
-              {#each vaultStore.vault.buckets as b}
-                <option value={b.id}>{b.name}</option>
-              {/each}
-            </select>
+      <div class="divide-y divide-[var(--border)]">
+        {#each filteredRows as row, idx (row.tx.id)}
+          {@const tx = row.tx}
+          {@const isSelected = selectedIds.includes(tx.id)}
+          <div
+            class="px-4 py-3 flex items-center justify-between gap-3 group transition-colors {isSelected
+              ? 'bg-[var(--accent-soft)]/50'
+              : ''}"
+          >
+            <div class="flex items-center gap-3 min-w-0 flex-1">
+              <input
+                type="checkbox"
+                checked={isSelected}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  toggleRowSelection(idx, tx.id, e.shiftKey);
+                }}
+                class="accent-[var(--accent)] shrink-0 cursor-pointer"
+                aria-label={`Select ${tx.merchant}`}
+              />
 
-            <div class="text-right min-w-[84px] tabular">
-              <div class="text-sm font-semibold {tx.direction === 'credit' ? 'text-[var(--accent)]' : ''}">
-                {tx.direction === 'credit' ? '+' : '-'}{formatMoney(tx.amount, tx.currency)}
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-medium truncate">{tx.merchant}</span>
+                  {#if row.isSecondary}
+                    <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                      Also in
+                    </span>
+                  {/if}
+                </div>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] mt-0.5 tabular">
+                  <span>{tx.date}</span>
+                  <span>·</span>
+                  <span>{tx.source}</span>
+                  {#if tx.extraBucketIds?.length}
+                    {#each tx.extraBucketIds as extraId}
+                      <span class="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.2 rounded-full surface-subtle">
+                        <span class="w-1.5 h-1.5 rounded-full" style={`background:${bucketColor(extraId)}`}></span>
+                        +{bucketMap.get(extraId)?.name ?? extraId}
+                      </span>
+                    {/each}
+                  {/if}
+                </div>
               </div>
             </div>
 
-            <button
-              type="button"
-              class="btn-ghost p-1.5 opacity-60 sm:opacity-0 group-hover:opacity-100 hover:text-[var(--danger)]"
-              onclick={() => vaultStore.deleteTransaction(tx.id)}
-              aria-label="Delete transaction"
-            >
-              <Trash2 class="w-3.5 h-3.5" />
-            </button>
+            <div class="flex items-center gap-2.5 shrink-0">
+              <!-- Swift 1-click Category / Subcategory / Cross-Tag Pill -->
+              <button
+                type="button"
+                class="text-[11px] font-medium rounded-full px-2.5 py-1 surface-subtle hover:border-[var(--text)] inline-flex items-center gap-1.5 max-w-[165px] transition-colors"
+                onclick={() => openRowPicker(tx)}
+                title="Click to move category, pick subcategory, or cross-tag"
+              >
+                <span class="w-2 h-2 rounded-full shrink-0" style={`background:${bucketColor(tx.bucketId)}`}></span>
+                <span class="truncate">{getBucketDisplayPath(tx.bucketId, bucketMap)}</span>
+              </button>
+
+              <div class="text-right min-w-[82px] tabular">
+                <div class="text-sm font-semibold {tx.direction === 'credit' ? 'text-[var(--accent)]' : ''}">
+                  {tx.direction === 'credit' ? '+' : '-'}{formatMoney(tx.amount, tx.currency)}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                class="btn-ghost p-1.5 opacity-60 sm:opacity-0 group-hover:opacity-100 hover:text-[var(--danger)]"
+                onclick={() => vaultStore.deleteTransaction(tx.id)}
+                aria-label="Delete transaction"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
-        </div>
-      {/each}
+        {/each}
+      </div>
     </div>
   {/if}
 </div>
+
+<!-- Floating Bulk Action Bar -->
+{#if selectedIds.length > 0}
+  <div class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 w-full max-w-lg">
+    <div class="bg-[var(--text)] text-[var(--bg)] rounded-full px-4 py-2.5 shadow-2xl flex items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-2 font-semibold pl-1">
+        <span class="tabular">{selectedIds.length} selected</span>
+        <button
+          type="button"
+          class="opacity-70 hover:opacity-100"
+          onclick={() => (selectedIds = [])}
+          aria-label="Clear selection"
+        >
+          <X class="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button
+          type="button"
+          class="px-3 py-1.5 rounded-full bg-[var(--accent)] text-[#051107] font-semibold inline-flex items-center gap-1"
+          onclick={() => openBulkPicker('bulk-primary')}
+        >
+          <ArrowRightLeft class="w-3.5 h-3.5" />
+          Move
+        </button>
+        <button
+          type="button"
+          class="px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 font-medium inline-flex items-center gap-1"
+          onclick={() => openBulkPicker('bulk-cross')}
+        >
+          <Tag class="w-3.5 h-3.5" />
+          Also Tag
+        </button>
+        <button
+          type="button"
+          class="p-1.5 rounded-full hover:bg-white/15 text-red-400"
+          onclick={bulkDelete}
+          aria-label="Delete selected"
+        >
+          <Trash2 class="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<!-- Smart 1-Click Merchant Bulk-Apply Toast -->
+{#if merchantPrompt && selectedIds.length === 0}
+  <div class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 w-full max-w-md">
+    <div class="surface rounded-2xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-xs">
+      <span class="min-w-0 truncate">
+        Moved to <strong>{merchantPrompt.bucketLabel}</strong> · Apply to {merchantPrompt.otherMatches} other "{merchantPrompt.merchant}"?
+      </span>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" class="btn-accent px-3 py-1.5 text-xs" onclick={applyMerchantMove}>
+          Move All
+        </button>
+        <button type="button" class="btn-ghost p-1" onclick={() => (merchantPrompt = null)} aria-label="Dismiss">
+          <X class="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<CategoryPickerModal
+  bind:open={pickerOpen}
+  title={pickerMode === 'single'
+    ? activeTx?.merchant ?? 'Move Category'
+    : pickerMode === 'bulk-primary'
+      ? `Move ${selectedIds.length} Expenses`
+      : `Cross-Tag ${selectedIds.length} Expenses`}
+  subtitle={pickerMode === 'single' && activeTx
+    ? `${formatMoney(activeTx.amount, activeTx.currency)} · ${activeTx.date}`
+    : pickerMode === 'bulk-cross'
+      ? 'Adds a secondary bucket without affecting chart totals'
+      : 'Assigns primary category or subcategory'}
+  primaryBucketId={pickerMode === 'single' ? activeTx?.bucketId ?? '' : ''}
+  extraBucketIds={pickerMode === 'single' ? activeTx?.extraBucketIds ?? [] : []}
+  allowCrossTags={pickerMode === 'single'}
+  onSelectPrimary={handlePickerPrimary}
+  onToggleExtra={handleToggleExtra}
+/>
+
+<CategoryManagerDrawer bind:open={managerOpen} />

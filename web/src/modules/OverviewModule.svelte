@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { ArrowUpRight, Plus, ScanLine, SlidersHorizontal } from 'lucide-svelte';
+  import { ArrowUpRight, ChevronDown, ChevronRight, Plus, ScanLine, SlidersHorizontal } from 'lucide-svelte';
+  import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
   import InteractiveChart, { type ChartPoint } from '../components/InteractiveChart.svelte';
-  import type { WindowMode } from '../lib/types';
+  import type { Transaction, WindowMode } from '../lib/types';
   import {
     buildBucketBreakdown,
     buildSpendSeries,
     convertCurrency,
     filterTransactionsInRange,
     formatMoney,
+    getBucketDisplayPath,
     monthlyEquivalent,
     resolveDateRange,
     summarizeNetWorth,
@@ -19,6 +21,9 @@
 
   let hovered = $state<ChartPoint | null>(null);
   let showWindowTuner = $state(false);
+  let expandedBuckets = $state<Record<string, boolean>>({});
+  let quickPickerOpen = $state(false);
+  let quickPickerTxId = $state<string | null>(null);
 
   const range = $derived(resolveDateRange(vaultStore.windowMode, prefs));
   const rangeTxs = $derived(filterTransactionsInRange(vaultStore.vault.transactions, range));
@@ -68,6 +73,9 @@
 
   const recentTxs = $derived(vaultStore.vault.transactions.slice(0, 8));
   const bucketById = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
+  const quickPickerTx = $derived(
+    quickPickerTxId ? vaultStore.vault.transactions.find((t) => t.id === quickPickerTxId) ?? null : null,
+  );
 
   const windowPills = $derived<{ id: WindowMode; label: string }[]>([
     { id: '7d', label: '7D' },
@@ -83,6 +91,15 @@
   function selectWindow(mode: WindowMode) {
     vaultStore.windowMode = mode;
     hovered = null;
+  }
+
+  function toggleExpand(bucketId: string) {
+    expandedBuckets = { ...expandedBuckets, [bucketId]: !expandedBuckets[bucketId] };
+  }
+
+  function openQuickPicker(tx: Transaction) {
+    quickPickerTxId = tx.id;
+    quickPickerOpen = true;
   }
 </script>
 
@@ -264,10 +281,13 @@
 
   <!-- Two-Column Detail: Bucket Breakdown + Recent Activity -->
   <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-    <!-- Buckets -->
+    <!-- Buckets (Strictly Non-Overlapping Primary Breakdown + Subcategory Drill-down) -->
     <div class="lg:col-span-5 space-y-3">
       <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold tracking-tight">Buckets</h2>
+        <div>
+          <h2 class="text-sm font-semibold tracking-tight">Primary Allocation</h2>
+          <p class="text-[11px] text-[var(--text-faint)]">Non-overlapping · sums to 100%</p>
+        </div>
         <button
           type="button"
           class="text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -292,28 +312,70 @@
           </button>
         </div>
       {:else}
-        <div class="surface rounded-2xl divide-y divide-[var(--border)]">
-          {#each breakdown.slice(0, 7) as item}
-            <div class="p-3.5">
-              <div class="flex items-center justify-between text-sm">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${item.bucket.color}`}></span>
-                  <span class="font-medium truncate">{item.bucket.name}</span>
-                  <span class="text-[11px] text-[var(--text-faint)] tabular">{item.count}</span>
-                </div>
-                <div class="text-right tabular">
-                  <span class="font-semibold">{formatMoney(item.total, currency)}</span>
-                  <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{item.share.toFixed(0)}%</span>
-                </div>
-              </div>
-              <div class="mt-2 h-1 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+        <div class="surface rounded-2xl overflow-hidden">
+          <!-- Single crisp segmented allocation bar -->
+          <div class="px-4 pt-4 pb-3 hairline-b">
+            <div class="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
+              {#each breakdown as item}
                 <div
-                  class="h-full rounded-full transition-all duration-300"
-                  style={`width:${Math.max(3, item.share)}%; background:${item.bucket.color}`}
+                  style={`width:${Math.max(1.5, item.share)}%; background:${item.bucket.color}`}
+                  title={`${item.bucket.name}: ${formatMoney(item.total, currency)} (${item.share.toFixed(1)}%)`}
                 ></div>
-              </div>
+              {/each}
             </div>
-          {/each}
+          </div>
+
+          <div class="divide-y divide-[var(--border)]">
+            {#each breakdown.slice(0, 8) as item (item.bucket.id)}
+              <div class="p-3.5">
+                <div class="flex items-center justify-between text-sm gap-2">
+                  <button
+                    type="button"
+                    class="flex items-center gap-2 min-w-0 text-left {item.subcategories.length > 0 ? 'cursor-pointer' : 'cursor-default'}"
+                    onclick={() => item.subcategories.length > 0 && toggleExpand(item.bucket.id)}
+                  >
+                    {#if item.subcategories.length > 0}
+                      {#if expandedBuckets[item.bucket.id]}
+                        <ChevronDown class="w-3.5 h-3.5 text-[var(--text-faint)] shrink-0" />
+                      {:else}
+                        <ChevronRight class="w-3.5 h-3.5 text-[var(--text-faint)] shrink-0" />
+                      {/if}
+                    {/if}
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${item.bucket.color}`}></span>
+                    <span class="font-medium truncate">{item.bucket.name}</span>
+                    <span class="text-[11px] text-[var(--text-faint)] tabular">{item.count}</span>
+                  </button>
+
+                  <div class="text-right tabular shrink-0">
+                    <span class="font-semibold">{formatMoney(item.total, currency)}</span>
+                    <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{item.share.toFixed(0)}%</span>
+                  </div>
+                </div>
+
+                {#if item.plannedBudget}
+                  <div class="mt-1.5 flex items-center justify-between text-[11px] tabular text-[var(--text-muted)]">
+                    <span>Planned target</span>
+                    <span class={item.total > item.plannedBudget ? 'text-[var(--danger)] font-medium' : 'text-[var(--accent)]'}>
+                      {formatMoney(item.total, currency)} / {formatMoney(item.plannedBudget, currency)}
+                    </span>
+                  </div>
+                {/if}
+
+                {#if item.subcategories.length > 0 && expandedBuckets[item.bucket.id]}
+                  <div class="mt-2.5 pl-5 space-y-1.5 hairline-t pt-2">
+                    {#each item.subcategories as sub}
+                      <div class="flex items-center justify-between text-xs text-[var(--text-muted)]">
+                        <span class="truncate">{sub.bucket.name} ({sub.count})</span>
+                        <span class="tabular font-medium text-[var(--text)]">
+                          {formatMoney(sub.total, currency)}
+                        </span>
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
         </div>
       {/if}
     </div>
@@ -340,21 +402,28 @@
         </div>
       {:else}
         <div class="surface rounded-2xl divide-y divide-[var(--border)]">
-          {#each recentTxs as tx}
-            {@const bucket = bucketById.get(tx.bucketId)}
+          {#each recentTxs as tx (tx.id)}
             <div class="px-4 py-3 flex items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="text-sm font-medium truncate">{tx.merchant}</div>
-                <div class="flex items-center gap-2 text-[11px] text-[var(--text-muted)] mt-0.5 tabular">
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)] mt-0.5 tabular">
                   <span>{tx.date}</span>
                   <span>·</span>
-                  <span class="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 hover:text-[var(--text)] hover:underline"
+                    onclick={() => openQuickPicker(tx)}
+                    title="Click to move category or cross-tag"
+                  >
                     <span
                       class="w-1.5 h-1.5 rounded-full"
-                      style={`background:${bucket?.color ?? '#71717A'}`}
+                      style={`background:${bucketById.get(tx.bucketId)?.color ?? '#71717A'}`}
                     ></span>
-                    {bucket?.name ?? tx.bucketId}
-                  </span>
+                    {getBucketDisplayPath(tx.bucketId, bucketById)}
+                  </button>
+                  {#if tx.extraBucketIds?.length}
+                    <span class="text-[10px] text-[var(--text-faint)]">+{tx.extraBucketIds.length}</span>
+                  {/if}
                   <span class="hidden sm:inline">· {tx.source}</span>
                 </div>
               </div>
@@ -379,3 +448,17 @@
     </div>
   </section>
 </div>
+
+<CategoryPickerModal
+  bind:open={quickPickerOpen}
+  title={quickPickerTx?.merchant ?? 'Move Category'}
+  subtitle={quickPickerTx ? `${formatMoney(quickPickerTx.amount, quickPickerTx.currency)} · ${quickPickerTx.date}` : ''}
+  primaryBucketId={quickPickerTx?.bucketId ?? ''}
+  extraBucketIds={quickPickerTx?.extraBucketIds ?? []}
+  onSelectPrimary={(bucketId) => {
+    if (quickPickerTxId) vaultStore.updateTransactionBucket(quickPickerTxId, bucketId, true);
+  }}
+  onToggleExtra={(bucketId) => {
+    if (quickPickerTxId) vaultStore.toggleTransactionExtraBucket(quickPickerTxId, bucketId);
+  }}
+/>

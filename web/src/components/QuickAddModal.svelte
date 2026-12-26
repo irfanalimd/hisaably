@@ -123,15 +123,18 @@
 
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-medium text-[var(--text-muted)] mb-1" for="qa-bucket">Bucket</label>
+            <label class="block text-xs font-medium text-[var(--text-muted)] mb-1" for="qa-bucket">Primary Category</label>
             <select
               id="qa-bucket"
               class="input-clean w-full"
               bind:value={bucketId}
               onchange={() => (manualBucketTouched = true)}
             >
-              {#each vaultStore.vault.buckets as b}
-                <option value={b.id}>{b.name}</option>
+              {#each vaultStore.vault.buckets.filter((b) => !b.parentId) as root}
+                <option value={root.id}>{root.name}</option>
+                {#each vaultStore.vault.buckets.filter((s) => s.parentId === root.id) as sub}
+                  <option value={sub.id}>↳ {root.name} / {sub.name}</option>
+                {/each}
               {/each}
             </select>
           </div>
