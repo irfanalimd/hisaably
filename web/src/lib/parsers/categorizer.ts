@@ -1,22 +1,35 @@
 import type { MerchantRule } from '../types';
 import { DEFAULT_MERCHANT_RULES } from '../vault/defaults';
 
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Matches a merchant rule safely using word boundaries for short or single-word patterns
+ * so "tea" doesn't match "steak", "ola" doesn't match "chocolate", and "jio" doesn't match inside unrelated words.
+ */
+function matchesRulePattern(haystack: string, pattern: string): boolean {
+  const p = pattern.trim().toLowerCase();
+  if (!p) return false;
+  if (p.includes('.') || p.includes('*') || p.includes('&') || p.includes('+') || p.length >= 9) {
+    return haystack.includes(p);
+  }
+  const re = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(p)}(?:$|[^a-z0-9])`, 'i');
+  return re.test(haystack);
+}
+
 export function classifyMerchant(
   merchant: string,
   note = '',
   customRules: MerchantRule[] = [],
 ): { bucketId: string; isSubscription: boolean } {
   const haystack = `${merchant} ${note}`.toLowerCase().trim();
-  const rules = [...customRules, ...DEFAULT_MERCHANT_RULES];
 
-  // Explicit P2P / bank transfer / payroll prefixes take priority over loose substrings
-  if (/\b(zelle payment|online banking transfer|wire transfer|des:payroll|tax ref|self transfer|cc payment|autopay payment thank you)\b/i.test(haystack)) {
-    return { bucketId: 'transfers', isSubscription: false };
-  }
-
-  for (const rule of rules) {
+  // 1. User-learned custom rules ALWAYS win first
+  for (const rule of customRules) {
     if (!rule.pattern) continue;
-    if (haystack.includes(rule.pattern.toLowerCase())) {
+    if (matchesRulePattern(haystack, rule.pattern)) {
       return {
         bucketId: rule.bucketId,
         isSubscription: Boolean(rule.isSubscription || rule.bucketId === 'subscriptions'),
@@ -24,29 +37,65 @@ export function classifyMerchant(
     }
   }
 
-  // Fallback semantic heuristics
-  if (/\b(autopay|mandate|recurring|subscription|membership|renewal|plan)\b/i.test(haystack)) {
+  // 2. Explicit P2P / bank transfer / payroll / brokerage funding prefixes take priority over loose keywords
+  if (
+    /\b(zelle payment|online banking transfer|wire transfer|des:payroll|des:expense|tax ref|self transfer|cc payment|credit crd epay|autopay payment|payment thank you|pmnt sent.*brokerag)\b/i.test(
+      haystack,
+    )
+  ) {
+    return { bucketId: 'transfers', isSubscription: false };
+  }
+
+  // 3. Built-in merchant dictionary (word-boundary safe)
+  for (const rule of DEFAULT_MERCHANT_RULES) {
+    if (!rule.pattern) continue;
+    if (matchesRulePattern(haystack, rule.pattern)) {
+      return {
+        bucketId: rule.bucketId,
+        isSubscription: Boolean(rule.isSubscription || rule.bucketId === 'subscriptions'),
+      };
+    }
+  }
+
+  // 4. Fallback semantic heuristics (word-boundary safe, mapped to clean subcategories)
+  if (/\b(autopay|mandate|recurring|subscription|membership|renewal)\b/i.test(haystack)) {
     return { bucketId: 'subscriptions', isSubscription: true };
   }
-  if (/\b(cafe|coffee|chai|tea|boba|latte|espresso|brewery|wine|bar|cocktail|beverage|drink)\b/i.test(haystack)) {
-    return { bucketId: 'beverages', isSubscription: false };
+  if (/\b(cafe|coffee|chai|tea house|boba|latte|espresso|matcha|roaster)\b/i.test(haystack)) {
+    return { bucketId: 'beverages-coffee', isSubscription: false };
   }
-  if (/\b(food|dining|restaurant|kitchen|bistro|eatery|diner|pizza|burger|biryani|grill|taco|sushi|lunch|dinner|breakfast|snacks)\b/i.test(haystack)) {
-    return { bucketId: 'food', isSubscription: false };
+  if (/\b(brewery|taproom|wine|cocktail|liquor|tavern|spirits|beverage)\b/i.test(haystack)) {
+    return { bucketId: 'beverages-drinks', isSubscription: false };
   }
-  if (/\b(grocery|supermarket|mart|fresh|produce|veggies|organic)\b/i.test(haystack)) {
+  if (
+    /\b(food|dining|restaurant|kitchen|bistro|eatery|diner|pizza|burger|biryani|grill|taco|sushi|ramen|thai|curry|tandoor|bakery|noodle|wings|deli|bagel|donut)\b/i.test(
+      haystack,
+    )
+  ) {
+    return { bucketId: 'food-dining', isSubscription: false };
+  }
+  if (/\b(grocery|supermarket|grocer|produce|organic market|fresh market|mart)\b/i.test(haystack)) {
     return { bucketId: 'groceries', isSubscription: false };
   }
-  if (/\b(fuel|petrol|diesel|gas station|parking|toll|metro|cab|taxi|flight|airline|rail)\b/i.test(haystack)) {
+  if (/\b(cinema|theater|theatre|movie|concert|museum|tickets|bowling|arcade)\b/i.test(haystack)) {
+    return { bucketId: 'entertainment', isSubscription: false };
+  }
+  if (/\b(fuel|petrol|diesel|gas station|parking|toll|metro|transit|cab|taxi|rideshare)\b/i.test(haystack)) {
     return { bucketId: 'transport', isSubscription: false };
   }
-  if (/\b(rent|mortgage|lease|maintenance|hoa)\b/i.test(haystack)) {
+  if (/\b(airline|airways|flight|hotel|resort|motel|lodging)\b/i.test(haystack)) {
+    return { bucketId: 'travel', isSubscription: false };
+  }
+  if (/\b(rent|mortgage|lease|apartment|hoa)\b/i.test(haystack)) {
     return { bucketId: 'housing', isSubscription: false };
   }
-  if (/\b(electric|water|broadband|fiber|wifi|internet|mobile recharge|postpaid|billdesk)\b/i.test(haystack)) {
+  if (/\b(electric|water bill|broadband|fiber|wifi|internet|mobile recharge|postpaid|utility|wireless)\b/i.test(haystack)) {
     return { bucketId: 'utilities', isSubscription: false };
   }
-  if (/\b(neft|imps|rtgs|self transfer|transfer to|internal transfer|cc payment|autopay payment thank you)\b/i.test(haystack)) {
+  if (/\b(pharmacy|hospital|clinic|dental|dentist|doctor|medical|optometry|health)\b/i.test(haystack)) {
+    return { bucketId: 'health', isSubscription: false };
+  }
+  if (/\b(neft|imps|rtgs|transfer to|internal transfer|atm withdrawal)\b/i.test(haystack)) {
     return { bucketId: 'transfers', isSubscription: false };
   }
 
@@ -69,17 +118,24 @@ export function buildImportHash(
 export function cleanMerchantName(raw: string): string {
   let s = raw
     .replace(/\s+/g, ' ')
+    // Strip Indian UPI / NEFT / IMPS prefixes
     .replace(/^(UPI\/DR\/\d+\/|UPI\/CR\/\d+\/|UPI-|TO TRANSFER-UPI\/DR\/\d+\/|BY TRANSFER-)/i, '')
     .replace(/^(POS\s+\d+\s+|ATM\s+|NEFT\*[^*]+\*|IMPS\/\d+\/|ACH\s+(DEBIT|CREDIT)\s+)/i, '')
+    // Strip US BofA / Chase debit & card processor prefixes (CHECKCARD, SQ *, TST*, DD *, APLPAY, PAYPAL *)
+    .replace(/^(CHECKCARD\s+\d{4}\s+|PURCHASE\s+\d{4}\s+|RECURRING\s+PAYMENT\s+AUTHORIZED\s+ON\s+\d{2}\/\d{2}\s+)/i, '')
+    .replace(/^(SQ\s*\*|TST\s*\*|DD\s*\*|SP\s+|APLPAY\s+|APPLE PAY\s+|PAYPAL\s*\*|CKE\*|IC\*)\s*/i, '')
+    // Strip bank IFSC / UPI handles / long confirmation IDs
     .replace(/\b(SBIN\d+|ICIC\d+|HDFC\d+|UTIB\d+|YESB\d+|OKICICI|OKAXIS|OKHDFCBANK|OKSBI|YBL|IBL|AXL)\b/gi, '')
     .replace(/@[a-z0-9._-]+/gi, '')
-    .replace(/\b\d{9,}\b/g, '')
+    .replace(/\b(CONF#|CONFIRMATION#|ID:|INDN:|CO ID:|PPD|WEB|CCD)\s*[A-Z0-9\-]+/gi, '')
+    .replace(/\b\d{7,}\b/g, '')
+    // Strip trailing US state + card suffix noise like "MA  1234" or "CA 94105"
+    .replace(/\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?$/i, '')
     .replace(/^[\/\-:*#.\s]+|[\/\-:*#.\s]+$/g, '')
     .trim();
 
   if (!s) return raw.trim().slice(0, 60) || 'Unknown Merchant';
 
-  // Extract cleanest segment if slash-delimited UPI string
   if (s.includes('/')) {
     const parts = s
       .split('/')
@@ -90,11 +146,8 @@ export function cleanMerchantName(raw: string): string {
     }
   }
 
-  // Title case all-caps merchants neatly
   if (s === s.toUpperCase() && s.length > 3) {
-    s = s
-      .toLowerCase()
-      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+    s = s.toLowerCase().replace(/\b\w/g, (ch) => ch.toUpperCase());
   }
   return s.slice(0, 64);
 }

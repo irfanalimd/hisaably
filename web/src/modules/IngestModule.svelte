@@ -13,6 +13,8 @@
   let forceServerFallback = $state(false);
   let lastFile = $state<File | null>(null);
   let result = $state<IngestResult | null>(null);
+  let fileBadges = $state<{ filename: string; kindLabel: string; count: number }[]>([]);
+  let reviewFilter = $state<'selected' | 'all' | 'other'>('selected');
   let showRawText = $state(false);
   let toast = $state('');
   let aiBusy = $state(false);
@@ -35,6 +37,7 @@
     try {
       let combined: IngestResult | null = null;
       const filenames: string[] = [];
+      const badges: { filename: string; kindLabel: string; count: number }[] = [];
       for (let i = 0; i < list.length; i++) {
         const f = list[i];
         lastFile = f;
@@ -51,6 +54,12 @@
           },
         });
 
+        badges.push({
+          filename: f.name,
+          kindLabel: res.kindLabel,
+          count: res.transactions.length + res.holdings.length,
+        });
+
         if (!combined) {
           combined = { ...res, transactions: [...res.transactions], holdings: [...res.holdings], warnings: [...res.warnings] };
         } else {
@@ -61,11 +70,13 @@
         }
       }
       if (combined && filenames.length > 1) {
-        combined.filename = `${filenames.length} files (${filenames.join(', ')})`;
-        if (combined.transactions.length > 0 && combined.holdings.length > 0) {
-          combined.kindLabel = 'Mixed Statements Batch';
-        }
+        combined.filename = `${filenames.length} files`;
+        const distinctLabels = Array.from(new Set(badges.map((b) => b.kindLabel)));
+        combined.kindLabel =
+          distinctLabels.length === 1 ? distinctLabels[0] : `${distinctLabels.length} Statement Types`;
       }
+      fileBadges = badges;
+      reviewFilter = combined && combined.transactions.some((t) => t.selected) ? 'selected' : 'all';
       result = combined;
     } catch (err) {
       error = err instanceof Error ? err.message : 'Failed to parse document';
@@ -327,8 +338,49 @@
 
       <!-- Transactions Draft Table -->
       {#if result.transactions.length > 0}
+        {#if fileBadges.length > 0}
+          <div class="px-4 py-2 hairline-b flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div class="flex flex-wrap items-center gap-1.5">
+              {#each fileBadges as fb}
+                <span class="px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)]">
+                  <strong class="text-[var(--text)]">{fb.kindLabel}</strong> · {fb.filename} ({fb.count})
+                </span>
+              {/each}
+            </div>
+            <div class="flex items-center gap-1 rounded-full surface-subtle p-0.5 font-medium">
+              <button
+                type="button"
+                class="px-2.5 py-0.5 rounded-full {reviewFilter === 'selected' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+                onclick={() => (reviewFilter = 'selected')}
+              >
+                Expenses ({result.transactions.filter((t) => t.selected).length})
+              </button>
+              <button
+                type="button"
+                class="px-2.5 py-0.5 rounded-full {reviewFilter === 'other' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+                onclick={() => (reviewFilter = 'other')}
+              >
+                Other ({result.transactions.filter((t) => t.selected && t.bucketId === 'other').length})
+              </button>
+              <button
+                type="button"
+                class="px-2.5 py-0.5 rounded-full {reviewFilter === 'all' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+                onclick={() => (reviewFilter = 'all')}
+              >
+                All ({result.transactions.length})
+              </button>
+            </div>
+          </div>
+        {/if}
+
         <div class="divide-y divide-[var(--border)]">
-          {#each result.transactions as tx}
+          {#each result.transactions.filter((t) =>
+            reviewFilter === 'selected'
+              ? t.selected
+              : reviewFilter === 'other'
+                ? t.selected && t.bucketId === 'other'
+                : true
+          ) as tx}
             <div class="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
               <input type="checkbox" bind:checked={tx.selected} class="accent-[var(--accent)] w-4 h-4 shrink-0" />
               <input
