@@ -8,6 +8,7 @@
     buildBucketBreakdown,
     buildCashflowSeries,
     buildCashflowSummary,
+    buildInstitutionEcosystem,
     buildSpendStructure,
     classifyCashflowRole,
     convertCurrency,
@@ -45,6 +46,18 @@
   const bucketById = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
   const activeAccount = $derived(
     vaultStore.vault.accounts.find((a) => a.id === vaultStore.selectedAccountId) ?? null,
+  );
+  const activeInstitutionName = $derived(
+    vaultStore.selectedAccountId.startsWith('inst:') ? vaultStore.selectedAccountId.slice(5) : null,
+  );
+  const fullRangeTxs = $derived(filterTransactionsInRange(vaultStore.vault.transactions, range));
+  const ecosystem = $derived(
+    buildInstitutionEcosystem(
+      vaultStore.vault.accounts,
+      fullRangeTxs,
+      vaultStore.vault.buckets,
+      prefs,
+    ),
   );
 
   const cashflow = $derived(buildCashflowSummary(rangeTxs, vaultStore.vault.buckets, prefs));
@@ -140,10 +153,14 @@
           <span>
             {#if hovered}
               {hovered.rangeLabel}
-            {:else if activeAccount?.type === 'credit_card'}
-              {activeAccount.name} · {range.label}
             {:else if activeAccount}
               {activeAccount.name} · {range.label}
+            {:else if activeInstitutionName}
+              {activeInstitutionName} Ecosystem · {range.label}
+            {:else if vaultStore.selectedAccountId === 'group:credit_card'}
+              All Credit Cards · {range.label}
+            {:else if vaultStore.selectedAccountId === 'group:bank'}
+              All Bank Accounts · {range.label}
             {:else if hasAnyEarningsInWindow}
               Net Cashflow · {range.label}
             {:else}
@@ -335,6 +352,70 @@
       </div>
     {/if}
   </section>
+
+  <!-- Institution Ecosystem Subsections (BofA · Chase · Robinhood) -->
+  {#if ecosystem.length > 1 && vaultStore.selectedAccountId === 'all'}
+    <section class="space-y-2.5">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-xs font-semibold tracking-tight">Financial Ecosystem</h2>
+          <p class="text-[11px] text-[var(--text-faint)]">
+            Transfers between these institutions are neutral · click any institution to inspect
+          </p>
+        </div>
+        <button
+          type="button"
+          class="text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
+          onclick={() => (vaultStore.activeModule = 'net-worth')}
+        >
+          Balances
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {#each ecosystem as inst (inst.id)}
+          <button
+            type="button"
+            class="surface rounded-2xl p-3.5 text-left hover:border-[var(--text)] transition-colors space-y-2"
+            onclick={() => (vaultStore.selectedAccountId = inst.id)}
+          >
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${inst.color}`}></span>
+                <span class="text-sm font-semibold truncate">{inst.institution}</span>
+              </div>
+              <span class="text-[10px] font-medium px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)] shrink-0">
+                {inst.accounts.length} {inst.accounts.length === 1 ? 'acct' : 'accts'}
+              </span>
+            </div>
+
+            <div class="text-[11px] text-[var(--text-faint)] leading-snug line-clamp-2">
+              {inst.roleSummary}
+            </div>
+
+            <div class="pt-1.5 hairline-t flex items-center justify-between text-xs tabular">
+              <div>
+                <div class="text-[10px] text-[var(--text-faint)]">Spent ({range.label.split(' ')[0]})</div>
+                <div class="font-semibold">{formatMoney(inst.windowSpent, currency)}</div>
+              </div>
+              <div class="text-right">
+                <div class="text-[10px] text-[var(--text-faint)]">
+                  {inst.cashAssets > 0 ? 'Net Position' : 'Card Owed'}
+                </div>
+                <div class="font-semibold {inst.netPosition < 0 ? 'text-[var(--danger)]' : 'text-[var(--accent)]'}">
+                  {inst.cashAssets > 0
+                    ? formatMoney(inst.netPosition, currency)
+                    : inst.cardLiabilities > 0
+                      ? `-${formatMoney(inst.cardLiabilities, currency)}`
+                      : '—'}
+                </div>
+              </div>
+            </div>
+          </button>
+        {/each}
+      </div>
+    </section>
+  {/if}
 
   <!-- Spend Segregation Pair: Fixed vs Variable + By Payment Rail (Zero Overlap) -->
   {#if structure.totalSpent > 0}
