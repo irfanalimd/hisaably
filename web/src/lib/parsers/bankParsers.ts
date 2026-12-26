@@ -255,20 +255,21 @@ interface StatementPeriodHint {
 function inferStatementPeriod(text: string): StatementPeriodHint {
   const norm = normalizeLine(text.slice(0, 2800));
 
-  // e.g. "for May 9, 2026 to June 9, 2026" or "Ending balance on June 16, 2026"
-  const monthNameEnd = norm.match(
-    /(?:to|through|ending balance on)\s+([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(20\d{2})/i,
+  // 1. Explicit full month-name range (e.g. "October 14, 2026 through November 12, 2026",
+  //    "May 9, 2026 to June 9, 2026", "December 14, 2025 - January 13, 2026")
+  const monthNameRange = norm.match(
+    /\b[A-Za-z]{3,9}\s+\d{1,2},?\s+20\d{2}\s*(?:to|through|-)\s*([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(20\d{2})\b/i,
   );
-  if (monthNameEnd) {
-    const m = MONTHS[monthNameEnd[1].slice(0, 3).toLowerCase()];
-    const d = Number(monthNameEnd[2]);
-    const y = Number(monthNameEnd[3]);
+  if (monthNameRange) {
+    const m = MONTHS[monthNameRange[1].slice(0, 3).toLowerCase()];
+    const d = Number(monthNameRange[2]);
+    const y = Number(monthNameRange[3]);
     if (m && d >= 1 && d <= 31) {
       return { year: y, closingMonth: m, closingDay: d, closingDate: formatYMD(y, m, d) ?? undefined };
     }
   }
 
-  // e.g. "Statement Closing Date 06/17/2026"
+  // 2. Explicit "Statement Closing Date 06/17/2026"
   const closing = norm.match(/statement closing date[:\s]+(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/i);
   if (closing) {
     const m = Number(closing[1]);
@@ -279,8 +280,34 @@ function inferStatementPeriod(text: string): StatementPeriodHint {
     }
   }
 
-  // e.g. "12/15/25 - 01/14/26"
-  const rangeEnd = norm.match(/(?:-|to|through)\s*(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/i);
+  // 3. Explicit numeric date range (e.g. "10/14/2026 - 11/12/2026" or "12/15/25 - 01/14/26")
+  const numericRange = norm.match(
+    /\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\s*(?:-|to|through)\s*(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})\b/i,
+  );
+  if (numericRange) {
+    const m = Number(numericRange[1]);
+    const d = Number(numericRange[2]);
+    const y = numericRange[3].length === 2 ? 2000 + Number(numericRange[3]) : Number(numericRange[3]);
+    if (m >= 1 && m <= 12 && y >= 2000 && y <= 2100) {
+      return { year: y, closingMonth: m, closingDay: d, closingDate: formatYMD(y, m, d) ?? undefined };
+    }
+  }
+
+  // 4. Single end-date phrase (e.g. "Ending balance on June 16, 2026" or "through November 12, 2026")
+  const monthNameEnd = norm.match(
+    /\b(?:to|through|ending balance on)\s+([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(20\d{2})\b/i,
+  );
+  if (monthNameEnd) {
+    const m = MONTHS[monthNameEnd[1].slice(0, 3).toLowerCase()];
+    const d = Number(monthNameEnd[2]);
+    const y = Number(monthNameEnd[3]);
+    if (m && d >= 1 && d <= 31) {
+      return { year: y, closingMonth: m, closingDay: d, closingDate: formatYMD(y, m, d) ?? undefined };
+    }
+  }
+
+  // 5. Fallback numeric range end
+  const rangeEnd = norm.match(/(?:-|\b(?:to|through))\s*(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})\b/i);
   if (rangeEnd) {
     const m = Number(rangeEnd[1]);
     const d = Number(rangeEnd[2]);
