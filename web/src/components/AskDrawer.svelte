@@ -5,13 +5,17 @@
 
   let { open = $bindable(false) }: { open: boolean } = $props();
 
-  const SUGGESTIONS = [
-    'Where did my money go this month?',
-    'How much on Coffee?',
-    'Which subscriptions am I paying for?',
-    'Top expenses YTD',
-    'Net worth snapshot',
-  ];
+  const suggestions = $derived.by(() => {
+    const base = ['Where did my money go?', 'Top expenses YTD'];
+    const insts = Array.from(
+      new Set(vaultStore.vault.accounts.filter((a) => !a.archived).map((a) => a.institution)),
+    );
+    if (insts.some((i) => /robinhood/i.test(i))) base.push('Robinhood spending YTD');
+    if (insts.some((i) => /chase/i.test(i))) base.push('Chase spending YTD');
+    if (insts.some((i) => /america/i.test(i))) base.push('BofA spending');
+    base.push('Subscriptions', 'Net worth snapshot');
+    return base.slice(0, 6);
+  });
 
   let query = $state('');
   let answer = $state<QueryAnswer | null>(null);
@@ -20,9 +24,11 @@
   $effect(() => {
     if (open) {
       setTimeout(() => inputEl?.focus(), 20);
-      if (!answer) {
-        answer = answerVaultQueryLocal('Where did my money go?', vaultStore.vault, vaultStore.windowMode);
-      }
+      answer = answerVaultQueryLocal(
+        query || 'Where did my money go?',
+        vaultStore.vault,
+        vaultStore.windowMode,
+      );
     }
   });
 
@@ -78,7 +84,7 @@
 
       <!-- Suggestion chips -->
       <div class="px-4 py-2 hairline-b bg-[var(--bg-subtle)] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        {#each SUGGESTIONS as s}
+        {#each suggestions as s}
           <button
             type="button"
             class="px-2.5 py-1 rounded-full surface text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] shrink-0"
