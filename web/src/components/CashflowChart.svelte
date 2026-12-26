@@ -143,6 +143,19 @@
     hoverIdx = null;
     onHover?.(null);
   }
+
+  const slotWidth = $derived(width / Math.max(1, points.length));
+
+  function earnedBarOpacity(i: number): number {
+    if (hoverIdx !== null && hoverIdx !== i) return 0.25;
+    return hoverIdx === i ? 1 : 0.85;
+  }
+
+  function spentBarOpacity(i: number): number {
+    if (hoverIdx !== null && hoverIdx !== i) return 0.22;
+    if (hoverIdx === i) return 0.95;
+    return hasEarnings ? 0.78 : 0.72;
+  }
 </script>
 
 <div class="relative w-full select-none touch-none">
@@ -160,12 +173,10 @@
   >
     <!-- Hover column highlight band -->
     {#if hoverIdx !== null && layout.bars[hoverIdx]}
-      {@const b = layout.bars[hoverIdx]}
-      {@const slotW = width / Math.max(1, points.length)}
       <rect
-        x={hoverIdx * slotW}
+        x={hoverIdx * slotWidth}
         y={padTop - 4}
-        width={slotW}
+        width={slotWidth}
         height={innerH + 8}
         rx="6"
         fill="var(--bg-subtle)"
@@ -185,7 +196,6 @@
 
     <!-- Bars -->
     {#each layout.bars as b, i (b.point.key)}
-      {@const dimmed = hoverIdx !== null && hoverIdx !== i}
       {#if b.earnedH > 0}
         <rect
           x={b.x}
@@ -194,7 +204,7 @@
           height={b.earnedH}
           rx="3"
           fill="var(--accent)"
-          opacity={dimmed ? 0.25 : hoverIdx === i ? 1 : 0.85}
+          opacity={earnedBarOpacity(i)}
         />
       {/if}
       {#if b.spentH > 0}
@@ -205,7 +215,7 @@
           height={b.spentH}
           rx="3"
           fill={hasEarnings ? 'var(--danger)' : 'var(--text)'}
-          opacity={dimmed ? 0.22 : hoverIdx === i ? 0.95 : hasEarnings ? 0.78 : 0.72}
+          opacity={spentBarOpacity(i)}
         />
       {/if}
     {/each}

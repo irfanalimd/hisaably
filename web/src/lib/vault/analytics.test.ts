@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Account, Transaction } from '../types';
+import type { Account, InvestmentHolding, NetWorthAccount, Transaction } from '../types';
 import {
   buildBucketBreakdown,
   buildBudgetPacing,
@@ -10,10 +10,12 @@ import {
   buildSmartInsights,
   buildSpendStructure,
   buildTopMerchants,
+  calculateLoanAmortization,
   filterTransactionsByAccount,
   matchTransactionBucket,
   resolveDateRange,
   resolvePreviousDateRange,
+  summarizeWealthComposition,
 } from './analytics';
 import { DEFAULT_BUCKETS } from './defaults';
 
@@ -376,5 +378,128 @@ describe('Hierarchical Categories, Cross-Tagging & Non-Overlapping Charts', () =
     const ins = buildSmartInsights(txs, budgetedBuckets, [], range, prefs, new Date(2026, 11, 26));
     expect(ins.some((i) => i.id === 'triage-other')).toBe(true);
     expect(ins.some((i) => i.id === 'budget-food')).toBe(true);
+  });
+});
+
+describe('Loan Amortization & Wealth Composition', () => {
+  it('calculates 0% APR loan payoff cleanly with zero interest', () => {
+    const res = calculateLoanAmortization(12000, 0, 500, new Date(2026, 0, 15), 24000);
+    expect(res.negativeAmortization).toBe(false);
+    expect(res.monthsRemaining).toBe(24);
+    expect(res.payoffDate).toBe('2028-01-01');
+    expect(res.totalInterestRemaining).toBe(0);
+    expect(res.totalRemaining).toBe(12000);
+    expect(res.progressPct).toBeCloseTo(50, 2);
+  });
+
+  it('calculates standard APR auto loan amortization accurately', () => {
+    const res = calculateLoanAmortization(20000, 6, 500, new Date(2026, 5, 10), 25000);
+    expect(res.negativeAmortization).toBe(false);
+    expect(res.monthsRemaining).toBe(45);
+    expect(res.payoffDate).toBe('2030-03-01');
+    expect(res.totalInterestRemaining).toBeGreaterThan(2300);
+    expect(res.totalInterestRemaining).toBeLessThan(2450);
+    expect(res.totalRemaining).toBeCloseTo(20000 + res.totalInterestRemaining, 1);
+    expect(res.progressPct).toBeCloseTo(20, 2);
+  });
+
+  it('detects negative amortization on high-APR loans when payment does not cover monthly interest', () => {
+    const res = calculateLoanAmortization(10000, 24, 150, new Date(2026, 5, 10));
+    expect(res.negativeAmortization).toBe(true);
+    expect(res.monthsRemaining).toBe(0);
+    expect(res.payoffDate).toBe('');
+    expect(res.progressPct).toBeUndefined();
+  });
+
+  it('caps extreme low-principal-reduction schedules safely without infinite looping', () => {
+    const res = calculateLoanAmortization(1_000_000, 12, 10_000.01, new Date(2026, 0, 1));
+    expect(res.negativeAmortization).toBe(false);
+    expect(res.monthsRemaining).toBe(600);
+    expect(res.totalRemaining).toBeGreaterThan(1_000_000);
+  });
+
+  it('handles already paid-off balance cleanly', () => {
+    const res = calculateLoanAmortization(0, 5.9, 450, new Date(2026, 5, 10), 18000);
+    expect(res.negativeAmortization).toBe(false);
+    expect(res.monthsRemaining).toBe(0);
+    expect(res.totalInterestRemaining).toBe(0);
+    expect(res.totalRemaining).toBe(0);
+    expect(res.progressPct).toBe(100);
+  });
+
+  it('summarizes non-overlapping wealth composition across assets and liabilities', () => {
+    const linked: Account[] = [
+      {
+        id: 'chk',
+        name: 'Chase Checking',
+        institution: 'Chase',
+        type: 'checking',
+        currency: 'USD',
+        color: '#10B981',
+        currentBalance: 5000,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'cc',
+        name: 'Sapphire',
+        institution: 'Chase',
+        type: 'credit_card',
+        currency: 'USD',
+        color: '#3B82F6',
+        currentBalance: 1000,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'car',
+        name: 'Auto Loan',
+        institution: 'Honda Financial',
+        type: 'loan',
+        currency: 'USD',
+        color: '#F59E0B',
+        currentBalance: 14000,
+        apr: 5.5,
+        monthlyPayment: 420,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const manual: NetWorthAccount[] = [
+      {
+        id: 'home',
+        name: 'Condo Equity',
+        kind: 'asset',
+        category: 'property',
+        balance: 20000,
+        currency: 'USD',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const holdings: InvestmentHolding[] = [
+      {
+        id: 'voo',
+        symbol: 'VOO',
+        name: 'Vanguard S&P 500',
+        assetClass: 'etf',
+        quantity: 20,
+        avgCost: 450,
+        currentPrice: 500,
+        costBasis: 9000,
+        marketValue: 10000,
+        currency: 'USD',
+        broker: 'Robinhood',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const prefs = { displayCurrency: 'USD' as const, usdToInrRate: 85.5 };
+    const comp = summarizeWealthComposition(manual, holdings, prefs, linked);
+
+    expect(comp.totalAssets).toBe(35000);
+    expect(comp.totalLiabilities).toBe(15000);
+    expect(comp.grossTotal).toBe(50000);
+    expect(comp.segments.reduce((s, x) => s + x.share, 0)).toBeCloseTo(100, 4);
+    expect(comp.assetSegments.map((s) => s.id)).toEqual(['cash_banking', 'investments', 'other_assets']);
+    expect(comp.liabilitySegments.map((s) => s.id)).toEqual(['credit_cards', 'loans']);
   });
 });

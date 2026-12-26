@@ -710,6 +710,8 @@ class VaultStore {
       dst.aliases = Array.from(new Set([...(dst.aliases ?? []), ...(src.aliases ?? []), src.name]));
       v.accounts = v.accounts.filter((a) => a.id !== fromId);
     });
+    if (this.selectedAccountId === fromId) this.selectedAccountId = toId;
+    this.recordNetWorthSnapshot();
   }
 
   deleteAccount(id: string) {

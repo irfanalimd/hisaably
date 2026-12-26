@@ -42,7 +42,7 @@
 
 {#if open}
   <div
-    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-start justify-center p-3 sm:pt-20"
+    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-start justify-center p-3 sm:pt-20 animate-backdrop"
     role="dialog"
     aria-modal="true"
   >
@@ -53,7 +53,7 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[80dvh]">
+    <div class="relative z-10 surface animate-modal w-full max-w-lg rounded-2xl overflow-hidden flex flex-col max-h-[80dvh]">
       <form
         onsubmit={(e) => {
           e.preventDefault();

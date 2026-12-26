@@ -80,6 +80,19 @@
   const topMerchants = $derived(buildTopMerchants(rangeTxs, vaultStore.vault.buckets, prefs, 8));
   const budgetPacing = $derived(buildBudgetPacing(rangeTxs, vaultStore.vault.buckets, range, prefs));
   const pacingByBucket = $derived(new Map(budgetPacing.items.map((p) => [p.bucket.id, p])));
+  const topBreakdownRows = $derived(
+    breakdown.slice(0, 8).map((item) => ({
+      item,
+      pace: pacingByBucket.get(item.bucket.id) ?? null,
+    })),
+  );
+  const activeCardUtil = $derived(
+    activeAccount?.type === 'credit_card' &&
+      activeAccount.creditLimit &&
+      typeof activeAccount.currentBalance === 'number'
+      ? (activeAccount.currentBalance / activeAccount.creditLimit) * 100
+      : null,
+  );
   const insights = $derived(
     buildSmartInsights(
       accountFilteredTxs,
@@ -223,10 +236,9 @@
               Spent · {range.label}
             {/if}
           </span>
-          {#if activeAccount?.type === 'credit_card' && activeAccount.creditLimit && typeof activeAccount.currentBalance === 'number'}
-            {@const util = (activeAccount.currentBalance / activeAccount.creditLimit) * 100}
+          {#if activeAccount && activeCardUtil !== null && activeAccount.creditLimit && typeof activeAccount.currentBalance === 'number'}
             <span class="px-2 py-0.5 rounded-full surface-subtle text-[11px] tabular">
-              Balance {formatMoney(activeAccount.currentBalance, activeAccount.currency)} / {formatMoney(activeAccount.creditLimit, activeAccount.currency)} ({util.toFixed(0)}%)
+              Balance {formatMoney(activeAccount.currentBalance, activeAccount.currency)} / {formatMoney(activeAccount.creditLimit, activeAccount.currency)} ({activeCardUtil.toFixed(0)}%)
             </span>
           {/if}
         </div>
@@ -788,59 +800,58 @@
           </div>
 
           <div class="divide-y divide-[var(--border)]">
-            {#each breakdown.slice(0, 8) as item (item.bucket.id)}
+            {#each topBreakdownRows as row (row.item.bucket.id)}
               <div class="p-3.5">
                 <div class="flex items-center justify-between text-sm gap-2">
                   <button
                     type="button"
-                    class="flex items-center gap-2 min-w-0 text-left {item.subcategories.length > 0 ? 'cursor-pointer' : 'cursor-default'}"
-                    onclick={() => item.subcategories.length > 0 && toggleExpand(item.bucket.id)}
+                    class="flex items-center gap-2 min-w-0 text-left {row.item.subcategories.length > 0 ? 'cursor-pointer' : 'cursor-default'}"
+                    onclick={() => row.item.subcategories.length > 0 && toggleExpand(row.item.bucket.id)}
                   >
-                    {#if item.subcategories.length > 0}
-                      {#if expandedBuckets[item.bucket.id]}
+                    {#if row.item.subcategories.length > 0}
+                      {#if expandedBuckets[row.item.bucket.id]}
                         <ChevronDown class="w-3.5 h-3.5 text-[var(--text-faint)] shrink-0" />
                       {:else}
                         <ChevronRight class="w-3.5 h-3.5 text-[var(--text-faint)] shrink-0" />
                       {/if}
                     {/if}
-                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${item.bucket.color}`}></span>
-                    <span class="font-medium truncate">{item.bucket.name}</span>
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${row.item.bucket.color}`}></span>
+                    <span class="font-medium truncate">{row.item.bucket.name}</span>
                   </button>
 
                   <div class="text-right tabular shrink-0">
-                    <span class="font-semibold">{formatMoney(item.total, currency)}</span>
-                    <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{item.share.toFixed(0)}%</span>
+                    <span class="font-semibold">{formatMoney(row.item.total, currency)}</span>
+                    <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{row.item.share.toFixed(0)}%</span>
                   </div>
                 </div>
 
-                {#if pacingByBucket.get(item.bucket.id)}
-                  {@const pace = pacingByBucket.get(item.bucket.id)!}
+                {#if row.pace}
                   <div class="mt-2 space-y-1">
                     <div class="relative h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
                       <div
                         class="h-full rounded-full"
-                        style={`width:${Math.min(100, pace.usedPct)}%; background:${pace.status === 'over' ? 'var(--danger)' : pace.status === 'watch' ? '#F59E0B' : 'var(--accent)'}`}
+                        style={`width:${Math.min(100, row.pace.usedPct)}%; background:${row.pace.status === 'over' ? 'var(--danger)' : row.pace.status === 'watch' ? '#F59E0B' : 'var(--accent)'}`}
                       ></div>
                       <div
                         class="absolute top-0 bottom-0 w-0.5 bg-[var(--text)]/55"
-                        style={`left:${pace.pacePct}%`}
+                        style={`left:${row.pace.pacePct}%`}
                         title="Today's month pace"
                       ></div>
                     </div>
                     <div class="flex items-center justify-between text-[10px] tabular text-[var(--text-muted)]">
-                      <span class={pace.status === 'over' ? 'text-[var(--danger)] font-semibold' : pace.status === 'watch' ? 'text-amber-500 font-medium' : 'text-[var(--accent)]'}>
-                        {pace.status === 'over'
-                          ? `Over by ${formatMoney(Math.abs(pace.remaining), currency)}`
-                          : `${formatMoney(pace.remaining, currency)} left`}
+                      <span class={row.pace.status === 'over' ? 'text-[var(--danger)] font-semibold' : row.pace.status === 'watch' ? 'text-amber-500 font-medium' : 'text-[var(--accent)]'}>
+                        {row.pace.status === 'over'
+                          ? `Over by ${formatMoney(Math.abs(row.pace.remaining), currency)}`
+                          : `${formatMoney(row.pace.remaining, currency)} left`}
                       </span>
-                      <span>{formatMoney(pace.budget, currency)} target</span>
+                      <span>{formatMoney(row.pace.budget, currency)} target</span>
                     </div>
                   </div>
                 {/if}
 
-                {#if item.subcategories.length > 0 && expandedBuckets[item.bucket.id]}
+                {#if row.item.subcategories.length > 0 && expandedBuckets[row.item.bucket.id]}
                   <div class="mt-2.5 pl-5 space-y-1.5 hairline-t pt-2">
-                    {#each item.subcategories as sub}
+                    {#each row.item.subcategories as sub}
                       <div class="flex items-center justify-between text-xs text-[var(--text-muted)]">
                         <span class="truncate">{sub.bucket.name}</span>
                         <span class="tabular font-medium text-[var(--text)]">

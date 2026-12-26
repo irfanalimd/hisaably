@@ -7,6 +7,13 @@
   const prefs = $derived(vaultStore.vault.preferences);
   const currency = $derived(prefs.displayCurrency);
   const summary = $derived(summarizePortfolio(vaultStore.vault.holdings, prefs));
+  const holdingRows = $derived(
+    vaultStore.vault.holdings.map((h) => {
+      const pnl = h.marketValue - h.costBasis;
+      const pnlPct = h.costBasis > 0 ? (pnl / h.costBasis) * 100 : 0;
+      return { h, pnl, pnlPct };
+    }),
+  );
 
   const CLASS_COLORS: Record<string, string> = {
     equity: '#00C805',
@@ -168,39 +175,37 @@
     </div>
   {:else}
     <div class="surface rounded-2xl divide-y divide-[var(--border)]">
-      {#each vaultStore.vault.holdings as h (h.id)}
-        {@const pnl = h.marketValue - h.costBasis}
-        {@const pnlPct = h.costBasis > 0 ? (pnl / h.costBasis) * 100 : 0}
+      {#each holdingRows as row (row.h.id)}
         <div class="px-4 py-3.5 flex items-center justify-between gap-3">
           <div class="min-w-0">
             <div class="flex items-center gap-2">
-              <span class="text-sm font-semibold tracking-tight">{h.symbol}</span>
+              <span class="text-sm font-semibold tracking-tight">{row.h.symbol}</span>
               <span class="text-[11px] px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)]">
-                {CLASS_LABELS[h.assetClass] ?? h.assetClass}
+                {CLASS_LABELS[row.h.assetClass] ?? row.h.assetClass}
               </span>
-              <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline">{h.broker}</span>
+              <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline">{row.h.broker}</span>
             </div>
             <div class="text-xs text-[var(--text-muted)] truncate mt-0.5">
-              {h.name} · <span class="tabular">{h.quantity} units @ {formatMoney(h.currentPrice, h.currency)}</span>
+              {row.h.name} · <span class="tabular">{row.h.quantity} units @ {formatMoney(row.h.currentPrice, row.h.currency)}</span>
             </div>
           </div>
 
           <div class="flex items-center gap-3 shrink-0">
             <div class="text-right tabular">
-              <div class="text-sm font-semibold">{formatMoney(h.marketValue, h.currency)}</div>
-              <div class="text-[11px] font-medium {pnl >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
-                {pnl >= 0 ? '+' : ''}{formatMoney(pnl, h.currency)} ({pnl >= 0 ? '+' : ''}{pnlPct.toFixed(1)}%)
+              <div class="text-sm font-semibold">{formatMoney(row.h.marketValue, row.h.currency)}</div>
+              <div class="text-[11px] font-medium {row.pnl >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+                {row.pnl >= 0 ? '+' : ''}{formatMoney(row.pnl, row.h.currency)} ({row.pnl >= 0 ? '+' : ''}{row.pnlPct.toFixed(1)}%)
               </div>
-              {#if h.currency !== currency}
+              {#if row.h.currency !== currency}
                 <div class="text-[10px] text-[var(--text-faint)]">
-                  ≈ {formatMoney(convertCurrency(h.marketValue, h.currency, currency, prefs.usdToInrRate), currency)}
+                  ≈ {formatMoney(convertCurrency(row.h.marketValue, row.h.currency, currency, prefs.usdToInrRate), currency)}
                 </div>
               {/if}
             </div>
             <button
               type="button"
               class="btn-ghost p-1.5 hover:text-[var(--danger)]"
-              onclick={() => vaultStore.deleteHolding(h.id)}
+              onclick={() => vaultStore.deleteHolding(row.h.id)}
               aria-label="Remove holding"
             >
               <Trash2 class="w-3.5 h-3.5" />

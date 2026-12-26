@@ -3,8 +3,10 @@
     Activity,
     Check,
     Copy,
+    HelpCircle,
     Landmark,
     Lock,
+    Moon,
     Plus,
     Receipt,
     Repeat,
@@ -12,12 +14,14 @@
     Search,
     ShieldAlert,
     Sliders,
+    Sun,
     TrendingUp,
   } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import { MODULE_REGISTRY, type HisablyModuleMeta } from '../lib/modules/registry';
   import { vaultStore } from '../lib/vault/store.svelte';
   import AskDrawer from './AskDrawer.svelte';
+  import ShortcutsModal from './ShortcutsModal.svelte';
   import ExpensesModule from '../modules/ExpensesModule.svelte';
   import IngestModule from '../modules/IngestModule.svelte';
   import InvestmentsModule from '../modules/InvestmentsModule.svelte';
@@ -26,21 +30,117 @@
   import SettingsModule from '../modules/SettingsModule.svelte';
   import SubscriptionsModule from '../modules/SubscriptionsModule.svelte';
 
+  const SHORTCUT_MODULES: Record<string, string> = {
+    '1': 'overview',
+    '2': 'expenses',
+    '3': 'subscriptions',
+    '4': 'investments',
+    '5': 'net-worth',
+    '6': 'ingest',
+  };
+
   let copiedRecovery = $state(false);
   let askOpen = $state(false);
+  let shortcutsOpen = $state(false);
+  let systemDark = $state(false);
+
+  const isDark = $derived(
+    vaultStore.vault.preferences.theme === 'dark' ||
+      (vaultStore.vault.preferences.theme === 'system' && systemDark),
+  );
+
+  function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (target.isContentEditable) return true;
+    return Boolean(target.closest('[contenteditable="true"]'));
+  }
 
   onMount(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        askOpen = !askOpen;
-      }
-    };
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (mq) {
+      systemDark = mq.matches;
+      const onThemeChange = (ev: MediaQueryListEvent) => {
+        systemDark = ev.matches;
+        if (vaultStore.vault.preferences.theme === 'system') {
+          vaultStore.applyTheme('system');
+        }
+      };
+      mq.addEventListener('change', onThemeChange);
+      const onKey = (e: KeyboardEvent) => handleGlobalKeydown(e);
+      window.addEventListener('keydown', onKey);
+      return () => {
+        mq.removeEventListener('change', onThemeChange);
+        window.removeEventListener('keydown', onKey);
+      };
+    }
+
+    const onKey = (e: KeyboardEvent) => handleGlobalKeydown(e);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const mobileTabs = $derived(MODULE_REGISTRY.filter((m) => m.mobilePin));
+  function handleGlobalKeydown(e: KeyboardEvent) {
+    // ⌘K / Ctrl+K toggles Ask Vault globally
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      shortcutsOpen = false;
+      askOpen = !askOpen;
+      return;
+    }
+
+    // Esc closes top-level shell overlays cleanly
+    if (e.key === 'Escape') {
+      if (shortcutsOpen) {
+        shortcutsOpen = false;
+        return;
+      }
+      if (askOpen) {
+        askOpen = false;
+        return;
+      }
+      if (vaultStore.quickAddOpen) {
+        vaultStore.quickAddOpen = false;
+        return;
+      }
+      return;
+    }
+
+    // Ignore all single-key shortcuts when modifiers are held or user is typing in an input
+    if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) {
+      return;
+    }
+
+    if (e.key === '?') {
+      e.preventDefault();
+      askOpen = false;
+      shortcutsOpen = !shortcutsOpen;
+      return;
+    }
+
+    // Don't fire navigation/create shortcuts while Ask or QuickAdd modal is open
+    if (askOpen || vaultStore.quickAddOpen) return;
+
+    const lower = e.key.toLowerCase();
+    if (lower === 'n') {
+      e.preventDefault();
+      shortcutsOpen = false;
+      vaultStore.quickAddOpen = true;
+      return;
+    }
+    if (lower === 'i') {
+      e.preventDefault();
+      shortcutsOpen = false;
+      vaultStore.activeModule = 'ingest';
+      return;
+    }
+    if (SHORTCUT_MODULES[e.key]) {
+      e.preventDefault();
+      shortcutsOpen = false;
+      vaultStore.activeModule = SHORTCUT_MODULES[e.key];
+    }
+  }
 
   const iconMap = {
     activity: Activity,
@@ -52,9 +152,16 @@
     sliders: Sliders,
   };
 
+  const navItems = MODULE_REGISTRY.map((mod) => ({ ...mod, Icon: iconMap[mod.icon] }));
+  const mobileTabs = $derived(navItems.filter((m) => m.mobilePin));
+
   function toggleCurrency() {
     const next = vaultStore.vault.preferences.displayCurrency === 'INR' ? 'USD' : 'INR';
     vaultStore.updatePreferences({ displayCurrency: next });
+  }
+
+  function toggleTheme() {
+    vaultStore.updatePreferences({ theme: isDark ? 'light' : 'dark' });
   }
 
   async function copyRecovery() {
@@ -108,8 +215,7 @@
       </button>
 
       <nav class="space-y-0.5">
-        {#each MODULE_REGISTRY as mod}
-          {@const Icon = iconMap[mod.icon]}
+        {#each navItems as mod (mod.id)}
           <button
             type="button"
             class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium transition-colors {isActive(mod)
@@ -117,7 +223,7 @@
               : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg-subtle)]/60'}"
             onclick={() => (vaultStore.activeModule = mod.id)}
           >
-            <Icon class="w-4 h-4 {isActive(mod) ? 'text-[var(--accent)]' : ''}" />
+            <mod.Icon class="w-4 h-4 {isActive(mod) ? 'text-[var(--accent)]' : ''}" />
             <span>{mod.label}</span>
           </button>
         {/each}
@@ -151,14 +257,40 @@
                 ? 'Sync Error'
                 : 'E2EE Synced'}
         </span>
-        <button
-          type="button"
-          class="hover:text-[var(--text)]"
-          title="Lock Vault"
-          onclick={() => vaultStore.lockVault()}
-        >
-          <Lock class="w-3.5 h-3.5" />
-        </button>
+
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            class="btn-ghost p-1"
+            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            onclick={toggleTheme}
+          >
+            {#if isDark}
+              <Sun class="w-3.5 h-3.5" />
+            {:else}
+              <Moon class="w-3.5 h-3.5" />
+            {/if}
+          </button>
+          <button
+            type="button"
+            class="btn-ghost p-1"
+            title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+            onclick={() => (shortcutsOpen = !shortcutsOpen)}
+          >
+            <HelpCircle class="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            class="btn-ghost p-1"
+            title="Lock Vault"
+            aria-label="Lock Vault"
+            onclick={() => vaultStore.lockVault()}
+          >
+            <Lock class="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     </div>
   </aside>
@@ -172,7 +304,7 @@
       <span class="font-semibold text-sm tracking-tight">Hisably</span>
     </div>
 
-    <div class="flex items-center gap-2">
+    <div class="flex items-center gap-1.5">
       <button
         type="button"
         class="btn-ghost p-1.5"
@@ -180,6 +312,18 @@
         aria-label="Ask Hisably"
       >
         <Search class="w-4 h-4" />
+      </button>
+      <button
+        type="button"
+        class="btn-ghost p-1.5"
+        onclick={toggleTheme}
+        aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+      >
+        {#if isDark}
+          <Sun class="w-4 h-4" />
+        {:else}
+          <Moon class="w-4 h-4" />
+        {/if}
       </button>
       <button
         type="button"
@@ -276,8 +420,7 @@
   <!-- Mobile iOS Bottom Tab Bar -->
   <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 backdrop-blur-lg bg-[var(--bg)]/90 hairline-t safe-bottom">
     <div class="grid grid-cols-5 px-1 pt-1.5 pb-1">
-      {#each mobileTabs as mod}
-        {@const Icon = iconMap[mod.icon]}
+      {#each mobileTabs as mod (mod.id)}
         <button
           type="button"
           class="flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium {isActive(mod)
@@ -285,7 +428,7 @@
             : 'text-[var(--text-muted)]'}"
           onclick={() => (vaultStore.activeModule = mod.id)}
         >
-          <Icon class="w-[19px] h-[19px]" />
+          <mod.Icon class="w-[19px] h-[19px]" />
           <span>{mod.shortLabel}</span>
         </button>
       {/each}
@@ -294,3 +437,4 @@
 </div>
 
 <AskDrawer bind:open={askOpen} />
+<ShortcutsModal bind:open={shortcutsOpen} />
