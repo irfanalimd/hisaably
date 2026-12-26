@@ -18,6 +18,7 @@ import type {
   Bucket,
   GitSyncStatus,
   InvestmentHolding,
+  MerchantRule,
   NetWorthAccount,
   ServerOcrCapabilities,
   ServerUser,
@@ -31,6 +32,15 @@ import { buildImportHash, classifyMerchant } from '../parsers/categorizer';
 import type { DetectedAccountHint } from '../parsers/types';
 import { convertCurrency, summarizeNetWorth, toISODate } from './analytics';
 import { createEmptyVault } from './defaults';
+import {
+  applyMerchantRulesToTransactions,
+  applyTransactionPatch,
+  buildSplitTransactions,
+  extractSplitBaseHash,
+  normalizeMerchantPattern,
+  type SplitLegInput,
+  type TransactionPatch,
+} from './ledger';
 import { findMatchingAccountInList, normalizeVaultData } from './normalize';
 
 const IDB_NAME = 'hisably_vault_cache';
@@ -556,7 +566,13 @@ class VaultStore {
     const occCounts = new Map<string, number>();
 
     for (const t of this.vault.transactions) {
-      if (t.importedHash) keys.add(t.importedHash);
+      if (t.importedHash) {
+        keys.add(t.importedHash);
+        const splitBase = extractSplitBaseHash(t.importedHash);
+        if (splitBase !== t.importedHash) {
+          keys.add(splitBase);
+        }
+      }
       const base = buildImportHash(t.date, t.amount, t.currency, t.merchant, t.direction, 1);
       const occ = (occCounts.get(base) ?? 0) + 1;
       occCounts.set(base, occ);
@@ -909,6 +925,73 @@ class VaultStore {
     this.mutate((v) => {
       v.transactions = v.transactions.filter((t) => t.id !== txId);
     });
+  }
+
+  updateTransaction(txId: string, patch: TransactionPatch) {
+    this.mutate((v) => {
+      const idx = v.transactions.findIndex((t) => t.id === txId);
+      if (idx < 0) return;
+      const updated = applyTransactionPatch(v.transactions[idx], patch);
+      const dateChanged = updated.date !== v.transactions[idx].date;
+      v.transactions[idx] = updated;
+      if (dateChanged) {
+        v.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      }
+    });
+  }
+
+  splitTransaction(txId: string, legs: SplitLegInput[]): Transaction[] {
+    const original = this.vault.transactions.find((t) => t.id === txId);
+    if (!original) {
+      throw new Error('Transaction not found');
+    }
+    const splitItems = buildSplitTransactions(original, legs);
+    this.mutate((v) => {
+      const idx = v.transactions.findIndex((t) => t.id === txId);
+      if (idx < 0) return;
+      v.transactions.splice(idx, 1, ...splitItems);
+    });
+    return splitItems;
+  }
+
+  upsertMerchantRule(rule: MerchantRule) {
+    const pattern = normalizeMerchantPattern(rule.pattern);
+    if (!pattern || !rule.bucketId) return;
+    this.mutate((v) => {
+      const existing = v.merchantRules.find(
+        (r) => normalizeMerchantPattern(r.pattern) === pattern,
+      );
+      const isSubscription = Boolean(rule.isSubscription || rule.bucketId === 'subscriptions');
+      if (existing) {
+        existing.pattern = pattern;
+        existing.bucketId = rule.bucketId;
+        existing.isSubscription = isSubscription;
+      } else {
+        v.merchantRules.unshift({
+          pattern,
+          bucketId: rule.bucketId,
+          isSubscription,
+        });
+      }
+    });
+  }
+
+  deleteMerchantRule(pattern: string) {
+    const norm = normalizeMerchantPattern(pattern);
+    this.mutate((v) => {
+      v.merchantRules = v.merchantRules.filter(
+        (r) => normalizeMerchantPattern(r.pattern) !== norm,
+      );
+    });
+  }
+
+  applyAllMerchantRules(): number {
+    let updated = 0;
+    this.mutate((v) => {
+      const bucketMap = new Map(v.buckets.map((b) => [b.id, b]));
+      updated = applyMerchantRulesToTransactions(v.transactions, v.merchantRules, bucketMap);
+    });
+    return updated;
   }
 
   addBucket(bucket: Omit<Bucket, 'id'>): string | null {

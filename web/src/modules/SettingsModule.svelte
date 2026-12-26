@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { Check, CloudDownload, Copy, Download, GitBranch, KeyRound, Lock, LogOut, RefreshCw, Shield, Trash2, Users } from 'lucide-svelte';
+  import { Check, CloudDownload, Copy, Download, GitBranch, KeyRound, Lock, LogOut, RefreshCw, Shield, Sparkles, Trash2, Users } from 'lucide-svelte';
   import { onMount } from 'svelte';
+  import MerchantRulesDrawer from '../components/MerchantRulesDrawer.svelte';
   import { api } from '../lib/api';
   import type {
     AdminUserSummary,
@@ -22,6 +23,7 @@
   let cycleDay = $state(vaultStore.vault.preferences.billingCycleStartDay);
   let customDays = $state(vaultStore.vault.preferences.customRollingDays);
   let savedPrefsNotice = $state('');
+  let rulesOpen = $state(false);
 
   // Admin state
   let invites = $state<InviteRecord[]>([]);
@@ -308,6 +310,26 @@
       <button type="submit" class="btn-primary px-5 py-2 text-xs">Save Preferences</button>
     </div>
   </form>
+
+  <!-- Merchant Auto-Rules -->
+  <div class="surface rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <div class="text-sm font-semibold flex items-center gap-2">
+        <Sparkles class="w-4 h-4 text-[var(--accent)]" />
+        Merchant Auto-Rules
+      </div>
+      <p class="text-xs text-[var(--text-muted)] mt-0.5 tabular">
+        {vaultStore.vault.merchantRules.length} custom {vaultStore.vault.merchantRules.length === 1 ? 'rule' : 'rules'} · automatically categorizes matching merchants on import or across your ledger.
+      </p>
+    </div>
+    <button
+      type="button"
+      class="surface px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
+      onclick={() => (rulesOpen = true)}
+    >
+      Manage Rules
+    </button>
+  </div>
 
   <!-- Vault Security Controls -->
   <div class="surface rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
@@ -599,3 +621,5 @@
     </div>
   {/if}
 </div>
+
+<MerchantRulesDrawer bind:open={rulesOpen} />
