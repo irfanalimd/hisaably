@@ -20,7 +20,10 @@ function matchesRulePattern(haystack: string, pattern: string): boolean {
 }
 
 export const CARD_BILL_PAYOFF_RE =
-  /\b(credit crd epay|chase card serv|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay|credit card bill payment|card payment|payment thank you|autopay payment|online payment.*thank you|ba electronic payment)\b/i;
+  /\b(credit crd epay|chase card serv|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|robinhood.*(gold\s*)?card|rh\s*(gold\s*)?card|robinhood\s*credit|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay|credit card bill payment|card payment|payment thank you|autopay payment|online payment.*thank you|ba electronic payment)\b/i;
+
+export const INVESTMENT_CONTRIBUTION_RE =
+  /\b(rh\s*brokerag|robinhood\s*(securities|funds|markets|app)?|fidelity\s*(brokerage|investments|inv)?|vanguard|charles\s*schwab|schwab\s*brokerage|zerodha|groww|coinbase|interactive\s*brokers|wealthfront|betterment)\b/i;
 
 export const EARNINGS_SIGNAL_RE =
   /\b(des:payroll|payroll|direct deposit|salary|paycheck|des:expense|reimburse|dividend|interest earned|bonus|stipend|freelance|irs treas|tax ref)\b/i;
@@ -33,7 +36,7 @@ export function classifyMerchant(
 ): { bucketId: string; isSubscription: boolean } {
   const haystack = `${merchant} ${note}`.toLowerCase().trim();
 
-  // 1. User-learned custom rules ALWAYS win first
+  // 1. User-learned custom rules win first
   for (const rule of customRules) {
     if (!rule.pattern) continue;
     if (matchesRulePattern(haystack, rule.pattern)) {
@@ -44,17 +47,21 @@ export function classifyMerchant(
     }
   }
 
-  // 2. Credit card payoffs & internal transfers ALWAYS stay neutral transfers (zero double-counting)
+  // 2. Credit card payoffs (including Robinhood Gold Card payments) & internal transfers stay neutral transfers
   if (
     CARD_BILL_PAYOFF_RE.test(haystack) ||
-    /\b(zelle payment|online banking transfer|wire transfer|self transfer|pmnt sent.*brokerag)\b/i.test(
-      haystack,
-    )
+    /\b(zelle payment|online banking transfer|wire transfer|self transfer)\b/i.test(haystack)
   ) {
     return { bucketId: 'transfers', isSubscription: false };
   }
 
-  // 3. Genuine earnings (Payroll, Salary, Direct Deposit, Tax Refund, Reimbursements)
+  // 3. Brokerage / investment contributions (Robinhood Brokerage, Fidelity, Vanguard, Zerodha, etc.)
+  // Checked AFTER card payoffs so "Robinhood Card Payment" -> transfers, while "Rh Brokerag" -> investments!
+  if (direction === 'debit' && INVESTMENT_CONTRIBUTION_RE.test(haystack)) {
+    return { bucketId: 'investments', isSubscription: false };
+  }
+
+  // 4. Genuine earnings (Payroll, Salary, Direct Deposit, Tax Refund, Reimbursements)
   if (direction === 'credit' && EARNINGS_SIGNAL_RE.test(haystack)) {
     const isSalary = /\b(payroll|salary|paycheck|direct deposit)\b/i.test(haystack);
     return { bucketId: isSalary ? 'income-salary' : 'income-other', isSubscription: false };
