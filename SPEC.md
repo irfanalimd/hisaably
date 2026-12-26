@@ -1,0 +1,121 @@
+# Hisably — Living Product & Architecture Specification
+
+> **Status:** Active (Living Document)  
+> **Repository:** [`irfanalimd/hisably`](https://github.com/irfanalimd/hisably) (Open Source)  
+> **Encrypted Vault Sync Repo:** Private per-deployment GitHub repository (default: `<owner>/hisably-data`)
+
+---
+
+## 1. Vision & Product Principles
+
+**Hisably** is a fast, lightweight, modular personal finance hub usable seamlessly across desktop browsers and iOS devices (installable PWA).
+
+- **Design Bar:** Launch-grade restraint, typography, and motion inspired by Apple and Robinhood. High information density without clutter, strict tabular numerals (`tabular-nums`), crisp hairline borders, instant scannability, and zero "AI-slop" bloat.
+- **Modular by Construction:** Core infrastructure (auth, end-to-end encryption, encrypted sync, navigation shell, ingestion studio, module registry) is cleanly separated from domain modules so new capabilities (financial or non-financial) plug in cleanly without rewriting core.
+- **Zero-Knowledge Privacy:** All financial records are encrypted end-to-end on the user's device before transmission. Even the server administrator cannot read any user's transactions, balances, or investments.
+- **Local-First & Low-Dependency:** PDF bank statements, investment PDFs, and payment screenshots parse deterministically without external APIs by default. Optional ephemeral server-side parsing handles heavy batches, and an optional user-supplied OpenAI API key (stored encrypted inside the user's own vault) provides an intelligent fallback when desired.
+- **Lightweight Self-Hosting:** Engineered to run comfortably on modest VPS hardware (e.g., Ubuntu, 4 vCPU, 2 GB RAM) via Docker Compose or a single static binary + PostgreSQL.
+
+---
+
+## 2. Technology Stack
+
+| Layer | Technology | Rationale |
+| :--- | :--- | :--- |
+| **Backend** | **Go 1.24** (`net/http`, `pgx/v5`) | Single static binary with embedded frontend (`go:embed`), ~15–30 MB RAM idle, sub-millisecond latency. |
+| **Database** | **PostgreSQL 16 (Alpine)** | Rock-solid consistency, transactional vault versioning, tuned for low-memory VPS deployments. |
+| **Frontend** | **Svelte 5 + TypeScript + Vite + Tailwind CSS v4** | Ultra-small runtime footprint, reactive without VDOM overhead, native-feeling desktop & iOS PWA. |
+| **Encryption** | **Web Crypto API (`PBKDF2-SHA256` + `AES-256-GCM`)** | Built into every modern browser including iOS Safari; zero third-party crypto library dependencies. |
+| **Local Ingestion** | **PDF.js + Tesseract.js (WASM)** | Runs directly in browser for strict E2EE and zero VPS CPU load; optional ephemeral server fallback via `pdftotext` / `tesseract`. |
+| **Optional AI** | **BYO OpenAI API (Client-Direct / Vault-Stored Key)** | Opt-in fallback for complex/messy statements, receipts, or nuanced auto-bucketing. |
+| **Vault Backup** | **Private GitHub Repository Sync** | Automatic push of each user's encrypted ciphertext vault (`vaults/<user_id>.enc.json`) with auto-creation/bootstrap when no private repo exists yet. |
+| **Deployment** | **Docker Compose** (primary) & **Single Binary + systemd** | One-command reproducible self-hosting anywhere. |
+
+---
+
+## 3. Security, Auth & Zero-Knowledge E2EE
+
+1. **Invite-Only Access:**
+   - First-run setup creates the admin account (or via `HISABLY_ADMIN_BOOTSTRAP_TOKEN` / first-user setup).
+   - No open signup. Admins generate single-use or limited-use invite codes (`HSB-XXXX-XXXX`) from the Admin panel or CLI.
+2. **Zero-Knowledge Key Hierarchy:**
+   - At registration, the client generates a random 256-bit **Data Encryption Key (DEK)** and a random **Salt**.
+   - From the user's password, the client derives two separate keys via `PBKDF2-SHA256` (310,000 iterations):
+     - **Auth Verifier** → sent to the Go server, hashed with `bcrypt` for login authentication. The server never sees the raw password or vault key.
+     - **Password KEK** → wraps the DEK locally with `AES-256-GCM`.
+   - The client also generates a **One-Time Recovery Key** (formatted human-readable 24-character key) which derives a **Recovery KEK** to independently wrap the same DEK.
+   - If the user forgets their password, the Recovery Key unwraps the DEK locally, re-wraps it under a new password, and updates the server auth verifier—without losing a single byte of data.
+3. **Encrypted Storage & Private GitHub Data Repo:**
+   - PostgreSQL stores only `ciphertext`, `iv`, `version`, and opaque metadata—never plaintext amounts, merchants, holdings, or notes.
+   - Whenever a user's encrypted vault updates, the backend asynchronously commits `vaults/<user_id>.enc.json` to the deployment's **private GitHub data repository**.
+   - **Auto-Bootstrap:** On startup or from Admin Settings, if a GitHub token (`GITHUB_SYNC_TOKEN`) is configured and the target private data repo does not exist yet, Hisably automatically creates the private repository via GitHub API and initializes it. If no token is configured, the Admin UI guides the host to connect or create one.
+
+---
+
+## 4. Modular Architecture
+
+Hisably exposes a typed `HisablyModule` registry on the frontend (`src/lib/modules/registry.ts`) paired with namespaced encrypted collections inside each user's vault:
+
+- **Core Shell:** Auth, Unlock/Lock Vault, Recovery Key Manager, Encrypted Sync Engine (IndexedDB cache + optimistic versioned sync), Currency & Window Controls, Command/Import Studio, Theme Engine (Light/Dark), Admin Invite & Repo Sync Panel.
+- **Module 1 — `overview` (Pulse):** Instant executive dashboard with interactive scrubbable spend curve, rolling/cycle/YTD toggle, bucket distribution (Food, Beverages, Subscriptions, etc.), net worth snapshot, and recent activity.
+- **Module 2 — `expenses` (Ledger & Buckets):** High-speed searchable ledger, customizable buckets (**Food**, **Beverages**, **Subscriptions**, Groceries, Transport, Housing, Utilities, Shopping, Health, Travel, Transfers, Other), custom user buckets, merchant auto-categorization rules, manual quick-add, and multi-currency display (`INR ₹` & `USD $`).
+- **Module 3 — `subscriptions` (Recurring):** Dedicated subscription bucket tracker showing monthly/annualized burn in INR & USD, renewal cadence, auto-detected recurring charges, and active/paused status.
+- **Module 4 — `investments` (Portfolio):** Holdings table & asset allocation (Equities, Mutual Funds, ETFs, Bonds, Crypto, Cash), cost basis vs. market value, unrealized P&L, and **zero-config investment PDF auto-parsing** (CAS/CAMS/KFintech, Zerodha, Groww, Robinhood, Fidelity, Schwab, Vanguard, and generic brokerage statements).
+- **Module 5 — `net-worth` (Wealth):** Assets (investments, bank accounts, cash, property) minus liabilities (credit cards, loans), interactive net worth trendline, INR/USD currency consolidation, and historical snapshots.
+- **Module 6 — `ingest` (Smart Import Studio):** Drag-and-drop, file picker, iOS photo upload, or `Cmd+V` clipboard screenshot paste.
+
+---
+
+## 5. Time Windows & Currencies
+
+- **Currencies:** Native **INR (`₹`, Indian digit grouping `1,24,500`)** and **USD (`$`, `1,245.00`)** support with a user-configurable FX display rate so mixed-currency views unify cleanly while preserving original transaction currency.
+- **Rolling Window:** Toggleable presets (**7D**, **14D**, **30D**, **90D**) plus a **custom N-day** rolling window.
+- **Custom Monthly Billing Cycle:** User-configurable cycle start day (e.g., `1st` calendar month, or `25th → 24th` salary/statement cycle).
+- **Year-to-Date (YTD):** Instant YTD view with optional **Calendar Year (Jan–Dec)** or **Financial Year (Apr–Mar)** toggle.
+
+---
+
+## 6. Local-First Parsing, OCR & Optional OpenAI Fallback
+
+### Bank Statement PDFs (Deterministic Local Parsers)
+- **State Bank of India (SBI)**
+- **ICICI Bank**
+- **Bank of America (BofA)**
+- **Chase Bank**
+- **Generic Tabular Statement Fallback** (coordinate/regex row extraction)
+
+### Payment Screenshot OCR (Client-Side Tesseract.js WASM)
+- **Apple Pay**
+- **UPI (Generic / BHIM / Bank UPI)**
+- **Google Pay (GPay)**
+- **PhonePe**
+- **Paytm**
+
+### Investment Statement PDFs (Auto-Detected)
+- Automatically detects investment/portfolio statements vs. bank statements by structural fingerprints and extracts symbol/scheme, quantity/units, average cost, current value, currency, and asset class with zero manual template selection.
+
+### Heavy Batch Server Fallback & Optional OpenAI
+- **Server-Side Ephemeral Fallback:** `POST /api/v1/parse/extract` extracts raw text via `pdftotext` / `tesseract` strictly in memory (never written to disk or logged) for heavy multi-page PDFs or low-power mobile devices, returning raw text to the client to parse and encrypt.
+- **Optional OpenAI Adapter:** Users can optionally save their own OpenAI API key (encrypted inside their own vault, never stored in plaintext on the server) and select a model (e.g., `gpt-4o-mini` / `gpt-4.1-mini`) to extract structured transactions/holdings or refine bucket classification from messy receipts or unfamiliar PDFs.
+
+---
+
+## 7. Changelog & Living Backlog
+
+### Implemented (v0.1 Foundation)
+- [x] Living specification (`SPEC.md`)
+- [x] Go + PostgreSQL backend with embedded migrations, invite-only auth, E2EE vault API, GitHub private data repo auto-bootstrap & sync, and ephemeral OCR/PDF fallback
+- [x] Zero-knowledge Web Crypto vault + one-time Recovery Key + IndexedDB offline cache
+- [x] Bank PDF parsers (SBI, ICICI, BofA, Chase), Investment PDF auto-parser, Payment screenshot OCR parsers (Apple Pay, UPI, GPay, PhonePe, Paytm), Smart Categorizer (Food, Beverages, Subscriptions, etc.), and optional OpenAI fallback
+- [x] Apple/Robinhood-grade Svelte 5 PWA (Overview, Expenses, Subscriptions, Investments, Net Worth, Import Studio, Settings & Admin)
+- [x] Docker Compose (memory-tuned Go + Postgres 16) and single-binary deployment docs
+
+### Planned / Future Modules
+- [ ] Shared household / split expenses vault (per-group shared key)
+- [ ] Apple Shortcuts quick-capture integration for iOS screenshots
+- [ ] Recurring budget targets & pacing alerts
+- [ ] CSV/OFX export & encrypted backup download
+- [ ] Custom user-defined modules / life-hub widgets (notes, documents, goals)
+
+### Removed / Deferred
+- *(None yet — edit this section whenever scope is pruned.)*

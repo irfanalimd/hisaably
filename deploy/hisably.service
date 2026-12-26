@@ -1,0 +1,17 @@
+[Unit]
+Description=Hisably Personal Finance Hub
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=hisably
+WorkingDirectory=/opt/hisably
+EnvironmentFile=/opt/hisably/.env
+ExecStart=/opt/hisably/hisably
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

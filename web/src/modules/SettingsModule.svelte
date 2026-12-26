@@ -1,0 +1,447 @@
+<script lang="ts">
+  import { Check, Copy, GitBranch, KeyRound, Lock, LogOut, RefreshCw, Shield, Trash2, Users } from 'lucide-svelte';
+  import { onMount } from 'svelte';
+  import { api } from '../lib/api';
+  import type { AdminUserSummary, Currency, GitSyncStatus, InviteRecord, WindowMode } from '../lib/types';
+  import { vaultStore } from '../lib/vault/store.svelte';
+
+  const prefs = $derived(vaultStore.vault.preferences);
+  const isAdmin = $derived(vaultStore.user?.role === 'admin');
+
+  // Personal preferences local bindings
+  let openaiKey = $state(vaultStore.vault.preferences.openaiApiKey ?? '');
+  let openaiModel = $state(vaultStore.vault.preferences.openaiModel ?? 'gpt-4o-mini');
+  let usdToInr = $state(vaultStore.vault.preferences.usdToInrRate);
+  let cycleDay = $state(vaultStore.vault.preferences.billingCycleStartDay);
+  let customDays = $state(vaultStore.vault.preferences.customRollingDays);
+  let savedPrefsNotice = $state('');
+
+  // Admin state
+  let invites = $state<InviteRecord[]>([]);
+  let adminUsers = $state<AdminUserSummary[]>([]);
+  let gitSync = $state<GitSyncStatus>(vaultStore.gitSync);
+  let inviteNote = $state('');
+  let inviteMaxUses = $state(1);
+  let copiedCode = $state('');
+
+  // Private GitHub Data Repo setup form
+  let ghToken = $state('');
+  let ghRepo = $state(vaultStore.gitSync.repo || 'hisably-data');
+  let ghBusy = $state(false);
+  let ghMessage = $state('');
+  let ghError = $state('');
+
+  onMount(async () => {
+    if (isAdmin) {
+      await loadAdminData();
+    }
+  });
+
+  async function loadAdminData() {
+    try {
+      const [invRes, usrRes, gsRes] = await Promise.all([
+        api.adminListInvites(),
+        api.adminListUsers(),
+        api.adminGitSyncStatus(),
+      ]);
+      invites = invRes.invites;
+      adminUsers = usrRes.users;
+      gitSync = gsRes;
+      vaultStore.gitSync = gsRes;
+      if (gsRes.repo) ghRepo = gsRes.repo;
+    } catch {
+      // ignore
+    }
+  }
+
+  function savePreferences(e: SubmitEvent) {
+    e.preventDefault();
+    vaultStore.updatePreferences({
+      usdToInrRate: Number(usdToInr) > 0 ? Number(usdToInr) : 85.5,
+      billingCycleStartDay: Math.max(1, Math.min(28, Number(cycleDay) || 1)),
+      customRollingDays: Math.max(2, Math.min(365, Number(customDays) || 30)),
+      openaiApiKey: openaiKey.trim() || undefined,
+      openaiModel: openaiModel.trim() || 'gpt-4o-mini',
+    });
+    savedPrefsNotice = 'Saved & encrypted in your vault.';
+    setTimeout(() => (savedPrefsNotice = ''), 2500);
+  }
+
+  async function createInvite(e: SubmitEvent) {
+    e.preventDefault();
+    const { invite } = await api.adminCreateInvite(inviteNote, inviteMaxUses, 14);
+    invites = [invite, ...invites];
+    inviteNote = '';
+    await copyCode(invite.code);
+  }
+
+  async function revokeInvite(code: string) {
+    await api.adminRevokeInvite(code);
+    invites = invites.map((i) => (i.code === code ? { ...i, revoked: true } : i));
+  }
+
+  async function copyCode(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      copiedCode = code;
+      setTimeout(() => (copiedCode = ''), 1800);
+    } catch {
+      // ignore
+    }
+  }
+
+  async function configureGitSync(e: SubmitEvent) {
+    e.preventDefault();
+    ghBusy = true;
+    ghError = '';
+    ghMessage = '';
+    try {
+      const st = await api.adminGitSyncConfigure(ghToken, ghRepo, 'main');
+      gitSync = st;
+      vaultStore.gitSync = st;
+      ghToken = '';
+      ghMessage = st.autoCreated
+        ? `Auto-created private repo ${st.repo} and synced encrypted vaults.`
+        : `Connected to ${st.repo} and synced encrypted vaults.`;
+    } catch (err) {
+      ghError = err instanceof Error ? err.message : 'Failed to configure GitHub sync';
+    } finally {
+      ghBusy = false;
+    }
+  }
+
+  async function syncAllNow() {
+    ghBusy = true;
+    ghError = '';
+    ghMessage = '';
+    try {
+      const res = await api.adminGitSyncAll();
+      gitSync = res.status;
+      vaultStore.gitSync = res.status;
+      ghMessage = `Pushed ${res.synced} encrypted vault snapshot${res.synced === 1 ? '' : 's'} to ${res.status.repo}.`;
+    } catch (err) {
+      ghError = err instanceof Error ? err.message : 'Sync failed';
+    } finally {
+      ghBusy = false;
+    }
+  }
+</script>
+
+<div class="space-y-8 max-w-3xl">
+  <div>
+    <h1 class="text-3xl font-semibold tracking-tight">Settings</h1>
+    <p class="text-xs text-[var(--text-muted)] mt-1">
+      Preferences and optional OpenAI API keys are encrypted inside your personal E2EE vault.
+    </p>
+  </div>
+
+  <!-- Personal Finance Preferences -->
+  <form onsubmit={savePreferences} class="surface rounded-2xl p-5 space-y-5">
+    <div class="flex items-center justify-between">
+      <h2 class="text-sm font-semibold">Currencies, Windows & Appearance</h2>
+      {#if savedPrefsNotice}
+        <span class="text-xs text-[var(--accent)] font-medium">{savedPrefsNotice}</span>
+      {/if}
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+      <div>
+        <span class="block text-[var(--text-muted)] mb-1.5">Display Currency</span>
+        <div class="grid grid-cols-2 p-1 rounded-full surface-subtle font-semibold">
+          {#each ['INR', 'USD'] as cur}
+            <button
+              type="button"
+              class="py-1.5 rounded-full {prefs.displayCurrency === cur ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+              onclick={() => vaultStore.updatePreferences({ displayCurrency: cur as Currency })}
+            >
+              {cur === 'INR' ? '₹ INR' : '$ USD'}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <div>
+        <span class="block text-[var(--text-muted)] mb-1.5">Theme</span>
+        <div class="grid grid-cols-3 p-1 rounded-full surface-subtle font-medium">
+          {#each ['system', 'light', 'dark'] as t}
+            <button
+              type="button"
+              class="py-1.5 rounded-full capitalize {prefs.theme === t ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+              onclick={() => vaultStore.updatePreferences({ theme: t as 'system' | 'light' | 'dark' })}
+            >
+              {t}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <label class="block">
+        <span class="block text-[var(--text-muted)] mb-1.5">USD → INR Conversion Rate</span>
+        <input type="number" step="0.01" class="input-clean w-full tabular" bind:value={usdToInr} />
+      </label>
+
+      <label class="block">
+        <span class="block text-[var(--text-muted)] mb-1.5">Default Time Window</span>
+        <select
+          class="input-clean w-full"
+          value={prefs.defaultWindowMode}
+          onchange={(e) => vaultStore.updatePreferences({ defaultWindowMode: e.currentTarget.value as WindowMode })}
+        >
+          <option value="7d">Rolling 7 Days</option>
+          <option value="14d">Rolling 14 Days</option>
+          <option value="30d">Rolling 30 Days</option>
+          <option value="90d">Rolling 90 Days</option>
+          <option value="custom_days">Custom Rolling Window</option>
+          <option value="cycle">Custom Monthly Billing Cycle</option>
+          <option value="ytd">Year-to-Date (YTD)</option>
+          <option value="fy">Financial Year (Apr–Mar)</option>
+        </select>
+      </label>
+
+      <label class="block">
+        <span class="block text-[var(--text-muted)] mb-1.5">Billing Cycle Start Day (1–28)</span>
+        <input type="number" min="1" max="28" class="input-clean w-full tabular" bind:value={cycleDay} />
+      </label>
+
+      <label class="block">
+        <span class="block text-[var(--text-muted)] mb-1.5">Custom Rolling Window (Days)</span>
+        <input type="number" min="2" max="365" class="input-clean w-full tabular" bind:value={customDays} />
+      </label>
+    </div>
+
+    <div class="pt-4 hairline-t space-y-3">
+      <div>
+        <h3 class="text-xs font-semibold">Optional OpenAI Fallback (Encrypted in Your Vault)</h3>
+        <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
+          Not required—local PDF.js & Tesseract.js handle standard statements and screenshots offline. Add an OpenAI key only if you want one-click AI parsing for unusual PDFs or messy receipts.
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <input
+          type="password"
+          class="input-clean sm:col-span-2 font-mono text-xs"
+          placeholder="sk-... (optional, stays encrypted in your vault)"
+          bind:value={openaiKey}
+        />
+        <input
+          type="text"
+          class="input-clean font-mono text-xs"
+          placeholder="gpt-4o-mini"
+          bind:value={openaiModel}
+        />
+      </div>
+    </div>
+
+    <div class="flex justify-end">
+      <button type="submit" class="btn-primary px-5 py-2 text-xs">Save Preferences</button>
+    </div>
+  </form>
+
+  <!-- Vault Security Controls -->
+  <div class="surface rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <div class="text-sm font-semibold flex items-center gap-2">
+        <KeyRound class="w-4 h-4 text-[var(--accent)]" />
+        Vault Session ({vaultStore.user?.email})
+      </div>
+      <p class="text-xs text-[var(--text-muted)] mt-0.5">
+        AES-256-GCM key lives strictly in browser memory. Lock clears it immediately.
+      </p>
+    </div>
+    <div class="flex items-center gap-2">
+      <button
+        type="button"
+        class="surface px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
+        onclick={() => vaultStore.lockVault()}
+      >
+        <Lock class="w-3.5 h-3.5" />
+        Lock Vault
+      </button>
+      <button
+        type="button"
+        class="btn-ghost px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 text-[var(--danger)]"
+        onclick={() => vaultStore.logout()}
+      >
+        <LogOut class="w-3.5 h-3.5" />
+        Sign Out
+      </button>
+    </div>
+  </div>
+
+  <!-- Admin Console (Invite-Only + Private Encrypted GitHub Data Repo) -->
+  {#if isAdmin}
+    <div class="space-y-6 pt-2">
+      <div class="flex items-center gap-2">
+        <Shield class="w-4 h-4 text-[var(--accent)]" />
+        <h2 class="text-lg font-semibold tracking-tight">Instance Admin</h2>
+      </div>
+
+      <!-- Private Encrypted GitHub Vault Repo -->
+      <div class="surface rounded-2xl p-5 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div class="text-sm font-semibold flex items-center gap-2">
+              <GitBranch class="w-4 h-4" />
+              Private Encrypted Data Repository
+            </div>
+            <p class="text-xs text-[var(--text-muted)] mt-0.5">
+              Automatically pushes every user's encrypted vault file (<code class="font-mono">vaults/&lt;userId&gt;.enc.json</code>) to a private GitHub repo. If the repo doesn't exist yet on a new VPS, Hisably creates it automatically.
+            </p>
+          </div>
+          <span
+            class="text-[11px] font-semibold px-2.5 py-1 rounded-full {gitSync.configured
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'bg-[var(--danger-soft)] text-[var(--danger)]'}"
+          >
+            {gitSync.configured ? (gitSync.isPrivate ? 'Private · Connected' : 'Connected (Public Warning)') : 'Needs Setup'}
+          </span>
+        </div>
+
+        {#if gitSync.configured}
+          <div class="surface-subtle rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div>
+              <div class="font-mono font-medium">{gitSync.repo}</div>
+              <div class="text-[var(--text-muted)] mt-0.5">
+                Branch: {gitSync.branch || 'main'}
+                {#if gitSync.lastSyncAt} · Last sync: {new Date(gitSync.lastSyncAt).toLocaleString()}{/if}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={ghBusy}
+              class="btn-primary px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
+              onclick={syncAllNow}
+            >
+              <RefreshCw class="w-3.5 h-3.5 {ghBusy ? 'animate-spin' : ''}" />
+              Sync All Encrypted Vaults
+            </button>
+          </div>
+        {/if}
+
+        <form onsubmit={configureGitSync} class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
+          <input
+            type="password"
+            class="input-clean sm:col-span-5 font-mono text-xs"
+            placeholder="GitHub PAT (repo scope)"
+            bind:value={ghToken}
+            required
+          />
+          <input
+            type="text"
+            class="input-clean sm:col-span-4 font-mono text-xs"
+            placeholder="hisably-data or owner/hisably-data"
+            bind:value={ghRepo}
+            required
+          />
+          <button type="submit" disabled={ghBusy} class="btn-primary sm:col-span-3 py-2 text-xs">
+            {ghBusy ? 'Connecting...' : gitSync.configured ? 'Update Repo' : 'Create / Connect Repo'}
+          </button>
+        </form>
+
+        {#if ghMessage}
+          <p class="text-xs text-[var(--accent)]">{ghMessage}</p>
+        {/if}
+        {#if ghError || gitSync.lastError}
+          <p class="text-xs text-[var(--danger)]">{ghError || gitSync.lastError}</p>
+        {/if}
+      </div>
+
+      <!-- Invite-Only Codes -->
+      <div class="surface rounded-2xl p-5 space-y-4">
+        <div>
+          <div class="text-sm font-semibold">Invite-Only Access Codes</div>
+          <p class="text-xs text-[var(--text-muted)] mt-0.5">
+            Open signup is disabled. Generate single-use or multi-use codes for people you invite.
+          </p>
+        </div>
+
+        <form onsubmit={createInvite} class="flex flex-wrap gap-2 text-xs">
+          <input
+            type="text"
+            class="input-clean flex-1 min-w-[160px]"
+            placeholder="Note (e.g., For Mom, Friend)"
+            bind:value={inviteNote}
+          />
+          <input
+            type="number"
+            min="1"
+            max="50"
+            class="input-clean w-20 text-center tabular"
+            bind:value={inviteMaxUses}
+            title="Max uses"
+          />
+          <button type="submit" class="btn-primary px-4 py-2 text-xs">Generate Code</button>
+        </form>
+
+        {#if invites.length > 0}
+          <div class="divide-y divide-[var(--border)] surface-subtle rounded-xl">
+            {#each invites as inv}
+              <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs {inv.revoked ? 'opacity-45' : ''}">
+                <div>
+                  <span class="font-mono font-semibold tracking-wider">{inv.code}</span>
+                  {#if inv.note}
+                    <span class="text-[var(--text-muted)] ml-2">{inv.note}</span>
+                  {/if}
+                  <span class="text-[var(--text-faint)] ml-2 tabular">
+                    ({inv.uses}/{inv.maxUses} used)
+                  </span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="btn-ghost px-2 py-1 text-[11px] inline-flex items-center gap-1"
+                    onclick={() => copyCode(inv.code)}
+                  >
+                    {#if copiedCode === inv.code}
+                      <Check class="w-3 h-3 text-[var(--accent)]" /> Copied
+                    {:else}
+                      <Copy class="w-3 h-3" /> Copy
+                    {/if}
+                  </button>
+                  {#if !inv.revoked}
+                    <button
+                      type="button"
+                      class="btn-ghost p-1 hover:text-[var(--danger)]"
+                      onclick={() => revokeInvite(inv.code)}
+                      aria-label="Revoke invite"
+                    >
+                      <Trash2 class="w-3.5 h-3.5" />
+                    </button>
+                  {/if}
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
+      <!-- Users List (Zero-Knowledge Metadata Only) -->
+      <div class="surface rounded-2xl p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="text-sm font-semibold flex items-center gap-2">
+            <Users class="w-4 h-4" />
+            Vault Accounts ({adminUsers.length})
+          </div>
+          <span class="text-[11px] text-[var(--text-faint)]">Encrypted blobs only — zero plaintext access</span>
+        </div>
+        <div class="divide-y divide-[var(--border)] text-xs">
+          {#each adminUsers as u}
+            <div class="py-2.5 flex items-center justify-between gap-2">
+              <div>
+                <span class="font-medium">{u.displayName}</span>
+                <span class="text-[var(--text-muted)] ml-1.5">{u.email}</span>
+                {#if u.role === 'admin'}
+                  <span class="ml-1.5 text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">Admin</span>
+                {/if}
+              </div>
+              <div class="text-[var(--text-faint)] tabular">
+                v{u.vaultVersion}
+              </div>
+            </div>
+          {/each}
+        </div>
+      </div>
+    </div>
+  {/if}
+</div>

@@ -1,0 +1,597 @@
+import { api, ApiError } from '../api';
+import {
+  createRegistrationCryptoBundle,
+  decryptVault,
+  DEFAULT_KDF_ITERATIONS,
+  deriveSecretPair,
+  encryptVault,
+  generateRecoveryKey,
+  normalizeRecoveryKey,
+  toBase64,
+  unwrapDek,
+  wrapDek,
+} from '../crypto/e2ee';
+import type {
+  AuthStatusResponse,
+  Bucket,
+  GitSyncStatus,
+  InvestmentHolding,
+  NetWorthAccount,
+  ServerOcrCapabilities,
+  ServerUser,
+  SubscriptionItem,
+  Transaction,
+  UserPreferences,
+  VaultData,
+  WindowMode,
+} from '../types';
+import { convertCurrency, summarizeNetWorth, toISODate } from './analytics';
+import { createEmptyVault } from './defaults';
+
+const IDB_NAME = 'hisably_vault_cache';
+const IDB_STORE = 'encrypted_vaults';
+
+async function openCacheDB(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return null;
+  return new Promise((resolve) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+        req.result.createObjectStore(IDB_STORE, { keyPath: 'userId' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+}
+
+async function saveEncryptedCache(
+  userId: string,
+  payload: { version: number; ciphertext: string; iv: string; updatedAt: string },
+) {
+  const db = await openCacheDB();
+  if (!db) return;
+  return new Promise<void>((resolve) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).put({ userId, ...payload });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+}
+
+async function readEncryptedCache(
+  userId: string,
+): Promise<{ version: number; ciphertext: string; iv: string; updatedAt: string } | null> {
+  const db = await openCacheDB();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    const tx = db.transaction(IDB_STORE, 'readonly');
+    const req = tx.objectStore(IDB_STORE).get(userId);
+    req.onsuccess = () => resolve(req.result ?? null);
+    req.onerror = () => resolve(null);
+  });
+}
+
+export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+
+class VaultStore {
+  // Auth & server state
+  booting = $state(true);
+  initialized = $state(true);
+  user = $state<ServerUser | null>(null);
+  serverOcr = $state<ServerOcrCapabilities>({ enabled: false, pdf: false, image: false });
+  gitSync = $state<GitSyncStatus>({ configured: false, needsSetup: true });
+
+  // Vault state (decrypted strictly in memory when unlocked)
+  unlocked = $state(false);
+  vault = $state<VaultData>(createEmptyVault());
+  vaultVersion = $state(1);
+  syncState = $state<SyncState>('idle');
+  lastSyncError = $state('');
+  lastSyncedAt = $state<string | null>(null);
+
+  // Active UI controls
+  activeModule = $state<string>('overview');
+  windowMode = $state<WindowMode>('30d');
+  quickAddOpen = $state(false);
+
+  // One-time recovery key banner shown immediately after registration/rotation
+  pendingRecoveryKey = $state<string | null>(null);
+
+  // In-memory only DEK (never persisted to localStorage/cookies)
+  private dek: CryptoKey | null = null;
+  private syncTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async init() {
+    this.booting = true;
+    try {
+      const status: AuthStatusResponse = await api.authStatus();
+      this.initialized = status.initialized;
+      this.user = status.user;
+      this.serverOcr = status.serverOcr;
+      this.gitSync = status.gitSync;
+    } catch {
+      // Server unreachable
+    } finally {
+      this.booting = false;
+    }
+  }
+
+  async refreshStatus() {
+    const status = await api.authStatus();
+    this.initialized = status.initialized;
+    this.user = status.user;
+    this.serverOcr = status.serverOcr;
+    this.gitSync = status.gitSync;
+  }
+
+  async register(input: {
+    email: string;
+    displayName: string;
+    password: string;
+    inviteCode: string;
+  }) {
+    const emptyVault = createEmptyVault();
+    const bundle = await createRegistrationCryptoBundle(input.password, emptyVault);
+
+    const { user } = await api.register({
+      email: input.email,
+      displayName: input.displayName,
+      inviteCode: input.inviteCode,
+      authVerifier: bundle.authVerifier,
+      recoveryAuthVerifier: bundle.recoveryAuthVerifier,
+      kdfSalt: bundle.kdfSalt,
+      kdfIterations: bundle.kdfIterations,
+      wrappedDek: bundle.wrappedDek,
+      wrappedDekIv: bundle.wrappedDekIv,
+      recoverySalt: bundle.recoverySalt,
+      recoveryWrappedDek: bundle.recoveryWrappedDek,
+      recoveryWrappedDekIv: bundle.recoveryWrappedDekIv,
+      initialCiphertext: bundle.initialCiphertext,
+      initialIv: bundle.initialIv,
+      initialChecksum: bundle.initialChecksum,
+    });
+
+    this.dek = bundle.dek;
+    this.user = user;
+    this.initialized = true;
+    this.vault = emptyVault;
+    this.vaultVersion = 1;
+    this.windowMode = emptyVault.preferences.defaultWindowMode;
+    this.unlocked = true;
+    this.syncState = 'synced';
+    this.pendingRecoveryKey = bundle.recoveryKey;
+    this.applyTheme(emptyVault.preferences.theme);
+
+    await saveEncryptedCache(user.id, {
+      version: 1,
+      ciphertext: bundle.initialCiphertext,
+      iv: bundle.initialIv,
+      updatedAt: emptyVault.updatedAt,
+    });
+    await this.refreshStatus();
+  }
+
+  async login(email: string, password: string) {
+    const saltBundle = await api.authSalt(email);
+    const { authVerifier, kek } = await deriveSecretPair(
+      password,
+      saltBundle.kdfSalt,
+      saltBundle.kdfIterations,
+    );
+    const { user } = await api.login(email, authVerifier);
+    const dek = await unwrapDek(user.wrappedDek, user.wrappedDekIv, kek);
+    this.dek = dek;
+    this.user = user;
+    await this.loadAndDecryptVault();
+    await this.refreshStatus();
+  }
+
+  async unlockExistingSession(password: string) {
+    if (!this.user) throw new Error('No active session');
+    const { kek } = await deriveSecretPair(password, this.user.kdfSalt, this.user.kdfIterations);
+    const dek = await unwrapDek(this.user.wrappedDek, this.user.wrappedDekIv, kek);
+    this.dek = dek;
+    await this.loadAndDecryptVault();
+  }
+
+  async recoverWithKey(email: string, recoveryKey: string, newPassword: string) {
+    const saltBundle = await api.authSalt(email);
+    const recPair = await deriveSecretPair(
+      normalizeRecoveryKey(recoveryKey),
+      saltBundle.recoverySalt,
+      saltBundle.kdfIterations,
+    );
+    const verified = await api.recoverVerify(email, recPair.authVerifier);
+    const dek = await unwrapDek(
+      verified.recoveryWrappedDek,
+      verified.recoveryWrappedDekIv,
+      recPair.kek,
+      true,
+    );
+
+    const newSaltBytes = new Uint8Array(16);
+    crypto.getRandomValues(newSaltBytes);
+    const newKdfSalt = toBase64(newSaltBytes);
+
+    const newRecSaltBytes = new Uint8Array(16);
+    crypto.getRandomValues(newRecSaltBytes);
+    const newRecoverySalt = toBase64(newRecSaltBytes);
+    const nextRecoveryKey = generateRecoveryKey();
+
+    const newPassPair = await deriveSecretPair(newPassword, newKdfSalt, DEFAULT_KDF_ITERATIONS);
+    const newRecPair = await deriveSecretPair(
+      normalizeRecoveryKey(nextRecoveryKey),
+      newRecoverySalt,
+      DEFAULT_KDF_ITERATIONS,
+    );
+
+    const wrappedPass = await wrapDek(dek, newPassPair.kek);
+    const wrappedRec = await wrapDek(dek, newRecPair.kek);
+
+    const { user } = await api.recoverComplete({
+      recoveryToken: verified.recoveryToken,
+      newAuthVerifier: newPassPair.authVerifier,
+      newKdfSalt,
+      newKdfIterations: DEFAULT_KDF_ITERATIONS,
+      newWrappedDek: wrappedPass.wrappedDek,
+      newWrappedDekIv: wrappedPass.wrappedDekIv,
+      newRecoveryAuthVerifier: newRecPair.authVerifier,
+      newRecoverySalt,
+      newRecoveryWrappedDek: wrappedRec.wrappedDek,
+      newRecoveryWrappedDekIv: wrappedRec.wrappedDekIv,
+    });
+
+    this.dek = dek;
+    this.user = user;
+    this.pendingRecoveryKey = nextRecoveryKey;
+    await this.loadAndDecryptVault();
+    await this.refreshStatus();
+  }
+
+  async loadAndDecryptVault() {
+    if (!this.dek || !this.user) throw new Error('Vault key not available');
+    try {
+      const rec = await api.getVault();
+      if (rec.ciphertext && rec.iv) {
+        const decrypted = await decryptVault(this.dek, rec.ciphertext, rec.iv);
+        this.vault = this.normalizeVault(decrypted);
+        this.vaultVersion = rec.version;
+        this.lastSyncedAt = rec.lastSyncedAt ?? rec.updatedAt;
+        await saveEncryptedCache(this.user.id, {
+          version: rec.version,
+          ciphertext: rec.ciphertext,
+          iv: rec.iv,
+          updatedAt: rec.updatedAt,
+        });
+      } else {
+        this.vault = createEmptyVault();
+        this.vaultVersion = rec.version || 1;
+      }
+      this.syncState = 'synced';
+    } catch (err) {
+      // Offline fallback from local encrypted IndexedDB cache
+      const cached = await readEncryptedCache(this.user.id);
+      if (cached) {
+        const decrypted = await decryptVault(this.dek, cached.ciphertext, cached.iv);
+        this.vault = this.normalizeVault(decrypted);
+        this.vaultVersion = cached.version;
+        this.syncState = 'offline';
+      } else {
+        throw err;
+      }
+    }
+
+    this.windowMode = this.vault.preferences.defaultWindowMode || '30d';
+    this.unlocked = true;
+    this.applyTheme(this.vault.preferences.theme);
+  }
+
+  private normalizeVault(raw: Partial<VaultData>): VaultData {
+    const base = createEmptyVault();
+    return {
+      ...base,
+      ...raw,
+      preferences: { ...base.preferences, ...(raw.preferences ?? {}) },
+      buckets: raw.buckets && raw.buckets.length > 0 ? raw.buckets : base.buckets,
+      transactions: raw.transactions ?? [],
+      subscriptions: raw.subscriptions ?? [],
+      holdings: raw.holdings ?? [],
+      netWorthAccounts: raw.netWorthAccounts ?? [],
+      netWorthHistory: raw.netWorthHistory ?? [],
+      merchantRules:
+        raw.merchantRules && raw.merchantRules.length > 0 ? raw.merchantRules : base.merchantRules,
+      extensions: raw.extensions ?? {},
+    };
+  }
+
+  lockVault() {
+    this.dek = null;
+    this.unlocked = false;
+    this.vault = createEmptyVault();
+    this.pendingRecoveryKey = null;
+  }
+
+  async logout() {
+    try {
+      await api.logout();
+    } catch {
+      // ignore
+    }
+    this.lockVault();
+    this.user = null;
+  }
+
+  dismissRecoveryKey() {
+    this.pendingRecoveryKey = null;
+  }
+
+  applyTheme(theme: UserPreferences['theme']) {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else if (theme === 'light') {
+      root.classList.remove('dark');
+    } else {
+      const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+      root.classList.toggle('dark', prefersDark);
+    }
+  }
+
+  mutate(updater: (draft: VaultData) => void) {
+    updater(this.vault);
+    this.vault.updatedAt = new Date().toISOString();
+    this.scheduleEncryptedSync();
+  }
+
+  scheduleEncryptedSync() {
+    if (!this.unlocked || !this.dek || !this.user) return;
+    this.syncState = 'syncing';
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => {
+      void this.flushEncryptedSync();
+    }, 450);
+  }
+
+  async flushEncryptedSync() {
+    if (!this.unlocked || !this.dek || !this.user) return;
+    this.syncState = 'syncing';
+    this.lastSyncError = '';
+
+    try {
+      const snapshot = $state.snapshot(this.vault) as VaultData;
+      const enc = await encryptVault(this.dek, snapshot);
+      const updated = await api.updateVault({
+        expectedVersion: this.vaultVersion,
+        ciphertext: enc.ciphertext,
+        iv: enc.iv,
+        checksum: enc.checksum,
+      });
+      this.vaultVersion = updated.version;
+      this.lastSyncedAt = updated.updatedAt;
+      this.syncState = 'synced';
+      await saveEncryptedCache(this.user.id, {
+        version: updated.version,
+        ciphertext: enc.ciphertext,
+        iv: enc.iv,
+        updatedAt: updated.updatedAt,
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        this.lastSyncError = 'Updated from another device — refreshing latest vault.';
+        await this.loadAndDecryptVault();
+        return;
+      }
+      this.syncState = 'error';
+      this.lastSyncError = err instanceof Error ? err.message : 'Sync failed';
+    }
+  }
+
+  // --- Domain Helpers ---
+
+  addTransactions(items: Omit<Transaction, 'id' | 'createdAt'>[]) {
+    const existingHashes = new Set(
+      this.vault.transactions.map((t) => t.importedHash).filter(Boolean),
+    );
+    let added = 0;
+
+    this.mutate((v) => {
+      const now = new Date().toISOString();
+      for (const item of items) {
+        if (item.importedHash && existingHashes.has(item.importedHash)) continue;
+        const id = crypto.randomUUID();
+        v.transactions.unshift({
+          ...item,
+          id,
+          createdAt: now,
+        });
+        if (item.importedHash) existingHashes.add(item.importedHash);
+        added++;
+
+        // Auto-sync into subscription bucket if marked as subscription
+        if (item.isSubscription || item.bucketId === 'subscriptions') {
+          const norm = item.merchant.trim().toLowerCase();
+          const exists = v.subscriptions.some((s) => s.name.trim().toLowerCase() === norm);
+          if (!exists && item.direction === 'debit') {
+            const nextDate = new Date(item.date + 'T00:00:00');
+            nextDate.setMonth(nextDate.getMonth() + 1);
+            v.subscriptions.push({
+              id: crypto.randomUUID(),
+              name: item.merchant,
+              amount: item.amount,
+              currency: item.currency,
+              cadence: 'monthly',
+              nextBillDate: toISODate(nextDate),
+              bucketId: 'subscriptions',
+              active: true,
+              source: item.source,
+            });
+          }
+        }
+      }
+      v.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    });
+
+    return added;
+  }
+
+  updateTransactionBucket(txId: string, bucketId: string, learnMerchantRule = true) {
+    this.mutate((v) => {
+      const tx = v.transactions.find((t) => t.id === txId);
+      if (!tx) return;
+      tx.bucketId = bucketId;
+      tx.isSubscription = bucketId === 'subscriptions';
+
+      if (learnMerchantRule && tx.merchant.trim().length >= 3) {
+        const pattern = tx.merchant
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, '')
+          .split(/\s+/)
+          .slice(0, 2)
+          .join(' ');
+        if (pattern.length >= 3) {
+          const existing = v.merchantRules.find((r) => r.pattern === pattern);
+          if (existing) {
+            existing.bucketId = bucketId;
+            existing.isSubscription = bucketId === 'subscriptions';
+          } else {
+            v.merchantRules.unshift({
+              pattern,
+              bucketId,
+              isSubscription: bucketId === 'subscriptions',
+            });
+          }
+        }
+      }
+    });
+  }
+
+  deleteTransaction(txId: string) {
+    this.mutate((v) => {
+      v.transactions = v.transactions.filter((t) => t.id !== txId);
+    });
+  }
+
+  addBucket(bucket: Omit<Bucket, 'id'>) {
+    const id = bucket.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    if (!id) return;
+    this.mutate((v) => {
+      if (v.buckets.some((b) => b.id === id)) return;
+      v.buckets.push({ ...bucket, id });
+    });
+  }
+
+  upsertSubscription(sub: Omit<SubscriptionItem, 'id'> & { id?: string }) {
+    this.mutate((v) => {
+      if (sub.id) {
+        const idx = v.subscriptions.findIndex((s) => s.id === sub.id);
+        if (idx >= 0) {
+          v.subscriptions[idx] = { ...sub, id: sub.id };
+          return;
+        }
+      }
+      v.subscriptions.push({ ...sub, id: crypto.randomUUID() });
+    });
+  }
+
+  deleteSubscription(id: string) {
+    this.mutate((v) => {
+      v.subscriptions = v.subscriptions.filter((s) => s.id !== id);
+    });
+  }
+
+  upsertHoldings(incoming: Omit<InvestmentHolding, 'id' | 'updatedAt'>[]) {
+    const now = new Date().toISOString();
+    this.mutate((v) => {
+      for (const h of incoming) {
+        const idx = v.holdings.findIndex(
+          (ex) =>
+            ex.symbol.toLowerCase() === h.symbol.toLowerCase() &&
+            ex.broker.toLowerCase() === h.broker.toLowerCase(),
+        );
+        if (idx >= 0) {
+          v.holdings[idx] = { ...h, id: v.holdings[idx].id, updatedAt: now };
+        } else {
+          v.holdings.push({ ...h, id: crypto.randomUUID(), updatedAt: now });
+        }
+      }
+    });
+    this.recordNetWorthSnapshot();
+  }
+
+  deleteHolding(id: string) {
+    this.mutate((v) => {
+      v.holdings = v.holdings.filter((h) => h.id !== id);
+    });
+  }
+
+  upsertNetWorthAccount(acc: Omit<NetWorthAccount, 'id' | 'updatedAt'> & { id?: string }) {
+    const now = new Date().toISOString();
+    this.mutate((v) => {
+      if (acc.id) {
+        const idx = v.netWorthAccounts.findIndex((a) => a.id === acc.id);
+        if (idx >= 0) {
+          v.netWorthAccounts[idx] = { ...acc, id: acc.id, updatedAt: now };
+          return;
+        }
+      }
+      v.netWorthAccounts.push({ ...acc, id: crypto.randomUUID(), updatedAt: now });
+    });
+    this.recordNetWorthSnapshot();
+  }
+
+  deleteNetWorthAccount(id: string) {
+    this.mutate((v) => {
+      v.netWorthAccounts = v.netWorthAccounts.filter((a) => a.id !== id);
+    });
+    this.recordNetWorthSnapshot();
+  }
+
+  recordNetWorthSnapshot() {
+    this.mutate((v) => {
+      const today = toISODate(new Date());
+      const inrSummary = summarizeNetWorth(v.netWorthAccounts, v.holdings, {
+        displayCurrency: 'INR',
+        usdToInrRate: v.preferences.usdToInrRate,
+      });
+      const snap = {
+        date: today,
+        totalAssetsINR: Math.round(inrSummary.assets),
+        totalLiabilitiesINR: Math.round(inrSummary.liabilities),
+        netWorthINR: Math.round(inrSummary.netWorth),
+      };
+      const idx = v.netWorthHistory.findIndex((s) => s.date === today);
+      if (idx >= 0) {
+        v.netWorthHistory[idx] = snap;
+      } else {
+        v.netWorthHistory.push(snap);
+        v.netWorthHistory.sort((a, b) => (a.date < b.date ? -1 : 1));
+      }
+    });
+  }
+
+  updatePreferences(patch: Partial<UserPreferences>) {
+    this.mutate((v) => {
+      v.preferences = { ...v.preferences, ...patch };
+    });
+    if (patch.theme) this.applyTheme(patch.theme);
+    if (patch.defaultWindowMode) this.windowMode = patch.defaultWindowMode;
+  }
+
+  // Helper to convert any snapshot value from INR to display currency
+  snapshotValue(inrAmount: number): number {
+    return convertCurrency(
+      inrAmount,
+      'INR',
+      this.vault.preferences.displayCurrency,
+      this.vault.preferences.usdToInrRate,
+    );
+  }
+}
+
+export const vaultStore = new VaultStore();

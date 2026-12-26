@@ -1,0 +1,23 @@
+# Build outputs
+/bin/
+/hisably
+/internal/web/dist/*
+!/internal/web/dist/.gitkeep
+
+# Frontend
+/web/node_modules/
+/web/dist/
+/web/.svelte-kit/
+
+# Environment & local secrets
+.env
+.env.local
+*.local
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.log

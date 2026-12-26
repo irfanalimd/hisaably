@@ -1,0 +1,467 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/irfanalimd/hisably/internal/auth"
+	"github.com/irfanalimd/hisably/internal/config"
+	"github.com/irfanalimd/hisably/internal/gitsync"
+	"github.com/irfanalimd/hisably/internal/ocr"
+	"github.com/irfanalimd/hisably/internal/vault"
+)
+
+type ctxKey string
+
+const userCtxKey ctxKey = "hisably_user"
+
+type Server struct {
+	cfg     config.Config
+	auth    *auth.Service
+	vault   *vault.Service
+	gitSync *gitsync.Service
+	ocr     *ocr.Service
+	spa     http.Handler
+}
+
+func NewServer(
+	cfg config.Config,
+	authSvc *auth.Service,
+	vaultSvc *vault.Service,
+	gitSyncSvc *gitsync.Service,
+	ocrSvc *ocr.Service,
+	spa http.Handler,
+) *Server {
+	return &Server{
+		cfg:     cfg,
+		auth:    authSvc,
+		vault:   vaultSvc,
+		gitSync: gitSyncSvc,
+		ocr:     ocrSvc,
+		spa:     spa,
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Health & status
+	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
+
+	// Zero-knowledge authentication
+	mux.HandleFunc("POST /api/v1/auth/salt", s.handleAuthSalt)
+	mux.HandleFunc("POST /api/v1/auth/register", s.handleRegister)
+	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	mux.HandleFunc("POST /api/v1/auth/recover/verify", s.handleRecoverVerify)
+	mux.HandleFunc("POST /api/v1/auth/recover/complete", s.handleRecoverComplete)
+
+	// Encrypted Vault (strictly authenticated, zero-knowledge ciphertext only)
+	mux.Handle("GET /api/v1/vault", s.requireAuth(http.HandlerFunc(s.handleGetVault)))
+	mux.Handle("PUT /api/v1/vault", s.requireAuth(http.HandlerFunc(s.handleUpdateVault)))
+
+	// Ephemeral heavy-batch OCR / PDF text extraction fallback
+	mux.Handle("POST /api/v1/parse/extract", s.requireAuth(http.HandlerFunc(s.handleServerExtract)))
+
+	// Admin endpoints (invite-only management + private encrypted GitHub data repo bootstrap/sync)
+	mux.Handle("GET /api/v1/admin/invites", s.requireAdmin(http.HandlerFunc(s.handleListInvites)))
+	mux.Handle("POST /api/v1/admin/invites", s.requireAdmin(http.HandlerFunc(s.handleCreateInvite)))
+	mux.Handle("DELETE /api/v1/admin/invites/{code}", s.requireAdmin(http.HandlerFunc(s.handleRevokeInvite)))
+	mux.Handle("GET /api/v1/admin/users", s.requireAdmin(http.HandlerFunc(s.handleListUsers)))
+	mux.Handle("GET /api/v1/admin/gitsync", s.requireAdmin(http.HandlerFunc(s.handleGitSyncStatus)))
+	mux.Handle("POST /api/v1/admin/gitsync/configure", s.requireAdmin(http.HandlerFunc(s.handleGitSyncConfigure)))
+	mux.Handle("POST /api/v1/admin/gitsync/sync-all", s.requireAdmin(http.HandlerFunc(s.handleGitSyncAll)))
+
+	// Embedded SPA static frontend
+	if s.spa != nil {
+		mux.Handle("/", s.spa)
+	}
+
+	return withSecurityHeaders(mux)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status": "ok",
+		"time":   time.Now().UTC(),
+	})
+}
+
+func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	initialized, err := s.auth.IsInitialized(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to read instance status")
+		return
+	}
+
+	var currentUser *auth.User
+	if cookie, err := r.Cookie(auth.SessionCookieName); err == nil && cookie.Value != "" {
+		if u, err := s.auth.AuthenticateSession(r.Context(), cookie.Value); err == nil {
+			currentUser = u
+		}
+	}
+
+	resp := map[string]any{
+		"initialized": initialized,
+		"user":        currentUser,
+		"serverOcr":   s.ocr.Capabilities(),
+	}
+	if currentUser != nil && currentUser.Role == "admin" {
+		resp["gitSync"] = s.gitSync.Status()
+	} else {
+		st := s.gitSync.Status()
+		resp["gitSync"] = map[string]any{
+			"configured": st.Configured,
+			"needsSetup": st.NeedsSetup,
+		}
+	}
+
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleAuthSalt(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email string `json:"email"`
+	}
+	if err := decodeJSON(r, &body); err != nil || strings.TrimSpace(body.Email) == "" {
+		writeErr(w, http.StatusBadRequest, "email is required")
+		return
+	}
+	kdfSalt, iterations, recSalt, err := s.auth.GetSaltBundle(r.Context(), body.Email)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to look up salt bundle")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"kdfSalt":       kdfSalt,
+		"kdfIterations": iterations,
+		"recoverySalt":  recSalt,
+	})
+}
+
+func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	var in auth.RegisterInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid registration payload")
+		return
+	}
+	user, rawToken, err := s.auth.Register(r.Context(), in, r.UserAgent())
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrInviteRequired):
+			writeErr(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, auth.ErrEmailExists):
+			writeErr(w, http.StatusConflict, err.Error())
+		default:
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+
+	// Push initial encrypted vault snapshot to private data repo if configured
+	if in.InitialCiphertext != "" && s.gitSync != nil {
+		s.gitSync.PushVaultAsync(gitsync.VaultSnapshot{
+			UserID:     user.ID,
+			Version:    1,
+			UpdatedAt:  user.CreatedAt,
+			Checksum:   in.InitialChecksum,
+			IV:         in.InitialIv,
+			Ciphertext: in.InitialCiphertext,
+		})
+	}
+
+	s.setSessionCookie(w, rawToken)
+	writeJSON(w, http.StatusCreated, map[string]any{"user": user})
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email        string `json:"email"`
+		AuthVerifier string `json:"authVerifier"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid login payload")
+		return
+	}
+	user, rawToken, err := s.auth.Login(r.Context(), body.Email, body.AuthVerifier, r.UserAgent())
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalidCredentials) {
+			writeErr(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "login failed")
+		return
+	}
+	s.setSessionCookie(w, rawToken)
+	writeJSON(w, http.StatusOK, map[string]any{"user": user})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(auth.SessionCookieName); err == nil {
+		_ = s.auth.Logout(r.Context(), cookie.Value)
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     auth.SessionCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.cfg.CookieSecure,
+		MaxAge:   -1,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleRecoverVerify(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email                string `json:"email"`
+		RecoveryAuthVerifier string `json:"recoveryAuthVerifier"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid recovery request")
+		return
+	}
+	token, wrappedDek, wrappedDekIv, err := s.auth.VerifyRecoveryKey(r.Context(), body.Email, body.RecoveryAuthVerifier)
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, "invalid email or recovery key")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"recoveryToken":        token,
+		"recoveryWrappedDek":   wrappedDek,
+		"recoveryWrappedDekIv": wrappedDekIv,
+	})
+}
+
+func (s *Server) handleRecoverComplete(w http.ResponseWriter, r *http.Request) {
+	var in auth.CompleteRecoveryInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid recovery completion payload")
+		return
+	}
+	user, rawToken, err := s.auth.CompleteRecovery(r.Context(), in, r.UserAgent())
+	if err != nil {
+		writeErr(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	s.setSessionCookie(w, rawToken)
+	writeJSON(w, http.StatusOK, map[string]any{"user": user})
+}
+
+func (s *Server) handleGetVault(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r.Context())
+	rec, err := s.vault.Get(r.Context(), user.ID)
+	if err != nil {
+		if errors.Is(err, vault.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to load vault")
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleUpdateVault(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r.Context())
+	var in vault.UpdateInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid vault payload")
+		return
+	}
+	rec, err := s.vault.Update(r.Context(), user.ID, in)
+	if err != nil {
+		if errors.Is(err, vault.ErrVersionConflict) {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, rec)
+}
+
+func (s *Server) handleServerExtract(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes)
+	if err := r.ParseMultipartForm(s.cfg.MaxUploadBytes); err != nil {
+		writeErr(w, http.StatusBadRequest, "upload exceeds limit or invalid multipart form")
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "missing file upload")
+		return
+	}
+	defer file.Close()
+
+	data, err := io.ReadAll(io.LimitReader(file, s.cfg.MaxUploadBytes))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "failed reading uploaded file")
+		return
+	}
+
+	res, err := s.ocr.Extract(r.Context(), header.Filename, data)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleListInvites(w http.ResponseWriter, r *http.Request) {
+	invites, err := s.auth.ListInvites(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to list invites")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"invites": invites})
+}
+
+func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
+	admin := currentUser(r.Context())
+	var body struct {
+		Note          string `json:"note"`
+		MaxUses       int    `json:"maxUses"`
+		ExpiresInDays int    `json:"expiresInDays"`
+	}
+	_ = decodeJSON(r, &body)
+
+	inv, err := s.auth.CreateInvite(r.Context(), &admin.ID, body.Note, body.MaxUses, body.ExpiresInDays)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to create invite")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"invite": inv})
+}
+
+func (s *Server) handleRevokeInvite(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
+	if err := s.auth.RevokeInvite(r.Context(), code); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to revoke invite")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	users, err := s.auth.ListUsersAdmin(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to list users")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": users})
+}
+
+func (s *Server) handleGitSyncStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.gitSync.Status())
+}
+
+func (s *Server) handleGitSyncConfigure(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Token  string `json:"token"`
+		Repo   string `json:"repo"`
+		Branch string `json:"branch"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid sync configuration")
+		return
+	}
+	st, err := s.gitSync.Configure(r.Context(), body.Token, body.Repo, body.Branch)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":  err.Error(),
+			"status": st,
+		})
+		return
+	}
+	_, _ = s.gitSync.SyncAll(r.Context())
+	writeJSON(w, http.StatusOK, s.gitSync.Status())
+}
+
+func (s *Server) handleGitSyncAll(w http.ResponseWriter, r *http.Request) {
+	count, err := s.gitSync.SyncAll(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"synced": count,
+		"status": s.gitSync.Status(),
+	})
+}
+
+func (s *Server) requireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie(auth.SessionCookieName)
+		if err != nil || cookie.Value == "" {
+			writeErr(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		user, err := s.auth.AuthenticateSession(r.Context(), cookie.Value)
+		if err != nil {
+			writeErr(w, http.StatusUnauthorized, "session expired or invalid")
+			return
+		}
+		ctx := context.WithValue(r.Context(), userCtxKey, user)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func (s *Server) requireAdmin(next http.Handler) http.Handler {
+	return s.requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := currentUser(r.Context())
+		if u == nil || u.Role != "admin" {
+			writeErr(w, http.StatusForbidden, "admin access required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
+}
+
+func currentUser(ctx context.Context) *auth.User {
+	u, _ := ctx.Value(userCtxKey).(*auth.User)
+	return u
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, rawToken string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     auth.SessionCookieName,
+		Value:    rawToken,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.cfg.CookieSecure,
+		MaxAge:   int(auth.SessionTTL.Seconds()),
+	})
+}
+
+func decodeJSON(r *http.Request, dst any) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 16<<20))
+	return dec.Decode(dst)
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func writeErr(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
