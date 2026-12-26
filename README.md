@@ -1,24 +1,26 @@
 # Hisably
 
-A fast, lightweight, modular, **end-to-end encrypted** personal finance hub designed for seamless desktop and iOS (PWA) use—built to self-host effortlessly on a modest VPS.
+Spreadsheet-grade flexibility without spreadsheet friction — a fast, modular, **end-to-end encrypted** personal finance hub for desktop and iOS (PWA), built to self-host effortlessly on a modest VPS.
 
 > Living Product & Architecture Specification: see [`SPEC.md`](./SPEC.md)
 
 ---
 
-## Highlights
+## Why Hisably
 
-- **Zero-Knowledge End-to-End Encryption:** All expenses, subscriptions, investments, net worth accounts, and optional API keys are encrypted locally on your device using Web Crypto (`PBKDF2-SHA256` + `AES-256-GCM`) before syncing. Even the server admin cannot read any user's financial data.
+- **Your Structure, Zero Rigid Templates:** Create custom categories and nested subcategories (e.g., `Beverages → Coffee`, `Food → Dining Out`, `Entertainment`), set planned monthly targets, move expenses in one tap or bulk-move with `Shift+Click`, and cross-tag the same expense across multiple buckets without ever skewing charts.
+- **Ask Your Vault (`⌘K`) — 100% On-Device:** Query your spending, categories, subscriptions, investments, and net worth in plain English locally in milliseconds with zero external API calls.
+- **Zero-Knowledge End-to-End Encryption:** All financial records and optional API keys are encrypted client-side (`PBKDF2-SHA256` + `AES-256-GCM`) before syncing. Even the server admin cannot read any user's vault.
 - **Invite-Only Multi-User + One-Time Recovery Keys:** First user initializes as Admin; every subsequent account requires an admin-generated invite code (`HSB-XXXX-XXXX`). Each user receives a one-time Recovery Key at signup to reset passwords without data loss.
 - **Automatic Private GitHub Vault Sync:** Every vault update asynchronously pushes ciphertext-only snapshots (`vaults/<userId>.enc.json`) to a **private** GitHub data repository. On a fresh VPS, if the private repo does not exist yet, Hisably automatically creates it via GitHub API (or guides the admin in Settings).
-- **Local-First Bank PDF, Investment PDF & Payment OCR Engine (Zero External API Required):**
+- **Local-First Bank PDF, Investment PDF & Payment OCR Engine (No External API Required):**
   - **Bank Statements (PDF.js):** State Bank of India (SBI), ICICI Bank, Bank of America, Chase Bank, plus generic tabular fallback.
   - **Payment Screenshots (Tesseract.js WASM + `Cmd/Ctrl+V` clipboard paste):** Apple Pay, UPI, Google Pay (GPay), PhonePe, and Paytm.
   - **Investment PDFs (Auto-Detected):** Indian Mutual Fund CAS (CAMS/KFintech), Zerodha, Groww, Robinhood, Fidelity, Schwab, Vanguard.
   - **Optional Fallbacks:** Ephemeral in-memory server fallback (`pdftotext`/`tesseract`) for heavy batches, plus optional BYO **OpenAI API key** (stored encrypted inside your own vault) for tricky receipts or custom layouts.
 - **INR (`₹`) & USD (`$`) Native:** Indian digit grouping (`₹1,24,500`), US formatting (`$1,245.00`), and unified conversion using your custom FX rate.
 - **Customizable Time Windows:** Toggleable rolling windows (`7D`, `14D`, `30D`, `90D`, or custom N days), custom monthly billing cycle (e.g., `25th → 24th`), Year-to-Date (`YTD`), and Financial Year (`FY`).
-- **Modular Architecture:** Built around a typed module registry (`Overview`, `Expenses & Buckets [Food, Beverages, Subscriptions, ...]`, `Subscriptions`, `Investments`, `Net Worth`, `Smart Import Studio`, `Settings & Admin`) so new modules drop in cleanly.
+- **Minimal, Non-Overlapping Charts:** Interactive scrubbable spend & net-worth curves plus a single non-overlapping primary bucket allocation bar with expandable subcategory drill-down.
 
 ---
 

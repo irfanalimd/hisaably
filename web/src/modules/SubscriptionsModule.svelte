@@ -24,6 +24,27 @@
   );
   const yearlyTotal = $derived(monthlyTotal * 12);
 
+  // Upcoming 30-day renewal timeline
+  const upcoming30d = $derived.by(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return activeSubs
+      .map((s) => {
+        const dt = new Date(s.nextBillDate + 'T00:00:00');
+        const diffDays = Math.round((dt.getTime() - today.getTime()) / 86_400_000);
+        return { sub: s, diffDays };
+      })
+      .filter((x) => x.diffDays >= 0 && x.diffDays <= 30)
+      .sort((a, b) => a.diffDays - b.diffDays);
+  });
+
+  const upcoming30dTotal = $derived(
+    upcoming30d.reduce(
+      (sum, x) => sum + convertCurrency(x.sub.amount, x.sub.currency, currency, prefs.usdToInrRate),
+      0,
+    ),
+  );
+
   function addSubscription(e: SubmitEvent) {
     e.preventDefault();
     const val = Number(amount);
@@ -68,6 +89,26 @@
       Add Subscription
     </button>
   </div>
+
+  {#if upcoming30d.length > 0}
+    <div class="surface rounded-2xl p-4 space-y-2.5">
+      <div class="flex items-center justify-between text-xs">
+        <span class="font-semibold">Upcoming in 30 Days</span>
+        <span class="tabular font-semibold">{formatMoney(upcoming30dTotal, currency)}</span>
+      </div>
+      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        {#each upcoming30d as item (item.sub.id)}
+          <div class="surface-subtle rounded-xl px-3 py-2 shrink-0 min-w-[140px]">
+            <div class="text-[11px] text-[var(--accent)] font-semibold tabular">
+              {item.diffDays === 0 ? 'Due today' : `In ${item.diffDays}d`}
+            </div>
+            <div class="text-xs font-medium truncate mt-0.5">{item.sub.name}</div>
+            <div class="text-xs font-semibold tabular mt-0.5">{formatMoney(item.sub.amount, item.sub.currency)}</div>
+          </div>
+        {/each}
+      </div>
+    </div>
+  {/if}
 
   {#if showForm}
     <form onsubmit={addSubscription} class="surface rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-3">

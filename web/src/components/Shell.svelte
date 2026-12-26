@@ -9,12 +9,15 @@
     Receipt,
     Repeat,
     ScanLine,
+    Search,
     ShieldAlert,
     Sliders,
     TrendingUp,
   } from 'lucide-svelte';
+  import { onMount } from 'svelte';
   import { MODULE_REGISTRY, type HisablyModuleMeta } from '../lib/modules/registry';
   import { vaultStore } from '../lib/vault/store.svelte';
+  import AskDrawer from './AskDrawer.svelte';
   import ExpensesModule from '../modules/ExpensesModule.svelte';
   import IngestModule from '../modules/IngestModule.svelte';
   import InvestmentsModule from '../modules/InvestmentsModule.svelte';
@@ -24,6 +27,18 @@
   import SubscriptionsModule from '../modules/SubscriptionsModule.svelte';
 
   let copiedRecovery = $state(false);
+  let askOpen = $state(false);
+
+  onMount(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        askOpen = !askOpen;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
 
   const mobileTabs = $derived(MODULE_REGISTRY.filter((m) => m.mobilePin));
 
@@ -79,6 +94,18 @@
           {vaultStore.vault.preferences.displayCurrency === 'INR' ? '₹ INR' : '$ USD'}
         </button>
       </div>
+
+      <button
+        type="button"
+        class="w-full px-2.5 py-2 rounded-xl surface-subtle hover:border-[var(--border-strong)] flex items-center justify-between text-xs text-[var(--text-muted)] transition-colors"
+        onclick={() => (askOpen = true)}
+      >
+        <span class="inline-flex items-center gap-2">
+          <Search class="w-3.5 h-3.5" />
+          Ask vault...
+        </span>
+        <kbd class="text-[10px] font-mono px-1.5 py-0.5 rounded surface">⌘K</kbd>
+      </button>
 
       <nav class="space-y-0.5">
         {#each MODULE_REGISTRY as mod}
@@ -146,6 +173,14 @@
     </div>
 
     <div class="flex items-center gap-2">
+      <button
+        type="button"
+        class="btn-ghost p-1.5"
+        onclick={() => (askOpen = true)}
+        aria-label="Ask Hisably"
+      >
+        <Search class="w-4 h-4" />
+      </button>
       <button
         type="button"
         class="text-[11px] font-semibold px-2.5 py-1 rounded-full surface-subtle tabular"
@@ -257,3 +292,5 @@
     </div>
   </nav>
 </div>
+
+<AskDrawer bind:open={askOpen} />
