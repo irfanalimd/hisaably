@@ -34,9 +34,11 @@
 
     try {
       let combined: IngestResult | null = null;
+      const filenames: string[] = [];
       for (let i = 0; i < list.length; i++) {
         const f = list[i];
         lastFile = f;
+        filenames.push(f.name);
         progressText = `Analyzing ${f.name} (${i + 1}/${list.length})...`;
         const res = await ingestFile(f, {
           customRules: vaultStore.vault.merchantRules,
@@ -50,12 +52,18 @@
         });
 
         if (!combined) {
-          combined = res;
+          combined = { ...res, transactions: [...res.transactions], holdings: [...res.holdings], warnings: [...res.warnings] };
         } else {
           combined.transactions.push(...res.transactions);
           combined.holdings.push(...res.holdings);
           combined.warnings.push(...res.warnings);
           combined.rawText += `\n\n--- ${f.name} ---\n` + res.rawText;
+        }
+      }
+      if (combined && filenames.length > 1) {
+        combined.filename = `${filenames.length} files (${filenames.join(', ')})`;
+        if (combined.transactions.length > 0 && combined.holdings.length > 0) {
+          combined.kindLabel = 'Mixed Statements Batch';
         }
       }
       result = combined;
@@ -321,23 +329,21 @@
       {#if result.transactions.length > 0}
         <div class="divide-y divide-[var(--border)]">
           {#each result.transactions as tx}
-            <div class="px-4 py-3 grid grid-cols-12 gap-2 items-center text-xs">
-              <div class="col-span-1">
-                <input type="checkbox" bind:checked={tx.selected} class="accent-[var(--accent)] w-4 h-4" />
-              </div>
+            <div class="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
+              <input type="checkbox" bind:checked={tx.selected} class="accent-[var(--accent)] w-4 h-4 shrink-0" />
               <input
                 type="date"
                 bind:value={tx.date}
-                class="input-clean py-1 px-2 text-xs col-span-5 sm:col-span-2 tabular"
+                class="input-clean py-1.5 px-2 text-xs w-[132px] shrink-0 tabular"
               />
               <input
                 type="text"
                 bind:value={tx.merchant}
-                class="input-clean py-1 px-2 text-xs col-span-6 sm:col-span-3 font-medium"
+                class="input-clean py-1.5 px-2.5 text-xs flex-1 min-w-[160px] font-medium"
               />
               <select
                 bind:value={tx.bucketId}
-                class="input-clean py-1 px-2 text-xs col-span-5 sm:col-span-2"
+                class="input-clean py-1.5 px-2 text-xs w-[148px] shrink-0"
               >
                 {#each vaultStore.vault.buckets.filter((b) => !b.parentId) as root}
                   <option value={root.id}>{root.name}</option>
@@ -348,7 +354,7 @@
               </select>
               <select
                 bind:value={tx.currency}
-                class="input-clean py-1 px-2 text-xs col-span-3 sm:col-span-1"
+                class="input-clean py-1.5 px-1.5 text-xs w-[54px] shrink-0"
               >
                 <option value="INR">₹</option>
                 <option value="USD">$</option>
@@ -357,11 +363,11 @@
                 type="number"
                 step="0.01"
                 bind:value={tx.amount}
-                class="input-clean py-1 px-2 text-xs col-span-4 sm:col-span-2 text-right font-semibold tabular"
+                class="input-clean py-1.5 px-2.5 text-xs w-[104px] shrink-0 text-right font-semibold tabular"
               />
               <select
                 bind:value={tx.direction}
-                class="input-clean py-1 px-1.5 text-[11px] col-span-12 sm:col-span-1"
+                class="input-clean py-1.5 px-2 text-xs w-[72px] shrink-0"
               >
                 <option value="debit">Out</option>
                 <option value="credit">In</option>
