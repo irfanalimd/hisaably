@@ -5,7 +5,7 @@ function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function matchesRulePattern(haystack: string, pattern: string): boolean {
+export function matchesRulePattern(haystack: string, pattern: string): boolean {
   const p = pattern.trim().toLowerCase();
   if (!p) return false;
   if (p.includes('.') || p.includes('*') || p.includes('&') || p.includes('+') || p.length >= 9) {
