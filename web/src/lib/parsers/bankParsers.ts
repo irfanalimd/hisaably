@@ -1,5 +1,10 @@
 import type { Currency, MerchantRule } from '../types';
-import { buildImportHash, classifyMerchant, cleanMerchantName } from './categorizer';
+import {
+  buildImportHash,
+  CARD_BILL_PAYOFF_RE,
+  classifyMerchant,
+  cleanMerchantName,
+} from './categorizer';
 import type { DetectedDocumentKind, ParsedTransactionDraft } from './types';
 
 const MONTHS: Record<string, number> = {
@@ -132,12 +137,46 @@ export function detectBankKind(text: string): {
   };
 }
 
-function inferStatementYear(text: string): number {
-  const m = text.match(/\b(202[0-9]|203[0-5])\b/);
-  return m ? Number(m[1]) : new Date().getFullYear();
+interface StatementPeriodHint {
+  year: number;
+  closingMonth?: number; // 1..12
 }
 
-export function normalizeDateString(raw: string, fallbackYear: number, preferMDY = false): string | null {
+/**
+ * Extracts closing year & month from statement headers (e.g. "09/15/26 - 10/14/26", "Closing Date 01/14/2026")
+ * so Dec-Jan year-boundary MM/DD card lines resolve accurately.
+ */
+function inferStatementPeriod(text: string): StatementPeriodHint {
+  const head = text.slice(0, 2000);
+  // Look for period range end date: "12/15/25 - 01/14/26" or "12/15/2025 to 01/14/2026"
+  const rangeEnd = head.match(
+    /(?:-|to|through)\s*(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/i,
+  );
+  if (rangeEnd) {
+    const m = Number(rangeEnd[1]);
+    const y = rangeEnd[3].length === 2 ? 2000 + Number(rangeEnd[3]) : Number(rangeEnd[3]);
+    if (m >= 1 && m <= 12 && y >= 2000 && y <= 2100) {
+      return { year: y, closingMonth: m };
+    }
+  }
+  const closing = head.match(/closing date[:\s]+(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/i);
+  if (closing) {
+    const m = Number(closing[1]);
+    const y = closing[3].length === 2 ? 2000 + Number(closing[3]) : Number(closing[3]);
+    if (m >= 1 && m <= 12 && y >= 2000 && y <= 2100) {
+      return { year: y, closingMonth: m };
+    }
+  }
+  const m = text.match(/\b(202[0-9]|203[0-5])\b/);
+  return { year: m ? Number(m[1]) : new Date().getFullYear() };
+}
+
+export function normalizeDateString(
+  raw: string,
+  fallbackYear: number,
+  preferMDY = false,
+  closingMonth?: number,
+): string | null {
   const s = raw.trim();
 
   // YYYY-MM-DD
@@ -184,13 +223,17 @@ export function normalizeDateString(raw: string, fallbackYear: number, preferMDY
     return formatYMD(year, month, day);
   }
 
-  // MM/DD (Chase / BofA card lines)
+  // MM/DD (Chase / BofA card lines) — handle Dec-Jan statement year rollovers cleanly
   m = s.match(/^(\d{1,2})\/(\d{1,2})$/);
   if (m) {
     const month = Number(m[1]);
     const day = Number(m[2]);
     if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return formatYMD(fallbackYear, month, day);
+      let resolvedYear = fallbackYear;
+      if (closingMonth && closingMonth <= 2 && month >= 11) {
+        resolvedYear = fallbackYear - 1;
+      }
+      return formatYMD(resolvedYear, month, day);
     }
   }
 
@@ -211,9 +254,6 @@ function parseAmount(token: string): number {
 const SKIP_LINE_RE =
   /\b(opening balance|closing balance|beginning balance|ending balance|brought forward|carried forward|statement summary|total debits|total credits|total purchases|total payments|total deposits|total withdrawals|total fees|total interest|page \d+ of \d+|account summary|previous balance|new balance|minimum payment due|available credit|credit line|date\s+description|txn date\s+value date|transaction date\s+posting date|totals year-to-date)\b/i;
 
-const CARD_BILL_PAYMENT_RE =
-  /\b(credit crd epay|credit card bill payment|card payment|payment thank you|autopay payment|online payment.*thank you|ba electronic payment)\b/i;
-
 function makeDraft(
   date: string,
   rawDesc: string,
@@ -221,26 +261,40 @@ function makeDraft(
   currency: Currency,
   direction: 'debit' | 'credit',
   source: string,
+  isCard: boolean,
   customRules: MerchantRule[],
   confidence = 0.85,
 ): ParsedTransactionDraft {
   const merchant = cleanMerchantName(rawDesc);
-  const { bucketId, isSubscription } = classifyMerchant(merchant, rawDesc, customRules);
-  // Auto-uncheck credits AND credit card bill payoffs from checking to avoid double-counting card spend
-  const isCardPayoff = CARD_BILL_PAYMENT_RE.test(rawDesc);
+  const { bucketId, isSubscription } = classifyMerchant(merchant, rawDesc, customRules, direction);
+  const isCardPayoff = CARD_BILL_PAYOFF_RE.test(rawDesc);
+  const finalBucket = isCardPayoff ? 'transfers' : bucketId;
+  const isTransfer = finalBucket === 'transfers';
+
+  // Auto-select real expenses AND genuine earnings (Payroll, Direct Deposit, Refunds) while keeping
+  // credit-card bill payoffs & internal transfers unchecked so checking + card imports never double-count.
+  let selected = false;
+  if (!isCardPayoff && !isTransfer) {
+    selected = direction === 'debit' || !isCard || bucketId !== 'income-other';
+    // On cards, genuine merchant refunds (e.g. Amazon return) stay selected to offset spend; card payments were caught above.
+    if (isCard && direction === 'credit') {
+      selected = !isCardPayoff && !/\b(payment|autopay)\b/i.test(rawDesc);
+    }
+  }
+
   return {
     date,
     merchant,
     amount: Math.round(Math.abs(amount) * 100) / 100,
     currency,
     direction,
-    bucketId: isCardPayoff ? 'transfers' : bucketId,
+    bucketId: finalBucket,
     isSubscription,
     source,
     note: rawDesc.trim().slice(0, 140),
     confidence,
-    importedHash: buildImportHash(date, Math.abs(amount), currency, merchant),
-    selected: direction === 'debit' && !isCardPayoff,
+    importedHash: buildImportHash(date, Math.abs(amount), currency, merchant, direction),
+    selected,
   };
 }
 
@@ -248,7 +302,7 @@ function makeDraft(
  * State Bank of India (SBI Savings & SBI Credit Card) PDF parser
  */
 function parseSBI(text: string, isCard: boolean, customRules: MerchantRule[]): ParsedTransactionDraft[] {
-  const year = inferStatementYear(text);
+  const period = inferStatementPeriod(text);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
   let prevBalance: number | null = null;
@@ -267,7 +321,7 @@ function parseSBI(text: string, isCard: boolean, customRules: MerchantRule[]): P
 
     const m = line.match(dateStartRe);
     if (!m) continue;
-    const date = normalizeDateString(m[1], year, false);
+    const date = normalizeDateString(m[1], period.year, false, period.closingMonth);
     if (!date) continue;
 
     const rest = m[3];
@@ -304,7 +358,7 @@ function parseSBI(text: string, isCard: boolean, customRules: MerchantRule[]): P
     if (!desc) continue;
 
     drafts.push(
-      makeDraft(date, desc, amount, 'INR', direction, isCard ? 'SBI Card PDF' : 'SBI PDF', customRules, 0.9),
+      makeDraft(date, desc, amount, 'INR', direction, isCard ? 'SBI Card PDF' : 'SBI PDF', isCard, customRules, 0.9),
     );
   }
 
@@ -315,7 +369,7 @@ function parseSBI(text: string, isCard: boolean, customRules: MerchantRule[]): P
  * ICICI Bank (Savings & Credit Card) PDF parser
  */
 function parseICICI(text: string, isCard: boolean, customRules: MerchantRule[]): ParsedTransactionDraft[] {
-  const year = inferStatementYear(text);
+  const period = inferStatementPeriod(text);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
   let prevBalance: number | null = null;
@@ -326,7 +380,7 @@ function parseICICI(text: string, isCard: boolean, customRules: MerchantRule[]):
     if (SKIP_LINE_RE.test(line)) continue;
     const m = line.match(lineRe);
     if (!m) continue;
-    const date = normalizeDateString(m[1], year, false);
+    const date = normalizeDateString(m[1], period.year, false, period.closingMonth);
     if (!date) continue;
 
     const rest = m[2];
@@ -369,6 +423,7 @@ function parseICICI(text: string, isCard: boolean, customRules: MerchantRule[]):
         'INR',
         direction,
         isCard ? 'ICICI Card PDF' : 'ICICI PDF',
+        isCard,
         customRules,
         0.9,
       ),
@@ -384,7 +439,7 @@ function parseICICI(text: string, isCard: boolean, customRules: MerchantRule[]):
  * Handles BofA Checking rows: MM/DD/YY  DESCRIPTION  -42.18
  */
 function parseBofA(text: string, isCard: boolean, customRules: MerchantRule[]): ParsedTransactionDraft[] {
-  const year = inferStatementYear(text);
+  const period = inferStatementPeriod(text);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
 
@@ -405,7 +460,7 @@ function parseBofA(text: string, isCard: boolean, customRules: MerchantRule[]): 
 
     const m = line.match(lineRe);
     if (!m) continue;
-    const date = normalizeDateString(m[1], year, true);
+    const date = normalizeDateString(m[1], period.year, true, period.closingMonth);
     if (!date) continue;
 
     // Strip BofA Credit Card trailing 4-digit Reference Number & 4-digit Account Number columns
@@ -434,6 +489,7 @@ function parseBofA(text: string, isCard: boolean, customRules: MerchantRule[]): 
         'USD',
         direction,
         isCard ? 'BofA Card PDF' : 'BofA Checking PDF',
+        isCard,
         customRules,
         0.92,
       ),
@@ -447,7 +503,7 @@ function parseBofA(text: string, isCard: boolean, customRules: MerchantRule[]): 
  * Chase Bank (Checking AND Sapphire/Freedom Credit Cards) PDF statement parser (USD)
  */
 function parseChase(text: string, isCard: boolean, customRules: MerchantRule[]): ParsedTransactionDraft[] {
-  const year = inferStatementYear(text);
+  const period = inferStatementPeriod(text);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
 
@@ -469,7 +525,7 @@ function parseChase(text: string, isCard: boolean, customRules: MerchantRule[]):
     const m = line.match(lineRe);
     if (!m) continue;
 
-    const date = normalizeDateString(m[1], year, true);
+    const date = normalizeDateString(m[1], period.year, true, period.closingMonth);
     if (!date) continue;
 
     const desc = m[2].trim();
@@ -494,6 +550,7 @@ function parseChase(text: string, isCard: boolean, customRules: MerchantRule[]):
         'USD',
         direction,
         isCard ? 'Chase Card PDF' : 'Chase Checking PDF',
+        isCard,
         customRules,
         0.92,
       ),
@@ -512,7 +569,7 @@ function parseGenericStatement(
   sourceLabel: string,
   customRules: MerchantRule[],
 ): ParsedTransactionDraft[] {
-  const year = inferStatementYear(text);
+  const period = inferStatementPeriod(text);
   const isINR = /₹|\binr\b|\brs\.?\b|ifsc|upi/i.test(text);
   const currency: Currency = isINR ? 'INR' : 'USD';
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -535,7 +592,7 @@ function parseGenericStatement(
 
     const m = line.match(lineRe);
     if (!m) continue;
-    const date = normalizeDateString(m[1], year, currency === 'USD');
+    const date = normalizeDateString(m[1], period.year, currency === 'USD', period.closingMonth);
     if (!date) continue;
 
     const rawAmt = parseAmount(m[3]);
@@ -562,7 +619,7 @@ function parseGenericStatement(
     }
 
     drafts.push(
-      makeDraft(date, m[2], Math.abs(rawAmt), currency, direction, sourceLabel, customRules, 0.8),
+      makeDraft(date, m[2], Math.abs(rawAmt), currency, direction, sourceLabel, isCard, customRules, 0.8),
     );
   }
   return drafts;

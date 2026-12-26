@@ -136,7 +136,7 @@
           importedHash: t.importedHash,
         })),
       );
-      msgParts.push(`${added} expense${added === 1 ? '' : 's'} encrypted & added`);
+      msgParts.push(`${added} transaction${added === 1 ? '' : 's'} encrypted & added`);
     }
 
     const selectedHoldings = result.holdings.filter((h) => h.selected && h.marketValue > 0);
@@ -353,7 +353,7 @@
                 class="px-2.5 py-0.5 rounded-full {reviewFilter === 'selected' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
                 onclick={() => (reviewFilter = 'selected')}
               >
-                Expenses ({result.transactions.filter((t) => t.selected).length})
+                Selected ({result.transactions.filter((t) => t.selected).length})
               </button>
               <button
                 type="button"

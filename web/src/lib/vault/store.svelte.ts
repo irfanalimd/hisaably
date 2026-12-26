@@ -289,12 +289,39 @@ class VaultStore {
 
   private normalizeVault(raw: Partial<VaultData>): VaultData {
     const base = createEmptyVault();
+    const buckets = raw.buckets && raw.buckets.length > 0 ? [...raw.buckets] : base.buckets;
+
+    // Ensure Income category + starter subcategories exist in older vaults cleanly
+    for (const reqId of ['income', 'income-salary', 'income-other']) {
+      if (!buckets.some((b) => b.id === reqId)) {
+        const def = base.buckets.find((b) => b.id === reqId);
+        if (def) buckets.unshift(def);
+      }
+    }
+
+    // Migrate any previously-imported payroll/direct-deposit credits out of transfers/other into income
+    const transactions = (raw.transactions ?? []).map((tx) => {
+      if (
+        tx.direction === 'credit' &&
+        (tx.bucketId === 'transfers' || tx.bucketId === 'other') &&
+        /\b(payroll|direct deposit|salary|paycheck|des:payroll|des:expense|irs treas|tax ref|dividend)\b/i.test(
+          `${tx.merchant} ${tx.note ?? ''}`,
+        )
+      ) {
+        const isSalary = /\b(payroll|salary|paycheck|direct deposit)\b/i.test(
+          `${tx.merchant} ${tx.note ?? ''}`,
+        );
+        return { ...tx, bucketId: isSalary ? 'income-salary' : 'income-other' };
+      }
+      return tx;
+    });
+
     return {
       ...base,
       ...raw,
       preferences: { ...base.preferences, ...(raw.preferences ?? {}) },
-      buckets: raw.buckets && raw.buckets.length > 0 ? raw.buckets : base.buckets,
-      transactions: raw.transactions ?? [],
+      buckets,
+      transactions,
       subscriptions: raw.subscriptions ?? [],
       holdings: raw.holdings ?? [],
       netWorthAccounts: raw.netWorthAccounts ?? [],

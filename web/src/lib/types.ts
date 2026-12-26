@@ -16,7 +16,7 @@ export interface Bucket {
   name: string;
   color: string;
   icon: string;
-  kind: 'expense' | 'subscription' | 'transfer';
+  kind: 'expense' | 'subscription' | 'transfer' | 'income';
   parentId?: string; // undefined => top-level Category; set => Subcategory
   monthlyBudget?: number;
   budgetCurrency?: Currency;

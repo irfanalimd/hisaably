@@ -178,7 +178,7 @@ export function parsePaymentScreenshotText(
     ? 'credit'
     : 'debit';
 
-  const { bucketId, isSubscription } = classifyMerchant(merchant, text.slice(0, 240), customRules);
+  const { bucketId, isSubscription } = classifyMerchant(merchant, text.slice(0, 240), customRules, direction);
 
   const draft: ParsedTransactionDraft = {
     date,
@@ -191,7 +191,7 @@ export function parsePaymentScreenshotText(
     source,
     note: `OCR extracted (${source})`,
     confidence: 0.84,
-    importedHash: buildImportHash(date, extracted.amount, extracted.currency, merchant),
+    importedHash: buildImportHash(date, extracted.amount, extracted.currency, merchant, direction),
     selected: true,
   };
 

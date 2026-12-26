@@ -126,8 +126,8 @@ Use today's date (${new Date().toISOString().slice(0, 10)}) only if no date is v
         source: String(t.source || 'OpenAI'),
         note: String(t.note || 'Parsed with OpenAI'),
         confidence: 0.95,
-        importedHash: buildImportHash(date, amount, currency, merchant),
-        selected: direction === 'debit',
+        importedHash: buildImportHash(date, amount, currency, merchant, direction),
+        selected: bucketId !== 'transfers',
       };
     });
 
