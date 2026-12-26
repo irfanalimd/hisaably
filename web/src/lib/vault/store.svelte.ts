@@ -30,18 +30,75 @@ import { createEmptyVault } from './defaults';
 
 const IDB_NAME = 'hisably_vault_cache';
 const IDB_STORE = 'encrypted_vaults';
+const IDB_KEY_STORE = 'session_keys';
 
 async function openCacheDB(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return null;
   return new Promise((resolve) => {
-    const req = indexedDB.open(IDB_NAME, 1);
+    const req = indexedDB.open(IDB_NAME, 2);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(IDB_STORE)) {
         req.result.createObjectStore(IDB_STORE, { keyPath: 'userId' });
       }
+      if (!req.result.objectStoreNames.contains(IDB_KEY_STORE)) {
+        req.result.createObjectStore(IDB_KEY_STORE, { keyPath: 'userId' });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => resolve(null);
+  });
+}
+
+async function saveDeviceDek(userId: string, dek: CryptoKey) {
+  const db = await openCacheDB();
+  if (!db) return;
+  let keyToStore = dek;
+  // Re-import as non-extractable before persisting in IndexedDB so raw key bytes cannot be exported
+  if (dek.extractable) {
+    try {
+      const raw = await crypto.subtle.exportKey('raw', dek);
+      keyToStore = await crypto.subtle.importKey(
+        'raw',
+        raw,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt'],
+      );
+    } catch {
+      // keep existing key
+    }
+  }
+  return new Promise<void>((resolve) => {
+    const tx = db.transaction(IDB_KEY_STORE, 'readwrite');
+    tx.objectStore(IDB_KEY_STORE).put({ userId, key: keyToStore });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
+  });
+}
+
+async function readDeviceDek(userId: string): Promise<CryptoKey | null> {
+  const db = await openCacheDB();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    const tx = db.transaction(IDB_KEY_STORE, 'readonly');
+    const req = tx.objectStore(IDB_KEY_STORE).get(userId);
+    req.onsuccess = () => resolve((req.result?.key as CryptoKey | undefined) ?? null);
+    req.onerror = () => resolve(null);
+  });
+}
+
+async function clearDeviceDek(userId?: string) {
+  const db = await openCacheDB();
+  if (!db) return;
+  return new Promise<void>((resolve) => {
+    const tx = db.transaction(IDB_KEY_STORE, 'readwrite');
+    if (userId) {
+      tx.objectStore(IDB_KEY_STORE).delete(userId);
+    } else {
+      tx.objectStore(IDB_KEY_STORE).clear();
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => resolve();
   });
 }
 
@@ -110,6 +167,21 @@ class VaultStore {
       this.user = status.user;
       this.serverOcr = status.serverOcr;
       this.gitSync = status.gitSync;
+
+      // Stay unlocked seamlessly across page refreshes using the local non-extractable CryptoKey
+      if (status.user) {
+        const cachedDek = await readDeviceDek(status.user.id);
+        if (cachedDek) {
+          this.dek = cachedDek;
+          try {
+            await this.loadAndDecryptVault();
+          } catch {
+            this.dek = null;
+            this.unlocked = false;
+            await clearDeviceDek(status.user.id);
+          }
+        }
+      }
     } catch {
       // Server unreachable
     } finally {
@@ -163,6 +235,7 @@ class VaultStore {
     this.pendingRecoveryKey = bundle.recoveryKey;
     this.applyTheme(emptyVault.preferences.theme);
 
+    await saveDeviceDek(user.id, bundle.dek);
     await saveEncryptedCache(user.id, {
       version: 1,
       ciphertext: bundle.initialCiphertext,
@@ -183,6 +256,7 @@ class VaultStore {
     const dek = await unwrapDek(user.wrappedDek, user.wrappedDekIv, kek);
     this.dek = dek;
     this.user = user;
+    await saveDeviceDek(user.id, dek);
     await this.loadAndDecryptVault();
     await this.refreshStatus();
   }
@@ -192,6 +266,7 @@ class VaultStore {
     const { kek } = await deriveSecretPair(password, this.user.kdfSalt, this.user.kdfIterations);
     const dek = await unwrapDek(this.user.wrappedDek, this.user.wrappedDekIv, kek);
     this.dek = dek;
+    await saveDeviceDek(this.user.id, dek);
     await this.loadAndDecryptVault();
   }
 
@@ -245,6 +320,7 @@ class VaultStore {
     this.dek = dek;
     this.user = user;
     this.pendingRecoveryKey = nextRecoveryKey;
+    await saveDeviceDek(user.id, dek);
     await this.loadAndDecryptVault();
     await this.refreshStatus();
   }
@@ -333,10 +409,12 @@ class VaultStore {
   }
 
   lockVault() {
+    const uid = this.user?.id;
     this.dek = null;
     this.unlocked = false;
     this.vault = createEmptyVault();
     this.pendingRecoveryKey = null;
+    void clearDeviceDek(uid);
   }
 
   async logout() {
