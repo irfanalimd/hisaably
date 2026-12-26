@@ -119,8 +119,8 @@ func (s *Service) pseudoSalt(prefix, email string) string {
 
 func (s *Service) Register(ctx context.Context, in RegisterInput, userAgent string) (*User, string, error) {
 	email := normalizeEmail(in.Email)
-	if email == "" || !strings.Contains(email, "@") {
-		return nil, "", errors.New("valid email is required")
+	if len(email) < 2 || strings.ContainsAny(email, " \t\r\n") {
+		return nil, "", errors.New("a valid username or email (min 2 chars, no spaces) is required")
 	}
 	displayName := strings.TrimSpace(in.DisplayName)
 	if displayName == "" {

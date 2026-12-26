@@ -15,6 +15,16 @@
   let busy = $state(false);
   let error = $state('');
 
+  function generateStrongPassword() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*-';
+    const buf = new Uint8Array(20);
+    crypto.getRandomValues(buf);
+    let out = '';
+    for (const b of buf) out += chars[b % chars.length];
+    password = out;
+    showPass = true;
+  }
+
   // Keep mode synced if first-run bootstrap detects uninitialized instance
   $effect(() => {
     if (!vaultStore.initialized && !vaultStore.user) {
@@ -211,15 +221,15 @@
         {/if}
 
         <div>
-          <label class="block text-xs font-medium text-[var(--text-muted)] mb-1.5" for="auth-email">Email</label>
+          <label class="block text-xs font-medium text-[var(--text-muted)] mb-1.5" for="auth-email">Username or Email</label>
           <input
             id="auth-email"
-            type="email"
+            type="text"
             class="input-clean w-full"
-            placeholder="you@domain.com"
+            placeholder="irfan or you@domain.com"
             bind:value={email}
             required
-            autocomplete="email"
+            autocomplete="username"
           />
         </div>
 
@@ -269,9 +279,20 @@
           </div>
         {:else}
           <div>
-            <label class="block text-xs font-medium text-[var(--text-muted)] mb-1.5" for="auth-pass">
-              Master Password
-            </label>
+            <div class="flex items-center justify-between mb-1.5">
+              <label class="block text-xs font-medium text-[var(--text-muted)]" for="auth-pass">
+                Master Password
+              </label>
+              {#if mode === 'register'}
+                <button
+                  type="button"
+                  class="text-[11px] font-medium text-[var(--accent)] hover:underline"
+                  onclick={generateStrongPassword}
+                >
+                  Generate strong password
+                </button>
+              {/if}
+            </div>
             <div class="relative">
               <input
                 id="auth-pass"
