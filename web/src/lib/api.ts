@@ -1,9 +1,11 @@
 import type {
   AdminUserSummary,
   AuthStatusResponse,
+  EncryptedBackupSnapshot,
   GitSyncStatus,
   InviteRecord,
   ServerUser,
+  VaultBackupSummary,
   VaultRecordResponse,
 } from './types';
 
@@ -110,6 +112,11 @@ export const api = {
 
   getVault: () => request<VaultRecordResponse>('/api/v1/vault'),
 
+  listVaultBackups: () => request<{ backups: VaultBackupSummary[] }>('/api/v1/vault/backups'),
+
+  fetchVaultBackup: (id: string) =>
+    request<EncryptedBackupSnapshot>(`/api/v1/vault/backups/${encodeURIComponent(id)}`),
+
   updateVault: (payload: {
     expectedVersion: number;
     ciphertext: string;
@@ -155,6 +162,11 @@ export const api = {
 
   adminGitSyncAll: () =>
     request<{ synced: number; status: GitSyncStatus }>('/api/v1/admin/gitsync/sync-all', {
+      method: 'POST',
+    }),
+
+  adminGitSyncNightlyNow: () =>
+    request<{ backedUp: number; status: GitSyncStatus }>('/api/v1/admin/gitsync/nightly-now', {
       method: 'POST',
     }),
 };

@@ -171,7 +171,34 @@ export interface GitSyncStatus {
   isPrivate?: boolean;
   autoCreated?: boolean;
   lastSyncAt?: string;
+  lastNightlyBackupAt?: string;
+  nightlySchedule?: string;
   lastError?: string;
+}
+
+export interface VaultBackupSummary {
+  id: string; // "latest" or "YYYY-MM-DD"
+  path: string;
+  kind: 'live' | 'nightly';
+}
+
+export interface EncryptedBackupSnapshot {
+  schema: string;
+  userId: string;
+  version: number;
+  updatedAt: string;
+  checksum: string;
+  iv: string;
+  ciphertext: string;
+  keyEnvelope?: {
+    kdfSalt?: string;
+    kdfIterations?: number;
+    wrappedDek?: string;
+    wrappedDekIv?: string;
+    recoverySalt?: string;
+    recoveryWrappedDek?: string;
+    recoveryWrappedDekIv?: string;
+  };
 }
 
 export interface ServerOcrCapabilities {

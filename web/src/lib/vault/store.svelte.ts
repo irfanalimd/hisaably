@@ -667,6 +667,68 @@ class VaultStore {
     }, 450);
   }
 
+  async exportEncryptedBackup(): Promise<string> {
+    if (!this.unlocked || !this.dek || !this.user) {
+      throw new Error('Unlock your vault first to export an encrypted backup');
+    }
+    const snapshot = $state.snapshot(this.vault) as VaultData;
+    const enc = await encryptVault(this.dek, snapshot);
+    const payload = {
+      schema: 'hisably-vault-v1',
+      userId: this.user.id,
+      version: this.vaultVersion,
+      updatedAt: new Date().toISOString(),
+      checksum: enc.checksum,
+      iv: enc.iv,
+      ciphertext: enc.ciphertext,
+      keyEnvelope: {
+        kdfSalt: this.user.kdfSalt,
+        kdfIterations: this.user.kdfIterations,
+        wrappedDek: this.user.wrappedDek,
+        wrappedDekIv: this.user.wrappedDekIv,
+        recoverySalt: this.user.recoverySalt,
+      },
+    };
+    return JSON.stringify(payload, null, 2);
+  }
+
+  /**
+   * Restores a user's encrypted vault snapshot from the private GitHub backup repository.
+   * Uses the active session DEK by default, or unwraps the backup's DEK directly using
+   * a supplied One-Time Recovery Key if the backup came from an earlier key/recovery cycle.
+   */
+  async restoreFromEncryptedBackup(backupId: string, recoveryKey?: string): Promise<number> {
+    if (!this.user) throw new Error('Sign in first to restore a backup');
+    const snap = await api.fetchVaultBackup(backupId);
+    if (!snap.ciphertext || !snap.iv) {
+      throw new Error('Backup snapshot is empty');
+    }
+
+    let decryptKey = this.dek;
+    if (recoveryKey && recoveryKey.trim()) {
+      const env = snap.keyEnvelope;
+      if (!env?.recoverySalt || !env.recoveryWrappedDek || !env.recoveryWrappedDekIv) {
+        throw new Error('This snapshot does not contain a recovery key envelope');
+      }
+      const recPair = await deriveSecretPair(
+        normalizeRecoveryKey(recoveryKey),
+        env.recoverySalt,
+        env.kdfIterations || DEFAULT_KDF_ITERATIONS,
+      );
+      decryptKey = await unwrapDek(env.recoveryWrappedDek, env.recoveryWrappedDekIv, recPair.kek);
+    }
+
+    if (!decryptKey) {
+      throw new Error('Unlock your vault or enter your One-Time Recovery Key to decrypt this backup');
+    }
+
+    const decrypted = await decryptVault(decryptKey, snap.ciphertext, snap.iv);
+    this.vault = this.normalizeVault(decrypted);
+    this.unlocked = true;
+    this.scheduleEncryptedSync();
+    return this.vault.transactions.length;
+  }
+
   async flushEncryptedSync() {
     if (!this.unlocked || !this.dek || !this.user) return;
     this.syncState = 'syncing';

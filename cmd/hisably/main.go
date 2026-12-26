@@ -49,11 +49,15 @@ func main() {
 	// Bootstrap private GitHub encrypted data repository (auto-creates if missing when token is set)
 	syncStatus := gitSyncSvc.Bootstrap(ctx)
 	if syncStatus.Configured {
-		log.Printf("[hisably] encrypted vault sync active -> %s (private=%v, autoCreated=%v)",
-			syncStatus.Repo, syncStatus.IsPrivate, syncStatus.AutoCreated)
+		log.Printf("[hisably] encrypted vault sync active -> %s (private=%v, autoCreated=%v, nightly=%s)",
+			syncStatus.Repo, syncStatus.IsPrivate, syncStatus.AutoCreated, syncStatus.NightlySchedule)
 	} else {
 		log.Printf("[hisably] encrypted GitHub vault sync not yet configured (configure via GITHUB_SYNC_TOKEN or Admin Settings)")
 	}
+
+	schedulerCtx, cancelScheduler := context.WithCancel(ctx)
+	defer cancelScheduler()
+	gitSyncSvc.StartNightlyScheduler(schedulerCtx)
 
 	ocrCaps := ocrSvc.Capabilities()
 	log.Printf("[hisably] server fallback extractors: pdf=%v image=%v", ocrCaps.PDF, ocrCaps.Image)
