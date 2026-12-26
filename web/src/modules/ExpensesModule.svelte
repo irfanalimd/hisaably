@@ -10,6 +10,7 @@
     filterTransactionsInRange,
     formatMoney,
     getBucketDisplayPath,
+    isTransferBucket,
     matchTransactionBucket,
     resolveDateRange,
     resolveRootBucketId,
@@ -44,7 +45,17 @@
 
   const range = $derived(resolveDateRange(vaultStore.windowMode, prefs));
   const bucketMap = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
+  const accountMap = $derived(new Map(vaultStore.vault.accounts.map((a) => [a.id, a])));
   const rootBuckets = $derived(vaultStore.vault.buckets.filter((b) => !b.parentId));
+
+  const scopeLabel = $derived.by(() => {
+    const sel = vaultStore.selectedAccountId;
+    if (!sel || sel === 'all') return null;
+    if (sel === 'group:credit_card') return 'All Credit Cards';
+    if (sel === 'group:bank') return 'All Bank Accounts';
+    if (sel.startsWith('inst:')) return `${sel.slice(5)} Ecosystem`;
+    return accountMap.get(sel)?.name ?? null;
+  });
 
   // Subcategories under the currently selected parent category (if any)
   const activeParentId = $derived(
@@ -74,10 +85,13 @@
         const extraNames = (tx.extraBucketIds ?? [])
           .map((id) => getBucketDisplayPath(id, bucketMap).toLowerCase())
           .join(' ');
+        const linkedAcc = tx.accountId ? accountMap.get(tx.accountId) : undefined;
         const hit =
           tx.merchant.toLowerCase().includes(q) ||
           tx.source.toLowerCase().includes(q) ||
           (tx.note ?? '').toLowerCase().includes(q) ||
+          (linkedAcc?.name.toLowerCase().includes(q) ?? false) ||
+          (linkedAcc?.institution.toLowerCase().includes(q) ?? false) ||
           primaryPath.includes(q) ||
           extraNames.includes(q);
         if (!hit) continue;
@@ -91,6 +105,7 @@
   const filteredDebitTotal = $derived(
     filteredRows.reduce((sum, r) => {
       if (r.tx.direction !== 'debit') return sum;
+      if (selectedBucket !== 'transfers' && isTransferBucket(r.tx.bucketId, bucketMap)) return sum;
       return sum + convertCurrency(r.tx.amount, r.tx.currency, currency, prefs.usdToInrRate);
     }, 0),
   );
@@ -189,7 +204,10 @@
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
       <div class="text-xs font-medium text-[var(--text-muted)]">
-        {scope === 'window' ? range.label : 'All time'} · {filteredRows.length} entries
+        {#if scopeLabel}
+          <span class="text-[var(--text)] font-semibold">{scopeLabel}</span> ·
+        {/if}
+        {scope === 'window' ? range.label : 'All time'} · {filteredRows.length} {filteredRows.length === 1 ? 'entry' : 'entries'}
         {#if secondaryCount > 0}
           <span class="text-[var(--accent)]">· includes {secondaryCount} cross-tagged</span>
         {/if}

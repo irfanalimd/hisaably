@@ -1,9 +1,13 @@
-import type { VaultData, WindowMode } from '../types';
+import type { Account, VaultData, WindowMode } from '../types';
 import {
   buildBucketBreakdown,
+  buildCashflowSummary,
+  classifyCashflowRole,
   convertCurrency,
+  filterTransactionsByAccount,
   filterTransactionsInRange,
   formatMoney,
+  isTransferBucket,
   matchTransactionBucket,
   monthlyEquivalent,
   resolveDateRange,
@@ -30,10 +34,84 @@ function detectWindowFromQuery(q: string, fallback: WindowMode): WindowMode {
   return fallback;
 }
 
+interface AccountScopeMatch {
+  selector: string; // Account.id | 'inst:<Institution>' | 'group:credit_card' | 'group:bank'
+  label: string;
+}
+
+const INSTITUTION_ALIASES: { pattern: RegExp; institution: string; label: string }[] = [
+  { pattern: /\b(bofa|bank of america)\b/i, institution: 'Bank of America', label: 'Bank of America' },
+  { pattern: /\b(chase|jpmorgan)\b/i, institution: 'Chase', label: 'Chase' },
+  { pattern: /\b(robinhood|rh gold)\b/i, institution: 'Robinhood', label: 'Robinhood' },
+  { pattern: /\b(sbi|state bank)\b/i, institution: 'SBI', label: 'SBI' },
+  { pattern: /\bicici\b/i, institution: 'ICICI Bank', label: 'ICICI Bank' },
+  { pattern: /\b(amex|american express)\b/i, institution: 'American Express', label: 'American Express' },
+];
+
+function detectAccountScope(lower: string, accounts: Account[]): AccountScopeMatch | null {
+  const active = accounts.filter((a) => !a.archived);
+
+  // 1. Prefer exact/specific account name or last4 match (longest name first)
+  const sortedAccounts = [...active].sort((a, b) => b.name.length - a.name.length);
+  for (const acc of sortedAccounts) {
+    const cleanName = acc.name.replace(/\s*···\d{4}$/, '').trim().toLowerCase();
+    if (cleanName.length >= 4 && lower.includes(cleanName)) {
+      return { selector: acc.id, label: acc.name };
+    }
+    if (acc.last4 && new RegExp(`\\b${acc.last4}\\b`).test(lower)) {
+      return { selector: acc.id, label: acc.name };
+    }
+  }
+
+  // 2. Match distinctive card/account sub-phrases (e.g. "sapphire", "freedom", "gold card")
+  if (/\bsapphire\b/i.test(lower)) {
+    const hit = active.find((a) => a.name.toLowerCase().includes('sapphire'));
+    if (hit) return { selector: hit.id, label: hit.name };
+  }
+  if (/\bgold card\b/i.test(lower)) {
+    const hit = active.find((a) => a.name.toLowerCase().includes('gold card'));
+    if (hit) return { selector: hit.id, label: hit.name };
+  }
+
+  // 3. Match institution directly from vault accounts (longest first)
+  const institutions = Array.from(new Set(active.map((a) => a.institution.trim()).filter(Boolean))).sort(
+    (a, b) => b.length - a.length,
+  );
+  for (const inst of institutions) {
+    if (lower.includes(inst.toLowerCase())) {
+      return { selector: `inst:${inst}`, label: inst };
+    }
+  }
+
+  // 4. Match common institution shorthand aliases (e.g. "BofA", "RH Gold")
+  for (const alias of INSTITUTION_ALIASES) {
+    if (alias.pattern.test(lower)) {
+      const matched = active.find(
+        (a) => a.institution.toLowerCase() === alias.institution.toLowerCase(),
+      );
+      if (matched) {
+        return { selector: `inst:${matched.institution}`, label: matched.institution };
+      }
+      // Fallback even when transactions exist via source label before account linking
+      return { selector: `inst:${alias.institution}`, label: alias.label };
+    }
+  }
+
+  // 5. Group-level scopes ("credit cards" / "bank accounts")
+  if (/\b(credit cards?|all cards?)\b/i.test(lower)) {
+    return { selector: 'group:credit_card', label: 'Credit Cards' };
+  }
+  if (/\b(bank accounts?|checking accounts?)\b/i.test(lower)) {
+    return { selector: 'group:bank', label: 'Bank Accounts' };
+  }
+
+  return null;
+}
+
 /**
  * 100% local, zero-API natural-language query engine over the decrypted vault.
- * Answers spending, category/subcategory, cross-tag, merchant, subscription, investment,
- * and net-worth questions in <2ms on-device.
+ * Answers spending, account/institution, category/subcategory, cross-tag, merchant,
+ * subscription, investment, and net-worth questions in <2ms on-device.
  */
 export function answerVaultQueryLocal(
   rawQuery: string,
@@ -48,23 +126,44 @@ export function answerVaultQueryLocal(
   const bucketMap = new Map(vault.buckets.map((b) => [b.id, b]));
   const mode = detectWindowFromQuery(lower, activeWindow);
   const range = resolveDateRange(mode, prefs, now);
-  const rangeTxs = filterTransactionsInRange(vault.transactions, range);
+  const fullRangeTxs = filterTransactionsInRange(vault.transactions, range);
 
-  // 1. Net worth query
+  // 1. Net worth query (includes linked BofA / Chase / Robinhood account balances)
   if (/\b(net\s*worth|wealth|assets|liabilities|debt)\b/i.test(lower)) {
-    const nw = summarizeNetWorth(vault.netWorthAccounts, vault.holdings, prefs);
+    const nw = summarizeNetWorth(vault.netWorthAccounts, vault.holdings, prefs, vault.accounts);
+    const linkedRows = vault.accounts
+      .filter((a) => !a.archived && a.includeInNetWorth !== false && typeof a.currentBalance === 'number')
+      .slice(0, 6)
+      .map((a) => {
+        const isLiab = a.type === 'credit_card' || a.type === 'loan';
+        return {
+          label: a.name,
+          meta: isLiab ? `${a.institution} · Liability` : `${a.institution} · ${a.type}`,
+          value: `${isLiab ? '-' : ''}${formatMoney(a.currentBalance!, a.currency)}`,
+        };
+      });
+    const manualRows = vault.netWorthAccounts.slice(0, 6).map((a) => ({
+      label: a.name,
+      meta: a.kind === 'liability' ? 'Liability' : a.category,
+      value: `${a.kind === 'liability' ? '-' : ''}${formatMoney(a.balance, a.currency)}`,
+    }));
     return {
       headline: 'Net Worth Snapshot',
       metric: formatMoney(nw.netWorth, cur),
       detail: `Assets ${formatMoney(nw.assets, cur)} minus Liabilities ${formatMoney(nw.liabilities, cur)}.`,
       rows: [
-        { label: 'Investments Portfolio', meta: `${vault.holdings.length} holdings`, value: formatMoney(nw.investmentsValue, cur) },
-        ...vault.netWorthAccounts.slice(0, 6).map((a) => ({
-          label: a.name,
-          meta: a.kind === 'liability' ? 'Liability' : a.category,
-          value: `${a.kind === 'liability' ? '-' : ''}${formatMoney(a.balance, a.currency)}`,
-        })),
-      ],
+        ...(vault.holdings.length > 0
+          ? [
+              {
+                label: 'Investments Portfolio',
+                meta: `${vault.holdings.length} holdings`,
+                value: formatMoney(nw.investmentsValue, cur),
+              },
+            ]
+          : []),
+        ...linkedRows,
+        ...manualRows,
+      ].slice(0, 8),
       engine: 'local',
     };
   }
@@ -108,6 +207,13 @@ export function answerVaultQueryLocal(
     };
   }
 
+  // Detect optional account/institution scope (e.g. "Robinhood", "Chase", "BofA", "Sapphire Preferred")
+  const accountScope = detectAccountScope(lower, vault.accounts);
+  const scopedTxs = accountScope
+    ? filterTransactionsByAccount(fullRangeTxs, accountScope.selector, vault.accounts)
+    : fullRangeTxs;
+  const scopePrefix = accountScope ? `${accountScope.label} · ` : '';
+
   // 4. Match a specific Category or Subcategory (prefer more specific subcategory match first!)
   const sortedBuckets = [...vault.buckets].sort((a, b) => {
     if (Boolean(a.parentId) !== Boolean(b.parentId)) return a.parentId ? -1 : 1;
@@ -122,9 +228,9 @@ export function answerVaultQueryLocal(
   if (matchedBucket) {
     let primaryTotal = 0;
     let crossTotal = 0;
-    const hits: { tx: (typeof rangeTxs)[number]; isSecondary: boolean; val: number }[] = [];
+    const hits: { tx: (typeof scopedTxs)[number]; isSecondary: boolean; val: number }[] = [];
 
-    for (const tx of rangeTxs) {
+    for (const tx of scopedTxs) {
       if (tx.direction !== 'debit') continue;
       const m = matchTransactionBucket(tx, matchedBucket.id, bucketMap);
       if (!m.matched) continue;
@@ -141,7 +247,7 @@ export function answerVaultQueryLocal(
         : '';
 
     return {
-      headline: `${matchedBucket.name} · ${range.label}`,
+      headline: `${scopePrefix}${matchedBucket.name} · ${range.label}`,
       metric: formatMoney(combined, cur),
       detail: `${hits.length} expense${hits.length === 1 ? '' : 's'}${crossNote}.`,
       rows: hits
@@ -156,10 +262,10 @@ export function answerVaultQueryLocal(
     };
   }
 
-  // 5. Biggest / Top expenses query
+  // 5. Biggest / Top expenses query (respects optional institution/account scope)
   if (/\b(top|biggest|largest|highest|most expensive)\b/i.test(lower)) {
-    const debits = rangeTxs
-      .filter((t) => t.direction === 'debit' && t.bucketId !== 'transfers')
+    const debits = scopedTxs
+      .filter((t) => classifyCashflowRole(t, bucketMap) === 'spend')
       .map((t) => ({
         tx: t,
         val: convertCurrency(t.amount, t.currency, cur, prefs.usdToInrRate),
@@ -168,7 +274,7 @@ export function answerVaultQueryLocal(
 
     const topSum = debits.slice(0, 5).reduce((s, d) => s + d.val, 0);
     return {
-      headline: `Top Expenses · ${range.label}`,
+      headline: `${scopePrefix}Top Expenses · ${range.label}`,
       metric: formatMoney(topSum, cur),
       detail: `Top ${Math.min(5, debits.length)} largest expenses in ${range.label.toLowerCase()}.`,
       rows: debits.slice(0, 8).map((d) => ({
@@ -180,15 +286,44 @@ export function answerVaultQueryLocal(
     };
   }
 
-  // 6. Merchant substring lookup (e.g., "Swiggy", "Blue Tokai", "Uber")
+  // 6. Account / Institution spending summary (e.g., "how much did I spend on Robinhood this year", "Chase spending", "BofA")
+  if (accountScope) {
+    const cf = buildCashflowSummary(scopedTxs, vault.buckets, prefs);
+    const breakdown = buildBucketBreakdown(scopedTxs, vault.buckets, prefs);
+    const spendCount = scopedTxs.filter((t) => classifyCashflowRole(t, bucketMap) === 'spend').length;
+
+    const detailParts = [`${spendCount} expense${spendCount === 1 ? '' : 's'} across ${breakdown.length} categor${breakdown.length === 1 ? 'y' : 'ies'}`];
+    if (cf.earned > 0) detailParts.push(`earned ${formatMoney(cf.earned, cur)}`);
+    if (cf.excludedTransfers > 0) detailParts.push(`excluded ${formatMoney(cf.excludedTransfers, cur)} transfers`);
+
+    return {
+      headline: `${accountScope.label} · ${range.label}`,
+      metric: formatMoney(cf.spent, cur),
+      detail: `${detailParts.join(' · ')}.`,
+      rows: breakdown.slice(0, 8).map((b) => ({
+        label: b.bucket.name,
+        meta: `${b.count} expense${b.count === 1 ? '' : 's'} · ${b.share.toFixed(0)}%`,
+        value: formatMoney(b.total, cur),
+      })),
+      engine: 'local',
+    };
+  }
+
+  // 7. Merchant substring lookup (e.g., "Swiggy", "Blue Tokai", "Uber")
   const cleanTokens = lower
-    .replace(/\b(how much|did i spend|spent|spend|on|at|in|for|this|last|past|month|week|year|ytd|total|show|me|my|expenses?)\b/g, ' ')
+    .replace(/[?!.,]+/g, ' ')
+    .replace(
+      /\b(how much|did i spend|spent|spending|spend|on|at|in|for|this|last|past|month|week|year|ytd|fy|total|show|me|my|expenses?)\b/g,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
     .trim();
 
   if (cleanTokens.length >= 2) {
-    const merchantHits = rangeTxs.filter(
+    const merchantHits = fullRangeTxs.filter(
       (t) =>
         t.direction === 'debit' &&
+        !isTransferBucket(t.bucketId, bucketMap) &&
         (t.merchant.toLowerCase().includes(cleanTokens) ||
           (t.note ?? '').toLowerCase().includes(cleanTokens) ||
           t.source.toLowerCase().includes(cleanTokens)),
@@ -212,8 +347,8 @@ export function answerVaultQueryLocal(
     }
   }
 
-  // 7. Default: "Where did my money go?" non-overlapping primary summary
-  const breakdown = buildBucketBreakdown(rangeTxs, vault.buckets, prefs);
+  // 8. Default: "Where did my money go?" non-overlapping primary summary
+  const breakdown = buildBucketBreakdown(fullRangeTxs, vault.buckets, prefs);
   const grandTotal = breakdown.reduce((s, b) => s + b.total, 0);
   return {
     headline: `Spend Breakdown · ${range.label}`,

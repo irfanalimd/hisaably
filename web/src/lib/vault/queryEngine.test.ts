@@ -62,4 +62,165 @@ describe('Local-First Ask Hisably Query Engine', () => {
     const subs = answerVaultQueryLocal('Which subscriptions am I paying for?', vault, '30d', oct20);
     expect(subs.rows[0].label).toBe('ChatGPT Plus');
   });
+
+  it('answers institution, card, and account queries (Robinhood, Chase, BofA) without double-counting transfers', () => {
+    const ecoVault = createEmptyVault();
+    ecoVault.preferences.displayCurrency = 'USD';
+    ecoVault.accounts = [
+      {
+        id: 'bofa-chk',
+        name: 'BofA Checking',
+        institution: 'Bank of America',
+        type: 'checking',
+        currency: 'USD',
+        color: '#10B981',
+        currentBalance: 2500,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-10-01T00:00:00Z',
+      },
+      {
+        id: 'chase-sapphire',
+        name: 'Chase Sapphire Preferred ···0049',
+        institution: 'Chase',
+        type: 'credit_card',
+        last4: '0049',
+        currency: 'USD',
+        color: '#3B82F6',
+        currentBalance: 450,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-10-01T00:00:00Z',
+      },
+      {
+        id: 'rh-gold',
+        name: 'Robinhood Gold Card',
+        institution: 'Robinhood',
+        type: 'credit_card',
+        currency: 'USD',
+        color: '#D97706',
+        currentBalance: 600,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-10-01T00:00:00Z',
+      },
+    ];
+    ecoVault.transactions = [
+      {
+        id: 'rh-1',
+        date: '2026-04-10',
+        merchant: "BJ's Wholesale Club",
+        amount: 120,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'groceries',
+        source: 'Robinhood Gold Card CSV',
+        accountId: 'rh-gold',
+        createdAt: '2026-04-10T00:00:00Z',
+      },
+      {
+        id: 'rh-2',
+        date: '2026-10-12',
+        merchant: 'Apple',
+        amount: 280,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'shopping',
+        source: 'Robinhood Gold Card CSV',
+        accountId: 'rh-gold',
+        createdAt: '2026-10-12T00:00:00Z',
+      },
+      {
+        id: 'rh-pay',
+        date: '2026-10-15',
+        merchant: 'Robinhood Gold Card Payment',
+        amount: 400,
+        currency: 'USD',
+        direction: 'credit',
+        bucketId: 'transfers',
+        source: 'Robinhood Gold Card CSV',
+        accountId: 'rh-gold',
+        createdAt: '2026-10-15T00:00:00Z',
+      },
+      {
+        id: 'chase-1',
+        date: '2026-10-10',
+        merchant: 'Chase Travel',
+        amount: 310,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'travel',
+        source: 'Chase Sapphire Preferred PDF',
+        accountId: 'chase-sapphire',
+        createdAt: '2026-10-10T00:00:00Z',
+      },
+      {
+        id: 'chase-2',
+        date: '2026-10-11',
+        merchant: 'Annual Hotel Credit',
+        amount: 50,
+        currency: 'USD',
+        direction: 'credit',
+        bucketId: 'travel',
+        source: 'Chase Sapphire Preferred PDF',
+        accountId: 'chase-sapphire',
+        createdAt: '2026-10-11T00:00:00Z',
+      },
+      {
+        id: 'bofa-1',
+        date: '2026-10-05',
+        merchant: 'City Apartments Rent',
+        amount: 1500,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'housing',
+        source: 'BofA Checking PDF',
+        accountId: 'bofa-chk',
+        createdAt: '2026-10-05T00:00:00Z',
+      },
+      {
+        id: 'bofa-xfer',
+        date: '2026-10-06',
+        merchant: 'Chase Credit Crd Epay',
+        amount: 310,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'transfers',
+        source: 'BofA Checking PDF',
+        accountId: 'bofa-chk',
+        createdAt: '2026-10-06T00:00:00Z',
+      },
+    ];
+
+    // Robinhood YTD spend (both April + Oct charges = $400, excludes $400 payment transfer)
+    const rhYtd = answerVaultQueryLocal(
+      'how much did I spend on Robinhood this year?',
+      ecoVault,
+      '30d',
+      oct20,
+    );
+    expect(rhYtd.headline).toContain('Robinhood');
+    expect(rhYtd.headline).toContain('YTD');
+    expect(rhYtd.metric).toBe('$400.00');
+    expect(rhYtd.rows).toHaveLength(2);
+
+    // Chase spending (offsets $50 hotel credit -> $260)
+    const chase = answerVaultQueryLocal('Chase spending', ecoVault, '30d', oct20);
+    expect(chase.headline).toContain('Chase');
+    expect(chase.metric).toBe('$260.00');
+
+    // BofA alias matches Bank of America Checking ($1500 rent, excludes $310 Chase payoff transfer)
+    const bofa = answerVaultQueryLocal('BofA', ecoVault, '30d', oct20);
+    expect(bofa.headline).toContain('Bank of America');
+    expect(bofa.metric).toBe('$1,500.00');
+    expect(bofa.detail).toContain('excluded $310.00 transfers');
+
+    // Scoped institution + category combo
+    const rhGroceries = answerVaultQueryLocal('Robinhood groceries YTD', ecoVault, '30d', oct20);
+    expect(rhGroceries.headline).toContain('Robinhood');
+    expect(rhGroceries.headline).toContain('Groceries');
+    expect(rhGroceries.metric).toBe('$120.00');
+
+    // Net worth includes linked account balances ($2500 assets - $1050 card liabilities = $1450)
+    const nw = answerVaultQueryLocal('Net worth snapshot', ecoVault, '30d', oct20);
+    expect(nw.metric).toBe('$1,450.00');
+    expect(nw.rows.some((r) => r.label === 'BofA Checking')).toBe(true);
+  });
 });

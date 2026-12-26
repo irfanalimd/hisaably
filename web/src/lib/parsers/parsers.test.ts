@@ -430,6 +430,46 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
     expect(res.transactions[0].date).toBe('2025-12-28');
     expect(res.transactions[1].date).toBe('2026-01-04');
   });
+
+  it('parses Chase Combined PDF with month-name Opening/Closing Date ("October 14, 2026 through November 12, 2026") and Dec-Jan year boundary', () => {
+    const chaseMonthRange = `
+      JPMorgan Chase Bank, N.A.
+      October 14, 2026 through November 12, 2026
+      CONSOLIDATED BALANCE SUMMARY
+      Chase Total Checking  000000727033931  $3,000.00  $2,500.00
+      Chase Savings         000005076263997   2,000.00   2,000.05
+      CHECKING SUMMARY
+      TRANSACTION DETAIL
+      10/20  TRADER JOE S #501 BOSTON MA  -84.50  2,915.50
+      11/05  CITY ELECTRIC UTILITY  -115.00  2,800.50
+      Ending Balance $2,500.00
+      SAVINGS SUMMARY
+      TRANSACTION DETAIL
+      11/12  Interest Payment  0.05  2,000.05
+      Ending Balance $2,000.05
+    `;
+    const res = parseExtractedText('chase_oct_nov.pdf', chaseMonthRange, false, 'local:pdf.js');
+    expect(res.accountHints).toHaveLength(2);
+    expect(res.accountHints?.[0].balanceAsOf).toBe('2026-11-12');
+    expect(res.accountHints?.[1].balanceAsOf).toBe('2026-11-12');
+    expect(res.transactions[0].date).toBe('2026-10-20');
+    expect(res.transactions[1].date).toBe('2026-11-05');
+    expect(res.transactions[2].date).toBe('2026-11-12');
+
+    const chaseDecJan = `
+      JPMorgan Chase Bank, N.A.
+      December 14, 2025 through January 13, 2026
+      CHECKING SUMMARY
+      TRANSACTION DETAIL
+      12/22  WHOLE FOODS MARKET  -64.20  1,935.80
+      01/04  STARBUCKS COFFEE  -5.75  1,930.05
+      Ending Balance $1,930.05
+    `;
+    const djRes = parseExtractedText('chase_dec_jan.pdf', chaseDecJan, false, 'local:pdf.js');
+    expect(djRes.accountHint?.balanceAsOf).toBe('2026-01-13');
+    expect(djRes.transactions[0].date).toBe('2025-12-22');
+    expect(djRes.transactions[1].date).toBe('2026-01-04');
+  });
 });
 
 describe('Payment Screenshot OCR Parsers (Apple Pay, GPay, PhonePe, Paytm)', () => {
