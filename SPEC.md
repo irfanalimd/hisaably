@@ -120,10 +120,11 @@ Hisably exposes a typed `HisablyModule` registry on the frontend (`src/lib/modul
 - [x] Docker Compose (memory-tuned Go + Postgres 16) and single-binary deployment docs
 
 ### Implemented (v0.2 Multi-Account, Cashflow & CSV Ingestion)
-- [x] First-class `Account` model (`schemaVersion: 2`) with automatic statement discovery (balances, credit limits, closing days), `AccountSwitcher` across Overview & Expenses, `By Account & Card` clickable breakdown, and synced Cash & Banking + Credit Cards (with utilization bars) in Net Worth
+- [x] First-class `Account` model (`schemaVersion: 2`) with automatic statement discovery (balances, credit limits, closing days), **Financial Ecosystem Hub** grouping **Bank of America**, **Chase**, and **Robinhood** with institution-level switching (`inst:<Institution>`) and plain-English net worth flow explanations
 - [x] Diverging Earned/Spent + Net cashflow chart, Fixed vs Variable spend segregation, Income (`Salary & Payroll`, `Other Earnings`), Investments (`Invested` cashflow), and `Loans & EMIs` (`Auto / Car EMI`, `Mortgage`, `Student & Personal EMI`)
 - [x] Dedicated **Robinhood Gold Card CSV** parser + generic bank/card CSV parser + clipboard CSV paste
-- [x] Real-statement tuned BofA Checking, Savings, and Credit Card parsing with occurrence-aware zero-duplicate re-upload protection
+- [x] Multi-account **Combined Chase Checking & Savings** single-PDF parser + **Chase Sapphire Preferred** PDF parser + 3-account BofA PDF parsing with full BofA/Chase/Robinhood neutral internal transfer rules and occurrence-aware zero-duplicate re-upload protection
+- [x] Automated **Nightly Encrypted GitHub Backup** (`03:00 UTC` daily → `backups/nightly/YYYY-MM-DD/<userId>.enc.json` + live `vaults/<userId>.enc.json`) with bundled zero-knowledge `keyEnvelope` and self-service **Recovery-Key Restore** + `.enc.json` download for every user
 - [x] Seamless browser-refresh vault persistence via non-extractable Web Crypto `CryptoKey` in IndexedDB (wiped immediately on Lock / Sign Out)
 
 ### Planned / Future Modules

@@ -95,3 +95,59 @@ func TestAutoCreatePrivateRepoAndPushVault(t *testing.T) {
 		t.Fatalf("unexpected snapshot pushed: %+v", pushedSnapshot)
 	}
 }
+
+func TestListAndFetchUserBackup(t *testing.T) {
+	uid := "12345678-1234-1234-1234-1234567890ab"
+	snap := VaultSnapshot{
+		Schema:     "hisably-vault-v1",
+		UserID:     uid,
+		Version:    7,
+		UpdatedAt:  time.Now().UTC(),
+		Checksum:   "abc",
+		IV:         "iv123==",
+		Ciphertext: "cipher123==",
+		KeyEnvelope: &KeyEnvelope{
+			KdfSalt:              "salt1",
+			KdfIterations:        310000,
+			RecoverySalt:         "recsalt1",
+			RecoveryWrappedDek:   "recdek",
+			RecoveryWrappedDekIv: "reciv",
+		},
+	}
+	snapBytes, _ := json.Marshal(snap)
+	encoded := base64.StdEncoding.EncodeToString(snapBytes)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/irfanalimd/hisably-data":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"full_name": "irfanalimd/hisably-data", "private": true, "default_branch": "main",
+			})
+		case "/repos/irfanalimd/hisably-data/contents/vaults/" + uid + ".enc.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "sha1", "content": encoded, "encoding": "base64"})
+		case "/repos/irfanalimd/hisably-data/contents/backups/nightly":
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"name": "2026-12-26", "type": "dir"}})
+		case "/repos/irfanalimd/hisably-data/contents/backups/nightly/2026-12-26/" + uid + ".enc.json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "sha2", "content": encoded, "encoding": "base64"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	svc := NewService(nil, "ghp_test", "irfanalimd/hisably-data", "main")
+	svc.apiBase = ts.URL
+	svc.Bootstrap(context.Background())
+
+	list, err := svc.ListUserBackups(context.Background(), uid)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("expected 2 backups (live + nightly), got %+v err=%v", list, err)
+	}
+	fetched, err := svc.FetchUserBackup(context.Background(), uid, "2026-12-26")
+	if err != nil {
+		t.Fatalf("fetch backup failed: %v", err)
+	}
+	if fetched.Version != 7 || fetched.KeyEnvelope == nil || fetched.KeyEnvelope.RecoverySalt != "recsalt1" {
+		t.Fatalf("unexpected fetched backup: %+v", fetched)
+	}
+}

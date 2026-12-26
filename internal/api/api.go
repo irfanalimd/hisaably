@@ -65,6 +65,8 @@ func (s *Server) Handler() http.Handler {
 	// Encrypted Vault (strictly authenticated, zero-knowledge ciphertext only)
 	mux.Handle("GET /api/v1/vault", s.requireAuth(http.HandlerFunc(s.handleGetVault)))
 	mux.Handle("PUT /api/v1/vault", s.requireAuth(http.HandlerFunc(s.handleUpdateVault)))
+	mux.Handle("GET /api/v1/vault/backups", s.requireAuth(http.HandlerFunc(s.handleListVaultBackups)))
+	mux.Handle("GET /api/v1/vault/backups/{id}", s.requireAuth(http.HandlerFunc(s.handleFetchVaultBackup)))
 
 	// Ephemeral heavy-batch OCR / PDF text extraction fallback
 	mux.Handle("POST /api/v1/parse/extract", s.requireAuth(http.HandlerFunc(s.handleServerExtract)))
@@ -77,6 +79,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/admin/gitsync", s.requireAdmin(http.HandlerFunc(s.handleGitSyncStatus)))
 	mux.Handle("POST /api/v1/admin/gitsync/configure", s.requireAdmin(http.HandlerFunc(s.handleGitSyncConfigure)))
 	mux.Handle("POST /api/v1/admin/gitsync/sync-all", s.requireAdmin(http.HandlerFunc(s.handleGitSyncAll)))
+	mux.Handle("POST /api/v1/admin/gitsync/nightly-now", s.requireAdmin(http.HandlerFunc(s.handleGitSyncNightlyNow)))
 
 	// Embedded SPA static frontend
 	if s.spa != nil {
@@ -117,8 +120,11 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	} else {
 		st := s.gitSync.Status()
 		resp["gitSync"] = map[string]any{
-			"configured": st.Configured,
-			"needsSetup": st.NeedsSetup,
+			"configured":          st.Configured,
+			"needsSetup":          st.NeedsSetup,
+			"lastSyncAt":          st.LastSyncAt,
+			"lastNightlyBackupAt": st.LastNightlyBackupAt,
+			"nightlySchedule":     st.NightlySchedule,
 		}
 	}
 
@@ -384,6 +390,27 @@ func (s *Server) handleGitSyncConfigure(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, s.gitSync.Status())
 }
 
+func (s *Server) handleListVaultBackups(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r.Context())
+	backups, err := s.gitSync.ListUserBackups(r.Context(), user.ID)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"backups": backups})
+}
+
+func (s *Server) handleFetchVaultBackup(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r.Context())
+	backupID := r.PathValue("id")
+	snap, err := s.gitSync.FetchUserBackup(r.Context(), user.ID, backupID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
 func (s *Server) handleGitSyncAll(w http.ResponseWriter, r *http.Request) {
 	count, err := s.gitSync.SyncAll(r.Context())
 	if err != nil {
@@ -393,6 +420,18 @@ func (s *Server) handleGitSyncAll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"synced": count,
 		"status": s.gitSync.Status(),
+	})
+}
+
+func (s *Server) handleGitSyncNightlyNow(w http.ResponseWriter, r *http.Request) {
+	count, err := s.gitSync.RunNightlyBackup(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"backedUp": count,
+		"status":   s.gitSync.Status(),
 	})
 }
 

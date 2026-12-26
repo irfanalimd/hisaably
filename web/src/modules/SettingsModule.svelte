@@ -1,8 +1,15 @@
 <script lang="ts">
-  import { Check, Copy, GitBranch, KeyRound, Lock, LogOut, RefreshCw, Shield, Trash2, Users } from 'lucide-svelte';
+  import { Check, CloudDownload, Copy, Download, GitBranch, KeyRound, Lock, LogOut, RefreshCw, Shield, Trash2, Users } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import { api } from '../lib/api';
-  import type { AdminUserSummary, Currency, GitSyncStatus, InviteRecord, WindowMode } from '../lib/types';
+  import type {
+    AdminUserSummary,
+    Currency,
+    GitSyncStatus,
+    InviteRecord,
+    VaultBackupSummary,
+    WindowMode,
+  } from '../lib/types';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
@@ -24,6 +31,13 @@
   let inviteMaxUses = $state(1);
   let copiedCode = $state('');
 
+  // User Encrypted Cloud Backup & Recovery-Key Restore state
+  let userBackups = $state<VaultBackupSummary[]>([]);
+  let restoreRecoveryKey = $state('');
+  let backupBusy = $state(false);
+  let backupNotice = $state('');
+  let backupError = $state('');
+
   // Private GitHub Data Repo setup form
   let ghToken = $state('');
   let ghRepo = $state(vaultStore.gitSync.repo || 'hisably-data');
@@ -32,10 +46,49 @@
   let ghError = $state('');
 
   onMount(async () => {
-    if (isAdmin) {
-      await loadAdminData();
-    }
+    const tasks: Promise<unknown>[] = [loadUserBackups()];
+    if (isAdmin) tasks.push(loadAdminData());
+    await Promise.all(tasks);
   });
+
+  async function loadUserBackups() {
+    try {
+      const res = await api.listVaultBackups();
+      userBackups = res.backups ?? [];
+    } catch {
+      // ignore if sync not configured yet
+    }
+  }
+
+  async function restoreBackup(id: string) {
+    backupBusy = true;
+    backupError = '';
+    backupNotice = '';
+    try {
+      const txCount = await vaultStore.restoreFromEncryptedBackup(id, restoreRecoveryKey);
+      backupNotice = `Restored ${txCount} encrypted transactions from "${id}" backup and synced.`;
+      restoreRecoveryKey = '';
+    } catch (err) {
+      backupError = err instanceof Error ? err.message : 'Failed to decrypt or restore backup';
+    } finally {
+      backupBusy = false;
+    }
+  }
+
+  async function downloadEncryptedFile() {
+    try {
+      const jsonStr = await vaultStore.exportEncryptedBackup();
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `hisably-vault-${new Date().toISOString().slice(0, 10)}.enc.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      backupError = err instanceof Error ? err.message : 'Export failed';
+    }
+  }
 
   async function loadAdminData() {
     try {
@@ -119,8 +172,26 @@
       gitSync = res.status;
       vaultStore.gitSync = res.status;
       ghMessage = `Pushed ${res.synced} encrypted vault snapshot${res.synced === 1 ? '' : 's'} to ${res.status.repo}.`;
+      await loadUserBackups();
     } catch (err) {
       ghError = err instanceof Error ? err.message : 'Sync failed';
+    } finally {
+      ghBusy = false;
+    }
+  }
+
+  async function runNightlyBackupNow() {
+    ghBusy = true;
+    ghError = '';
+    ghMessage = '';
+    try {
+      const res = await api.adminGitSyncNightlyNow();
+      gitSync = res.status;
+      vaultStore.gitSync = res.status;
+      ghMessage = `Nightly encrypted backup saved (${res.backedUp} user vault${res.backedUp === 1 ? '' : 's'}) to ${res.status.repo}.`;
+      await loadUserBackups();
+    } catch (err) {
+      ghError = err instanceof Error ? err.message : 'Nightly backup failed';
     } finally {
       ghBusy = false;
     }
@@ -269,6 +340,78 @@
     </div>
   </div>
 
+  <!-- Encrypted Backups & Recovery-Key Restore (Available to Every User) -->
+  <div class="surface rounded-2xl p-5 space-y-4">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <div class="text-sm font-semibold flex items-center gap-2">
+          <CloudDownload class="w-4 h-4 text-[var(--accent)]" />
+          Encrypted Cloud Backups & Recovery
+        </div>
+        <p class="text-xs text-[var(--text-muted)] mt-0.5">
+          Your entire transaction history is backed up nightly as zero-knowledge AES-256-GCM ciphertext. Only you can decrypt and restore it with your password or One-Time Recovery Key.
+        </p>
+      </div>
+      <button
+        type="button"
+        class="surface px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
+        onclick={downloadEncryptedFile}
+      >
+        <Download class="w-3.5 h-3.5" />
+        Download .enc.json
+      </button>
+    </div>
+
+    {#if userBackups.length > 0}
+      <div class="space-y-2">
+        <div class="text-[11px] text-[var(--text-muted)]">
+          Optional: paste your One-Time Recovery Key only if restoring a snapshot encrypted before a key rotation.
+        </div>
+        <input
+          type="text"
+          class="input-clean w-full font-mono text-xs"
+          placeholder="Optional One-Time Recovery Key (HSBR-XXXX-...)"
+          bind:value={restoreRecoveryKey}
+        />
+        <div class="divide-y divide-[var(--border)] surface-subtle rounded-xl">
+          {#each userBackups as bk (bk.id)}
+            <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+              <div>
+                <span class="font-medium">
+                  {bk.kind === 'live' ? 'Latest Live Encrypted Snapshot' : `Nightly Backup · ${bk.id}`}
+                </span>
+                <span class="text-[11px] text-[var(--text-faint)] font-mono ml-2 hidden sm:inline">
+                  {bk.path}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={backupBusy}
+                class="btn-ghost px-2.5 py-1 text-[11px] surface"
+                onclick={() => restoreBackup(bk.id)}
+              >
+                {backupBusy ? 'Restoring...' : 'Restore'}
+              </button>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {:else}
+      <div class="text-xs text-[var(--text-faint)] surface-subtle rounded-xl px-3.5 py-2.5">
+        {vaultStore.gitSync.configured
+          ? 'No encrypted snapshots found yet — your next edit or nightly backup (03:00 UTC) will create one automatically.'
+          : 'Private GitHub backup repository is not connected yet on this server.'}
+      </div>
+    {/if}
+
+    {#if backupNotice}
+      <p class="text-xs text-[var(--accent)]">{backupNotice}</p>
+    {/if}
+    {#if backupError}
+      <p class="text-xs text-[var(--danger)]">{backupError}</p>
+    {/if}
+  </div>
+
   <!-- Admin Console (Invite-Only + Private Encrypted GitHub Data Repo) -->
   {#if isAdmin}
     <div class="space-y-6 pt-2">
@@ -303,19 +446,30 @@
             <div>
               <div class="font-mono font-medium">{gitSync.repo}</div>
               <div class="text-[var(--text-muted)] mt-0.5">
-                Branch: {gitSync.branch || 'main'}
+                Branch: {gitSync.branch || 'main'} · Schedule: {gitSync.nightlySchedule || 'Daily 03:00 UTC'}
                 {#if gitSync.lastSyncAt} · Last sync: {new Date(gitSync.lastSyncAt).toLocaleString()}{/if}
+                {#if gitSync.lastNightlyBackupAt} · Last nightly: {new Date(gitSync.lastNightlyBackupAt).toLocaleString()}{/if}
               </div>
             </div>
-            <button
-              type="button"
-              disabled={ghBusy}
-              class="btn-primary px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
-              onclick={syncAllNow}
-            >
-              <RefreshCw class="w-3.5 h-3.5 {ghBusy ? 'animate-spin' : ''}" />
-              Sync All Encrypted Vaults
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={ghBusy}
+                class="surface px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
+                onclick={syncAllNow}
+              >
+                <RefreshCw class="w-3.5 h-3.5 {ghBusy ? 'animate-spin' : ''}" />
+                Sync Live
+              </button>
+              <button
+                type="button"
+                disabled={ghBusy}
+                class="btn-primary px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
+                onclick={runNightlyBackupNow}
+              >
+                Run Nightly Backup Now
+              </button>
+            </div>
           </div>
         {/if}
 
