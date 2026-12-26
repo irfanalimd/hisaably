@@ -2,6 +2,7 @@ import type { Bucket, MerchantRule, VaultData } from '../types';
 
 export const DEFAULT_BUCKETS: Bucket[] = [
   // Core Top-Level Categories
+  { id: 'income', name: 'Income', color: '#00C805', icon: 'wallet', kind: 'income' },
   { id: 'food', name: 'Food', color: '#F97316', icon: 'utensils', kind: 'expense' },
   { id: 'beverages', name: 'Beverages', color: '#0EA5E9', icon: 'coffee', kind: 'expense' },
   { id: 'entertainment', name: 'Entertainment', color: '#EC4899', icon: 'sparkles', kind: 'expense' },
@@ -16,6 +17,8 @@ export const DEFAULT_BUCKETS: Bucket[] = [
   { id: 'transfers', name: 'Transfers', color: '#64748B', icon: 'arrow-left-right', kind: 'transfer' },
   { id: 'other', name: 'Other', color: '#71717A', icon: 'circle-dot', kind: 'expense' },
   // Starter Subcategories (nested cleanly under parents; users can add/edit/delete freely)
+  { id: 'income-salary', name: 'Salary & Payroll', color: '#00C805', icon: 'wallet', kind: 'income', parentId: 'income' },
+  { id: 'income-other', name: 'Other Earnings', color: '#22C55E', icon: 'wallet', kind: 'income', parentId: 'income' },
   { id: 'food-dining', name: 'Dining Out', color: '#FB923C', icon: 'utensils', kind: 'expense', parentId: 'food' },
   { id: 'food-delivery', name: 'Delivery', color: '#EA580C', icon: 'utensils', kind: 'expense', parentId: 'food' },
   { id: 'beverages-coffee', name: 'Coffee', color: '#38BDF8', icon: 'coffee', kind: 'expense', parentId: 'beverages' },
@@ -23,7 +26,19 @@ export const DEFAULT_BUCKETS: Bucket[] = [
 ];
 
 export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
-  // Transfers, P2P, Payroll & Brokerage funding (checked early to avoid double-counting)
+  // Earnings / Income
+  { pattern: 'payroll', bucketId: 'income-salary' },
+  { pattern: 'direct deposit', bucketId: 'income-salary' },
+  { pattern: 'salary', bucketId: 'income-salary' },
+  { pattern: 'paycheck', bucketId: 'income-salary' },
+  { pattern: 'des:payroll', bucketId: 'income-salary' },
+  { pattern: 'des:expense', bucketId: 'income-other' },
+  { pattern: 'irs treas', bucketId: 'income-other' },
+  { pattern: 'tax ref', bucketId: 'income-other' },
+  { pattern: 'dividend', bucketId: 'income-other' },
+  { pattern: 'interest earned', bucketId: 'income-other' },
+
+  // Transfers, P2P, Card Payoffs & Brokerage funding (excluded from spend & earnings)
   { pattern: 'zelle', bucketId: 'transfers' },
   { pattern: 'venmo', bucketId: 'transfers' },
   { pattern: 'cash app', bucketId: 'transfers' },
@@ -38,10 +53,15 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'coinbase', bucketId: 'transfers' },
   { pattern: 'zerodha', bucketId: 'transfers' },
   { pattern: 'groww', bucketId: 'transfers' },
-  { pattern: 'irs treas', bucketId: 'transfers' },
-  { pattern: 'payroll', bucketId: 'transfers' },
-  { pattern: 'direct deposit', bucketId: 'transfers' },
   { pattern: 'credit crd epay', bucketId: 'transfers' },
+  { pattern: 'chase card serv', bucketId: 'transfers' },
+  { pattern: 'amex epayment', bucketId: 'transfers' },
+  { pattern: 'citi autopay', bucketId: 'transfers' },
+  { pattern: 'capital one mobile pmt', bucketId: 'transfers' },
+  { pattern: 'discover e-payment', bucketId: 'transfers' },
+  { pattern: 'applecard gsbank', bucketId: 'transfers' },
+  { pattern: 'cred.club', bucketId: 'transfers' },
+  { pattern: 'cred club', bucketId: 'transfers' },
   { pattern: 'card bill payment', bucketId: 'transfers' },
   { pattern: 'payment thank you', bucketId: 'transfers' },
   { pattern: 'online banking transfer', bucketId: 'transfers' },

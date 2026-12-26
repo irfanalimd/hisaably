@@ -154,10 +154,14 @@
               <option value="Paytm">Paytm</option>
               <option value="UPI">UPI</option>
               <option value="Apple Pay">Apple Pay</option>
-              <option value="SBI">SBI</option>
-              <option value="ICICI">ICICI</option>
-              <option value="Chase">Chase</option>
-              <option value="Bank of America">Bank of America</option>
+              <option value="Chase Card">Chase Credit Card</option>
+              <option value="BofA Card">BofA Credit Card</option>
+              <option value="ICICI Card">ICICI Credit Card</option>
+              <option value="SBI Card">SBI Credit Card</option>
+              <option value="BofA Checking">BofA Checking / Debit</option>
+              <option value="Chase Checking">Chase Checking / Debit</option>
+              <option value="SBI Bank">SBI Bank Account</option>
+              <option value="ICICI Bank">ICICI Bank Account</option>
             </select>
           </div>
           <div>

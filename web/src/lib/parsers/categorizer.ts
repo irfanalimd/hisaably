@@ -19,10 +19,17 @@ function matchesRulePattern(haystack: string, pattern: string): boolean {
   return re.test(haystack);
 }
 
+export const CARD_BILL_PAYOFF_RE =
+  /\b(credit crd epay|chase card serv|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay|credit card bill payment|card payment|payment thank you|autopay payment|online payment.*thank you|ba electronic payment)\b/i;
+
+export const EARNINGS_SIGNAL_RE =
+  /\b(des:payroll|payroll|direct deposit|salary|paycheck|des:expense|reimburse|dividend|interest earned|bonus|stipend|freelance|irs treas|tax ref)\b/i;
+
 export function classifyMerchant(
   merchant: string,
   note = '',
   customRules: MerchantRule[] = [],
+  direction: 'debit' | 'credit' = 'debit',
 ): { bucketId: string; isSubscription: boolean } {
   const haystack = `${merchant} ${note}`.toLowerCase().trim();
 
@@ -37,16 +44,23 @@ export function classifyMerchant(
     }
   }
 
-  // 2. Explicit P2P / bank transfer / payroll / brokerage funding prefixes take priority over loose keywords
+  // 2. Credit card payoffs & internal transfers ALWAYS stay neutral transfers (zero double-counting)
   if (
-    /\b(zelle payment|online banking transfer|wire transfer|des:payroll|des:expense|tax ref|self transfer|cc payment|credit crd epay|autopay payment|payment thank you|pmnt sent.*brokerag)\b/i.test(
+    CARD_BILL_PAYOFF_RE.test(haystack) ||
+    /\b(zelle payment|online banking transfer|wire transfer|self transfer|pmnt sent.*brokerag)\b/i.test(
       haystack,
     )
   ) {
     return { bucketId: 'transfers', isSubscription: false };
   }
 
-  // 3. Built-in merchant dictionary (word-boundary safe)
+  // 3. Genuine earnings (Payroll, Salary, Direct Deposit, Tax Refund, Reimbursements)
+  if (direction === 'credit' && EARNINGS_SIGNAL_RE.test(haystack)) {
+    const isSalary = /\b(payroll|salary|paycheck|direct deposit)\b/i.test(haystack);
+    return { bucketId: isSalary ? 'income-salary' : 'income-other', isSubscription: false };
+  }
+
+  // 4. Built-in merchant dictionary (word-boundary safe)
   for (const rule of DEFAULT_MERCHANT_RULES) {
     if (!rule.pattern) continue;
     if (matchesRulePattern(haystack, rule.pattern)) {
@@ -99,6 +113,10 @@ export function classifyMerchant(
     return { bucketId: 'transfers', isSubscription: false };
   }
 
+  if (direction === 'credit') {
+    return { bucketId: 'income-other', isSubscription: false };
+  }
+
   return { bucketId: 'other', isSubscription: false };
 }
 
@@ -107,12 +125,13 @@ export function buildImportHash(
   amount: number,
   currency: string,
   merchant: string,
+  direction: 'debit' | 'credit' = 'debit',
 ): string {
   const normMerchant = merchant
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
     .slice(0, 28);
-  return `${date}|${amount.toFixed(2)}|${currency}|${normMerchant}`;
+  return `${date}|${direction}|${amount.toFixed(2)}|${currency}|${normMerchant}`;
 }
 
 export function cleanMerchantName(raw: string): string {

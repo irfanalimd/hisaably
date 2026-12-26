@@ -1,11 +1,14 @@
 <script lang="ts">
   import { ArrowUpRight, ChevronDown, ChevronRight, Plus, ScanLine, SlidersHorizontal } from 'lucide-svelte';
+  import CashflowChart from '../components/CashflowChart.svelte';
   import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
-  import InteractiveChart, { type ChartPoint } from '../components/InteractiveChart.svelte';
   import type { Transaction, WindowMode } from '../lib/types';
   import {
     buildBucketBreakdown,
-    buildSpendSeries,
+    buildCashflowSeries,
+    buildCashflowSummary,
+    buildSpendStructure,
+    classifyCashflowRole,
     convertCurrency,
     filterTransactionsInRange,
     formatMoney,
@@ -13,41 +16,28 @@
     monthlyEquivalent,
     resolveDateRange,
     summarizeNetWorth,
+    type CashflowBucketPoint,
   } from '../lib/vault/analytics';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
   const currency = $derived(prefs.displayCurrency);
 
-  let hovered = $state<ChartPoint | null>(null);
+  let hovered = $state<CashflowBucketPoint | null>(null);
   let showWindowTuner = $state(false);
   let expandedBuckets = $state<Record<string, boolean>>({});
+  let activityFilter = $state<'all' | 'income' | 'spend'>('all');
   let quickPickerOpen = $state(false);
   let quickPickerTxId = $state<string | null>(null);
 
   const range = $derived(resolveDateRange(vaultStore.windowMode, prefs));
   const rangeTxs = $derived(filterTransactionsInRange(vaultStore.vault.transactions, range));
-  const series = $derived(buildSpendSeries(vaultStore.vault.transactions, range, prefs));
+  const bucketById = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
 
-  const totalSpend = $derived(series.length > 0 ? series[series.length - 1].cumulativeSpend : 0);
-  const dailyAverage = $derived(range.days > 0 ? totalSpend / range.days : 0);
-
-  // YTD quick reference metric always visible regardless of selected rolling/cycle window
-  const ytdTotal = $derived.by(() => {
-    const ytdRange = resolveDateRange('ytd', prefs);
-    const ytdTxs = filterTransactionsInRange(vaultStore.vault.transactions, ytdRange);
-    return ytdTxs.reduce((sum, t) => {
-      if (t.direction !== 'debit' || t.bucketId === 'transfers') return sum;
-      return sum + convertCurrency(t.amount, t.currency, currency, prefs.usdToInrRate);
-    }, 0);
-  });
-
-  const breakdown = $derived(
-    buildBucketBreakdown(rangeTxs, vaultStore.vault.buckets, prefs),
-  );
-
-  const foodTotal = $derived(breakdown.find((b) => b.bucket.id === 'food')?.total ?? 0);
-  const bevTotal = $derived(breakdown.find((b) => b.bucket.id === 'beverages')?.total ?? 0);
+  const cashflow = $derived(buildCashflowSummary(rangeTxs, vaultStore.vault.buckets, prefs));
+  const series = $derived(buildCashflowSeries(vaultStore.vault.transactions, vaultStore.vault.buckets, range, prefs));
+  const structure = $derived(buildSpendStructure(rangeTxs, vaultStore.vault.buckets, prefs));
+  const breakdown = $derived(buildBucketBreakdown(rangeTxs, vaultStore.vault.buckets, prefs));
 
   const monthlySubBurn = $derived(
     vaultStore.vault.subscriptions
@@ -63,16 +53,27 @@
     summarizeNetWorth(vaultStore.vault.netWorthAccounts, vaultStore.vault.holdings, prefs),
   );
 
-  const chartPoints = $derived<ChartPoint[]>(
-    series.map((p) => ({
-      label: p.label,
-      value: p.cumulativeSpend,
-      sublabel: p.dailySpend > 0 ? `+${formatMoney(p.dailySpend, currency)} on ${p.label}` : `No spend on ${p.label}`,
-    })),
+  // Active Hero numbers (live-scrubbed or full-window)
+  const activeEarned = $derived(hovered ? hovered.earned : cashflow.earned);
+  const activeSpent = $derived(hovered ? hovered.spent : cashflow.spent);
+  const activeNet = $derived(hovered ? hovered.net : cashflow.net);
+  const hasAnyEarningsInWindow = $derived(cashflow.earned > 0);
+  const activeSavingsRate = $derived(
+    activeEarned > 0 ? ((activeEarned - activeSpent) / activeEarned) * 100 : null,
   );
 
-  const recentTxs = $derived(vaultStore.vault.transactions.slice(0, 8));
-  const bucketById = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
+  const recentTxs = $derived.by(() => {
+    const out: Transaction[] = [];
+    for (const tx of vaultStore.vault.transactions) {
+      const role = classifyCashflowRole(tx, bucketById);
+      if (activityFilter === 'income' && role !== 'income') continue;
+      if (activityFilter === 'spend' && role !== 'spend' && role !== 'refund') continue;
+      out.push(tx);
+      if (out.length >= 8) break;
+    }
+    return out;
+  });
+
   const quickPickerTx = $derived(
     quickPickerTxId ? vaultStore.vault.transactions.find((t) => t.id === quickPickerTxId) ?? null : null,
   );
@@ -101,28 +102,54 @@
     quickPickerTxId = tx.id;
     quickPickerOpen = true;
   }
+
+  function formatSigned(val: number): string {
+    const sign = val > 0 ? '+' : val < 0 ? '-' : '';
+    return `${sign}${formatMoney(Math.abs(val), currency)}`;
+  }
 </script>
 
 <div class="space-y-8">
-  <!-- Hero Spend + Robinhood-style Scrubbable Curve -->
+  <!-- Hero Cashflow Header + Single Diverging Cashflow Plot -->
   <section>
     <div class="flex items-start justify-between gap-4">
       <div>
         <div class="text-xs font-medium text-[var(--text-muted)] tracking-tight">
-          {hovered ? hovered.label : range.label}
-        </div>
-        <div class="text-4xl sm:text-[44px] font-semibold leading-none mt-1.5 hero-num">
-          {formatMoney(hovered ? hovered.value : totalSpend, currency)}
-        </div>
-        <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--text-muted)] tabular">
           {#if hovered}
-            <span class="text-[var(--text)] font-medium">{hovered.sublabel}</span>
+            {hovered.rangeLabel}
+          {:else if hasAnyEarningsInWindow}
+            Net Cashflow · {range.label}
           {:else}
-            <span>{formatMoney(dailyAverage, currency)} / day avg</span>
-            <span class="text-[var(--border-strong)]">•</span>
-            <span>YTD {formatMoney(ytdTotal, currency)}</span>
-            <span class="text-[var(--border-strong)]">•</span>
-            <span>{rangeTxs.filter((t) => t.direction === 'debit').length} expenses</span>
+            Spent · {range.label}
+          {/if}
+        </div>
+
+        <div class="mt-1.5 flex flex-wrap items-baseline gap-2.5">
+          {#if hasAnyEarningsInWindow}
+            <div
+              class="text-4xl sm:text-[44px] font-semibold leading-none hero-num {activeNet > 0
+                ? 'text-[var(--accent)]'
+                : activeNet < 0
+                  ? 'text-[var(--danger)]'
+                  : ''}"
+            >
+              {formatSigned(activeNet)}
+            </div>
+            {#if activeSavingsRate !== null}
+              <span
+                class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full tabular {activeSavingsRate >= 0
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'bg-[var(--danger-soft)] text-[var(--danger)]'}"
+              >
+                {activeSavingsRate >= 0
+                  ? `${activeSavingsRate.toFixed(0)}% saved`
+                  : `${Math.abs(activeSavingsRate).toFixed(0)}% over`}
+              </span>
+            {/if}
+          {:else}
+            <div class="text-4xl sm:text-[44px] font-semibold leading-none hero-num">
+              {formatMoney(activeSpent, currency)}
+            </div>
           {/if}
         </div>
       </div>
@@ -134,7 +161,7 @@
           onclick={() => (vaultStore.activeModule = 'ingest')}
         >
           <ScanLine class="w-3.5 h-3.5 text-[var(--accent)]" />
-          <span class="hidden sm:inline">Scan / PDF</span>
+          <span class="hidden sm:inline">Import</span>
         </button>
         <button
           type="button"
@@ -147,18 +174,58 @@
       </div>
     </div>
 
-    <!-- Interactive Curve -->
-    <div class="mt-5">
-      <InteractiveChart
-        points={chartPoints}
-        color={totalSpend > 0 ? 'var(--accent)' : 'var(--border-strong)'}
-        height={168}
-        onHover={(pt) => (hovered = pt)}
-      />
+    <!-- Locked 3-Column Earnings / Spending / Savings Rate Strip -->
+    <div class="mt-5 grid grid-cols-3 gap-4 py-3 hairline-t hairline-b">
+      <div>
+        <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+          <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
+          Earned
+        </div>
+        <div class="text-base sm:text-lg font-semibold tabular mt-0.5">
+          {formatMoney(activeEarned, currency)}
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+          <span class="w-1.5 h-1.5 rounded-full bg-[var(--danger)]"></span>
+          Spent
+        </div>
+        <div class="text-base sm:text-lg font-semibold tabular mt-0.5">
+          {formatMoney(activeSpent, currency)}
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+          <span class="w-1.5 h-1.5 rounded-full bg-[var(--text)]"></span>
+          {hovered || !hasAnyEarningsInWindow ? 'Net' : 'Savings Rate'}
+        </div>
+        <div
+          class="text-base sm:text-lg font-semibold tabular mt-0.5 {activeNet > 0 && hasAnyEarningsInWindow
+            ? 'text-[var(--accent)]'
+            : activeNet < 0 && hasAnyEarningsInWindow
+              ? 'text-[var(--danger)]'
+              : ''}"
+        >
+          {#if hovered || !hasAnyEarningsInWindow}
+            {formatSigned(activeNet)}
+          {:else if activeSavingsRate !== null}
+            {activeSavingsRate.toFixed(1)}%
+          {:else}
+            —
+          {/if}
+        </div>
+      </div>
     </div>
 
-    <!-- Robinhood-style Window Selector Bar -->
-    <div class="mt-3 pt-2 hairline-t flex items-center justify-between gap-2">
+    <!-- Single Cashflow Plot (Diverging Earned/Spent Bars + Unified Net Line) -->
+    <div class="mt-4">
+      <CashflowChart points={series.points} height={196} onHover={(pt) => (hovered = pt)} />
+    </div>
+
+    <!-- Window Selector Bar + Granularity Tag -->
+    <div class="mt-2 pt-2 hairline-t flex items-center justify-between gap-2">
       <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
         {#each windowPills as pill}
           <button
@@ -176,14 +243,17 @@
         {/each}
       </div>
 
-      <button
-        type="button"
-        class="btn-ghost p-1.5 shrink-0"
-        title="Customize rolling days & billing cycle"
-        onclick={() => (showWindowTuner = !showWindowTuner)}
-      >
-        <SlidersHorizontal class="w-3.5 h-3.5" />
-      </button>
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline">{series.granularity}</span>
+        <button
+          type="button"
+          class="btn-ghost p-1.5"
+          title="Customize rolling days & billing cycle"
+          onclick={() => (showWindowTuner = !showWindowTuner)}
+        >
+          <SlidersHorizontal class="w-3.5 h-3.5" />
+        </button>
+      </div>
     </div>
 
     {#if showWindowTuner}
@@ -220,68 +290,105 @@
     {/if}
   </section>
 
-  <!-- Key Buckets & Wealth Pulse Strip -->
-  <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-    <button
-      type="button"
-      class="surface rounded-2xl p-4 text-left hover:border-[var(--border-strong)] transition-colors"
-      onclick={() => (vaultStore.activeModule = 'expenses')}
-    >
-      <div class="flex items-center justify-between text-xs text-[var(--text-muted)]">
-        <span>Food Bucket</span>
-        <span class="w-2 h-2 rounded-full bg-[#F97316]"></span>
-      </div>
-      <div class="text-xl font-semibold mt-2 tabular">{formatMoney(foodTotal, currency)}</div>
-      <div class="text-[11px] text-[var(--text-faint)] mt-0.5">{range.label}</div>
-    </button>
+  <!-- Spend Segregation Pair: Fixed vs Variable + By Payment Rail (Zero Overlap) -->
+  {#if structure.totalSpent > 0}
+    <section class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <!-- Fixed vs Variable -->
+      <div class="surface rounded-2xl p-4 space-y-3.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold tracking-tight">Fixed vs Variable</h2>
+          <span class="text-[11px] text-[var(--text-muted)] tabular">
+            {structure.fixedPct.toFixed(0)}% fixed
+          </span>
+        </div>
 
-    <button
-      type="button"
-      class="surface rounded-2xl p-4 text-left hover:border-[var(--border-strong)] transition-colors"
-      onclick={() => (vaultStore.activeModule = 'expenses')}
-    >
-      <div class="flex items-center justify-between text-xs text-[var(--text-muted)]">
-        <span>Beverages</span>
-        <span class="w-2 h-2 rounded-full bg-[#0EA5E9]"></span>
-      </div>
-      <div class="text-xl font-semibold mt-2 tabular">{formatMoney(bevTotal, currency)}</div>
-      <div class="text-[11px] text-[var(--text-faint)] mt-0.5">{range.label}</div>
-    </button>
+        <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
+          {#if structure.fixed > 0}
+            <div style={`width:${Math.max(2, structure.fixedPct)}%; background:#6366F1`}></div>
+          {/if}
+          {#if structure.variable > 0}
+            <div style={`width:${Math.max(2, structure.variablePct)}%; background:var(--text); opacity:0.72`}></div>
+          {/if}
+        </div>
 
-    <button
-      type="button"
-      class="surface rounded-2xl p-4 text-left hover:border-[var(--border-strong)] transition-colors"
-      onclick={() => (vaultStore.activeModule = 'subscriptions')}
-    >
-      <div class="flex items-center justify-between text-xs text-[var(--text-muted)]">
-        <span>Subscriptions</span>
-        <span class="w-2 h-2 rounded-full bg-[#8B5CF6]"></span>
-      </div>
-      <div class="text-xl font-semibold mt-2 tabular">{formatMoney(monthlySubBurn, currency)}</div>
-      <div class="text-[11px] text-[var(--text-faint)] mt-0.5">
-        / mo · {vaultStore.vault.subscriptions.filter((s) => s.active).length} active
-      </div>
-    </button>
+        <div class="space-y-2 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-[#6366F1] shrink-0"></span>
+                <span class="font-medium">Fixed & Recurring</span>
+              </div>
+              {#if structure.fixedDrivers.length > 0}
+                <div class="text-[11px] text-[var(--text-faint)] pl-4 truncate">
+                  {structure.fixedDrivers.join(' · ')}
+                </div>
+              {/if}
+            </div>
+            <div class="text-right tabular shrink-0">
+              <span class="font-semibold">{formatMoney(structure.fixed, currency)}</span>
+              <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{structure.fixedPct.toFixed(0)}%</span>
+            </div>
+          </div>
 
-    <button
-      type="button"
-      class="surface rounded-2xl p-4 text-left hover:border-[var(--border-strong)] transition-colors"
-      onclick={() => (vaultStore.activeModule = 'net-worth')}
-    >
-      <div class="flex items-center justify-between text-xs text-[var(--text-muted)]">
-        <span>Net Worth</span>
-        <ArrowUpRight class="w-3.5 h-3.5 text-[var(--accent)]" />
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-[var(--text)] opacity-75 shrink-0"></span>
+              <span class="font-medium">Variable & Discretionary</span>
+            </div>
+            <div class="text-right tabular shrink-0">
+              <span class="font-semibold">{formatMoney(structure.variable, currency)}</span>
+              <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{structure.variablePct.toFixed(0)}%</span>
+            </div>
+          </div>
+        </div>
       </div>
-      <div class="text-xl font-semibold mt-2 tabular">{formatMoney(netWorthSummary.netWorth, currency)}</div>
-      <div class="text-[11px] text-[var(--text-faint)] mt-0.5">
-        Invested {formatMoney(netWorthSummary.investmentsValue, currency, { compact: true })}
-      </div>
-    </button>
-  </section>
 
-  <!-- Two-Column Detail: Bucket Breakdown + Recent Activity -->
+      <!-- By Payment Rail -->
+      <div class="surface rounded-2xl p-4 flex flex-col justify-between gap-3.5">
+        <div class="space-y-3.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-semibold tracking-tight">By Payment Rail</h2>
+            <span class="text-[11px] text-[var(--text-faint)]">Non-overlapping</span>
+          </div>
+
+          <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
+            {#each structure.rails as rail}
+              <div
+                style={`width:${Math.max(2, rail.share)}%; background:${rail.color}`}
+                title={`${rail.label}: ${formatMoney(rail.total, currency)} (${rail.share.toFixed(0)}%)`}
+              ></div>
+            {/each}
+          </div>
+
+          <div class="space-y-2 text-xs">
+            {#each structure.rails as rail}
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-2 h-2 rounded-full shrink-0" style={`background:${rail.color}`}></span>
+                  <span class="font-medium truncate">{rail.label}</span>
+                </div>
+                <div class="text-right tabular shrink-0">
+                  <span class="font-semibold">{formatMoney(rail.total, currency)}</span>
+                  <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{rail.share.toFixed(0)}%</span>
+                </div>
+              </div>
+            {/each}
+          </div>
+        </div>
+
+        {#if structure.excludedTransfers > 0}
+          <div class="pt-2.5 hairline-t flex items-center justify-between text-[11px] text-[var(--text-faint)] tabular">
+            <span>Excluded transfers & card payoffs</span>
+            <span>{formatMoney(structure.excludedTransfers, currency)}</span>
+          </div>
+        {/if}
+      </div>
+    </section>
+  {/if}
+
+  <!-- Two-Column Detail: Primary Allocation + Recent Activity -->
   <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-    <!-- Buckets (Strictly Non-Overlapping Primary Breakdown + Subcategory Drill-down) -->
+    <!-- Primary Allocation (Strictly Non-Overlapping) -->
     <div class="lg:col-span-5 space-y-3">
       <div class="flex items-center justify-between">
         <div>
@@ -299,9 +406,9 @@
 
       {#if breakdown.length === 0}
         <div class="surface-subtle rounded-2xl p-6 text-center">
-          <p class="text-sm font-medium">No expenses in {range.label.toLowerCase()}</p>
+          <p class="text-sm font-medium">No spending in {range.label.toLowerCase()}</p>
           <p class="text-xs text-[var(--text-muted)] mt-1">
-            Drop a bank PDF (SBI, ICICI, BofA, Chase) or paste an Apple Pay / UPI screenshot.
+            Drop your checking, credit card, or UPI statements in Import Studio.
           </p>
           <button
             type="button"
@@ -313,9 +420,8 @@
         </div>
       {:else}
         <div class="surface rounded-2xl overflow-hidden">
-          <!-- Single crisp segmented allocation bar -->
           <div class="px-4 pt-4 pb-3 hairline-b">
-            <div class="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
+            <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
               {#each breakdown as item}
                 <div
                   style={`width:${Math.max(1.5, item.share)}%; background:${item.bucket.color}`}
@@ -343,7 +449,6 @@
                     {/if}
                     <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${item.bucket.color}`}></span>
                     <span class="font-medium truncate">{item.bucket.name}</span>
-                    <span class="text-[11px] text-[var(--text-faint)] tabular">{item.count}</span>
                   </button>
 
                   <div class="text-right tabular shrink-0">
@@ -365,7 +470,7 @@
                   <div class="mt-2.5 pl-5 space-y-1.5 hairline-t pt-2">
                     {#each item.subcategories as sub}
                       <div class="flex items-center justify-between text-xs text-[var(--text-muted)]">
-                        <span class="truncate">{sub.bucket.name} ({sub.count})</span>
+                        <span class="truncate">{sub.bucket.name}</span>
                         <span class="tabular font-medium text-[var(--text)]">
                           {formatMoney(sub.total, currency)}
                         </span>
@@ -380,24 +485,40 @@
       {/if}
     </div>
 
-    <!-- Recent Activity -->
+    <!-- Recent Activity (Segregated: All | Income | Spend) -->
     <div class="lg:col-span-7 space-y-3">
-      <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold tracking-tight">Recent Activity</h2>
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-3">
+          <h2 class="text-sm font-semibold tracking-tight">Recent Activity</h2>
+          <div class="flex rounded-full surface-subtle p-0.5 text-[11px] font-medium">
+            {#each ['all', 'income', 'spend'] as mode}
+              <button
+                type="button"
+                class="px-2.5 py-0.5 rounded-full capitalize {activityFilter === mode
+                  ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                  : 'text-[var(--text-muted)]'}"
+                onclick={() => (activityFilter = mode as 'all' | 'income' | 'spend')}
+              >
+                {mode}
+              </button>
+            {/each}
+          </div>
+        </div>
+
         <button
           type="button"
           class="text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
           onclick={() => (vaultStore.activeModule = 'expenses')}
         >
-          View all ({vaultStore.vault.transactions.length})
+          View all
         </button>
       </div>
 
       {#if recentTxs.length === 0}
         <div class="surface-subtle rounded-2xl p-6 text-center">
-          <p class="text-sm font-medium">Your encrypted ledger is empty</p>
+          <p class="text-sm font-medium">No matching activity yet</p>
           <p class="text-xs text-[var(--text-muted)] mt-1">
-            Tip: Press <kbd class="px-1.5 py-0.5 rounded surface text-[11px]">Cmd/Ctrl+V</kbd> on Import Studio to OCR a payment screenshot directly from your clipboard.
+            Import your checking & card statements or press <kbd class="px-1.5 py-0.5 rounded surface text-[11px]">Cmd/Ctrl+V</kbd> in Import Studio.
           </p>
         </div>
       {:else}
@@ -446,6 +567,31 @@
         </div>
       {/if}
     </div>
+  </section>
+
+  <!-- Quiet Commitments & Wealth Footer Strip -->
+  <section class="pt-4 hairline-t flex flex-wrap items-center justify-between gap-4 text-xs">
+    <button
+      type="button"
+      class="inline-flex items-center gap-2 text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+      onclick={() => (vaultStore.activeModule = 'subscriptions')}
+    >
+      <span class="w-1.5 h-1.5 rounded-full bg-[#8B5CF6]"></span>
+      <span>Subscriptions</span>
+      <strong class="text-[var(--text)] tabular">{formatMoney(monthlySubBurn, currency)}/mo</strong>
+      <ArrowUpRight class="w-3.5 h-3.5" />
+    </button>
+
+    <button
+      type="button"
+      class="inline-flex items-center gap-2 text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+      onclick={() => (vaultStore.activeModule = 'net-worth')}
+    >
+      <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
+      <span>Net Worth</span>
+      <strong class="text-[var(--text)] tabular">{formatMoney(netWorthSummary.netWorth, currency)}</strong>
+      <ArrowUpRight class="w-3.5 h-3.5" />
+    </button>
   </section>
 </div>
 

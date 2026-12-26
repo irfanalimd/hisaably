@@ -221,6 +221,325 @@ export function isTransferBucket(bucketId: string, bucketMap: Map<string, Bucket
   return rootId === 'transfers' || root?.kind === 'transfer';
 }
 
+export function isIncomeBucket(bucketId: string, bucketMap: Map<string, Bucket>): boolean {
+  const rootId = resolveRootBucketId(bucketId, bucketMap);
+  const root = bucketMap.get(rootId);
+  return rootId === 'income' || root?.kind === 'income';
+}
+
+export type CashflowRole = 'income' | 'spend' | 'refund' | 'transfer';
+
+/**
+ * Airtight 4-way cashflow classification (zero double-counting):
+ * - Transfers & card payoffs -> 'transfer' (excluded from Earned & Spent)
+ * - Credit in Income bucket (or non-card credit in Other) -> 'income'
+ * - Credit in an Expense bucket (e.g. Amazon return) -> 'refund' (offsets Spent)
+ * - Debit in non-transfer bucket -> 'spend'
+ */
+export function classifyCashflowRole(
+  tx: Transaction,
+  bucketMap: Map<string, Bucket>,
+): CashflowRole {
+  if (isTransferBucket(tx.bucketId, bucketMap)) return 'transfer';
+  if (tx.direction === 'credit') {
+    if (isIncomeBucket(tx.bucketId, bucketMap)) return 'income';
+    const isCardSource = /\b(card|amex|sapphire|freedom|discover)\b/i.test(tx.source || '');
+    if (!isCardSource && resolveRootBucketId(tx.bucketId, bucketMap) === 'other') {
+      return 'income';
+    }
+    return 'refund';
+  }
+  return 'spend';
+}
+
+export interface CashflowSummary {
+  earned: number;
+  spent: number;
+  net: number;
+  savingsRate: number | null; // 0..100 or negative, null when earned === 0
+  excludedTransfers: number;
+}
+
+export function buildCashflowSummary(
+  transactions: Transaction[],
+  buckets: Bucket[],
+  prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+): CashflowSummary {
+  const bucketMap = new Map(buckets.map((b) => [b.id, b]));
+  let earned = 0;
+  let spent = 0;
+  let excludedTransfers = 0;
+
+  for (const t of transactions) {
+    const val = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    const role = classifyCashflowRole(t, bucketMap);
+    if (role === 'transfer') {
+      excludedTransfers += val;
+    } else if (role === 'income') {
+      earned += val;
+    } else if (role === 'refund') {
+      spent -= val;
+    } else {
+      spent += val;
+    }
+  }
+
+  spent = Math.max(0, spent);
+  const net = earned - spent;
+  const savingsRate = earned > 0 ? (net / earned) * 100 : null;
+  return { earned, spent, net, savingsRate, excludedTransfers };
+}
+
+export type CashflowGranularity = 'Daily' | 'Weekly' | 'Monthly';
+
+export interface CashflowBucketPoint {
+  key: string;
+  label: string;
+  rangeLabel: string;
+  earned: number;
+  spent: number;
+  net: number;
+}
+
+function startOfWeekMonday(d: Date): Date {
+  const copy = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const day = copy.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  copy.setDate(copy.getDate() + diff);
+  return copy;
+}
+
+/**
+ * Builds an adaptive time-bucketed Earned vs. Spent vs. Net cashflow series:
+ * - <= 35 days -> Daily bars
+ * - 36..120 days (or early YTD/FY < 3 months) -> Weekly bars
+ * - > 120 days -> Monthly bars
+ */
+export function buildCashflowSeries(
+  transactions: Transaction[],
+  buckets: Bucket[],
+  range: DateRange,
+  prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+): { granularity: CashflowGranularity; points: CashflowBucketPoint[] } {
+  const bucketMap = new Map(buckets.map((b) => [b.id, b]));
+  const start = parseISODate(range.start);
+  const end = parseISODate(range.end);
+
+  const monthSpan =
+    (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth()) + 1;
+
+  let granularity: CashflowGranularity;
+  if (range.days <= 35) {
+    granularity = 'Daily';
+  } else if (range.days <= 120 || monthSpan < 3) {
+    granularity = 'Weekly';
+  } else {
+    granularity = 'Monthly';
+  }
+
+  const slotMap = new Map<string, CashflowBucketPoint>();
+  const orderedKeys: string[] = [];
+
+  if (granularity === 'Daily') {
+    for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+      const key = toISODate(d);
+      const lbl = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      orderedKeys.push(key);
+      slotMap.set(key, { key, label: lbl, rangeLabel: lbl, earned: 0, spent: 0, net: 0 });
+    }
+  } else if (granularity === 'Weekly') {
+    for (let d = startOfWeekMonday(start); d <= end; d.setDate(d.getDate() + 7)) {
+      const key = toISODate(d);
+      const weekEnd = new Date(d);
+      weekEnd.setDate(weekEnd.getDate() + 6);
+      const clampedEnd = weekEnd > end ? end : weekEnd;
+      const startLbl = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const endLbl = clampedEnd.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      orderedKeys.push(key);
+      slotMap.set(key, {
+        key,
+        label: startLbl,
+        rangeLabel: `${startLbl} – ${endLbl}`,
+        earned: 0,
+        spent: 0,
+        net: 0,
+      });
+    }
+  } else {
+    let curY = start.getFullYear();
+    let curM = start.getMonth();
+    while (curY < end.getFullYear() || (curY === end.getFullYear() && curM <= end.getMonth())) {
+      const d = new Date(curY, curM, 1);
+      const key = `${curY}-${String(curM + 1).padStart(2, '0')}`;
+      const shortLbl = d.toLocaleDateString('en-US', { month: 'short' });
+      const longLbl = d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      orderedKeys.push(key);
+      slotMap.set(key, {
+        key,
+        label: shortLbl,
+        rangeLabel: longLbl,
+        earned: 0,
+        spent: 0,
+        net: 0,
+      });
+      curM++;
+      if (curM > 11) {
+        curM = 0;
+        curY++;
+      }
+    }
+  }
+
+  for (const t of transactions) {
+    if (t.date < range.start || t.date > range.end) continue;
+    const role = classifyCashflowRole(t, bucketMap);
+    if (role === 'transfer') continue;
+
+    const val = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    let key: string;
+    if (granularity === 'Daily') {
+      key = t.date;
+    } else if (granularity === 'Weekly') {
+      key = toISODate(startOfWeekMonday(parseISODate(t.date)));
+    } else {
+      key = t.date.slice(0, 7);
+    }
+
+    const slot = slotMap.get(key);
+    if (!slot) continue;
+    if (role === 'income') slot.earned += val;
+    else if (role === 'refund') slot.spent -= val;
+    else slot.spent += val;
+  }
+
+  const points = orderedKeys.map((k) => {
+    const p = slotMap.get(k)!;
+    p.spent = Math.max(0, p.spent);
+    p.net = p.earned - p.spent;
+    return p;
+  });
+
+  return { granularity, points };
+}
+
+export type PaymentRailId = 'credit_card' | 'checking_debit' | 'upi_wallet' | 'manual';
+
+export interface SpendStructureSummary {
+  totalSpent: number;
+  fixed: number;
+  variable: number;
+  fixedPct: number;
+  variablePct: number;
+  fixedDrivers: string[];
+  rails: {
+    id: PaymentRailId;
+    label: string;
+    color: string;
+    total: number;
+    share: number;
+  }[];
+  excludedTransfers: number;
+}
+
+const FIXED_ROOT_IDS = new Set(['housing', 'utilities', 'subscriptions']);
+
+export function detectPaymentRail(tx: Transaction): PaymentRailId {
+  const src = (tx.source || '').toLowerCase();
+  const note = (tx.note || '').toLowerCase();
+
+  if (/\b(apple pay|gpay|phonepe|paytm|upi)\b/.test(src) || /\bupi\/(dr|cr)\b/.test(note)) {
+    return 'upi_wallet';
+  }
+  if (/\b(card|amex|sapphire|freedom|discover|bilt)\b/.test(src)) {
+    return 'credit_card';
+  }
+  if (/\b(checking|bank|sbi|icici|bofa|chase|citi|capital one|hdfc|statement)\b/.test(src)) {
+    return 'checking_debit';
+  }
+  return 'manual';
+}
+
+const RAIL_META: Record<PaymentRailId, { label: string; color: string }> = {
+  credit_card: { label: 'Credit Cards', color: '#3B82F6' },
+  checking_debit: { label: 'Checking & Debit', color: '#10B981' },
+  upi_wallet: { label: 'UPI & Wallets', color: '#F59E0B' },
+  manual: { label: 'Manual & Cash', color: '#71717A' },
+};
+
+/**
+ * Strictly non-overlapping spend segregation:
+ * 1) Fixed / Recurring vs Variable / Discretionary
+ * 2) By Payment Rail (Credit Cards vs Checking & Debit vs UPI & Wallets vs Manual)
+ */
+export function buildSpendStructure(
+  transactions: Transaction[],
+  buckets: Bucket[],
+  prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+): SpendStructureSummary {
+  const bucketMap = new Map(buckets.map((b) => [b.id, b]));
+  let fixed = 0;
+  let variable = 0;
+  let excludedTransfers = 0;
+  const fixedDriverSet = new Set<string>();
+  const railTotals = new Map<PaymentRailId, number>();
+
+  for (const t of transactions) {
+    const val = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    const role = classifyCashflowRole(t, bucketMap);
+    if (role === 'transfer') {
+      excludedTransfers += val;
+      continue;
+    }
+    if (role === 'income') continue;
+
+    const signed = role === 'refund' ? -val : val;
+    const rootId = resolveRootBucketId(t.bucketId, bucketMap);
+    const isFixed = Boolean(t.isSubscription || FIXED_ROOT_IDS.has(rootId));
+    if (isFixed) {
+      fixed += signed;
+      const bName = bucketMap.get(rootId)?.name;
+      if (bName && signed > 0) fixedDriverSet.add(bName);
+    } else {
+      variable += signed;
+    }
+
+    const rail = detectPaymentRail(t);
+    railTotals.set(rail, (railTotals.get(rail) ?? 0) + signed);
+  }
+
+  fixed = Math.max(0, fixed);
+  variable = Math.max(0, variable);
+  const totalSpent = fixed + variable;
+
+  const positiveRails = (['credit_card', 'checking_debit', 'upi_wallet', 'manual'] as PaymentRailId[])
+    .map((id) => ({
+      id,
+      label: RAIL_META[id].label,
+      color: RAIL_META[id].color,
+      total: Math.max(0, railTotals.get(id) ?? 0),
+    }))
+    .filter((r) => r.total > 0);
+
+  const railSum = positiveRails.reduce((s, r) => s + r.total, 0);
+  const rails = positiveRails
+    .map((r) => ({
+      ...r,
+      share: railSum > 0 ? (r.total / railSum) * 100 : 0,
+    }))
+    .sort((a, b) => b.total - a.total);
+
+  return {
+    totalSpent,
+    fixed,
+    variable,
+    fixedPct: totalSpent > 0 ? (fixed / totalSpent) * 100 : 0,
+    variablePct: totalSpent > 0 ? (variable / totalSpent) * 100 : 0,
+    fixedDrivers: Array.from(fixedDriverSet),
+    rails,
+    excludedTransfers,
+  };
+}
+
 export function getBucketDisplayPath(bucketId: string, bucketMap: Map<string, Bucket>): string {
   const b = bucketMap.get(bucketId);
   if (!b) return bucketId;
@@ -283,9 +602,10 @@ export function buildBucketBreakdown(
   let grandTotal = 0;
 
   for (const t of transactions) {
-    if (t.direction !== 'debit' || isTransferBucket(t.bucketId, bucketMap)) continue;
-    const val = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
-    grandTotal += val;
+    const role = classifyCashflowRole(t, bucketMap);
+    if (role !== 'spend' && role !== 'refund') continue;
+    const rawVal = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    const val = role === 'refund' ? -rawVal : rawVal;
 
     const rootId = resolveRootBucketId(t.bucketId, bucketMap);
     let agg = rootTotals.get(rootId);
@@ -294,27 +614,36 @@ export function buildBucketBreakdown(
       rootTotals.set(rootId, agg);
     }
     agg.total += val;
-    agg.count += 1;
+    if (role === 'spend') agg.count += 1;
 
     if (t.bucketId !== rootId) {
       const subPrev = agg.subs.get(t.bucketId) ?? { total: 0, count: 0 };
-      agg.subs.set(t.bucketId, { total: subPrev.total + val, count: subPrev.count + 1 });
+      agg.subs.set(t.bucketId, {
+        total: subPrev.total + val,
+        count: subPrev.count + (role === 'spend' ? 1 : 0),
+      });
     }
 
     // Track informational cross-tag counts without ever inflating totals
-    const seenExtraRoots = new Set<string>();
-    for (const extraId of t.extraBucketIds ?? []) {
-      const extraRoot = resolveRootBucketId(extraId, bucketMap);
-      if (extraRoot !== rootId && !seenExtraRoots.has(extraRoot)) {
-        seenExtraRoots.add(extraRoot);
-        let extraAgg = rootTotals.get(extraRoot);
-        if (!extraAgg) {
-          extraAgg = { total: 0, count: 0, subs: new Map(), crossTaggedCount: 0 };
-          rootTotals.set(extraRoot, extraAgg);
+    if (role === 'spend') {
+      const seenExtraRoots = new Set<string>();
+      for (const extraId of t.extraBucketIds ?? []) {
+        const extraRoot = resolveRootBucketId(extraId, bucketMap);
+        if (extraRoot !== rootId && !seenExtraRoots.has(extraRoot)) {
+          seenExtraRoots.add(extraRoot);
+          let extraAgg = rootTotals.get(extraRoot);
+          if (!extraAgg) {
+            extraAgg = { total: 0, count: 0, subs: new Map(), crossTaggedCount: 0 };
+            rootTotals.set(extraRoot, extraAgg);
+          }
+          extraAgg.crossTaggedCount += 1;
         }
-        extraAgg.crossTaggedCount += 1;
       }
     }
+  }
+
+  for (const agg of rootTotals.values()) {
+    if (agg.total > 0) grandTotal += agg.total;
   }
 
   const items: BucketBreakdownItem[] = [];

@@ -68,7 +68,11 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
     expect(res.transactions[1].bucketId).toBe('subscriptions');
     // Card bill payment on checking must be auto-unchecked as transfer to avoid double counting
     expect(res.transactions[2]).toMatchObject({ bucketId: 'transfers', selected: false });
-    expect(res.transactions[3].direction).toBe('credit');
+    expect(res.transactions[3]).toMatchObject({
+      direction: 'credit',
+      bucketId: 'income-salary',
+      selected: true,
+    });
 
     const bofaCard = `
       Bank of America Customized Cash Rewards
@@ -147,6 +151,19 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
       isSubscription: true,
     });
     expect(res.transactions[2].direction).toBe('credit');
+  });
+
+  it('resolves Dec-Jan year boundary dates accurately on card statements', () => {
+    const decJanCard = `
+      JPMorgan Chase Bank — Sapphire Preferred
+      Opening/Closing Date 12/15/25 - 01/14/26
+      ACCOUNT ACTIVITY
+      12/28  STARBUCKS RESERVE SEATTLE WA  8.50
+      01/04  CHIPOTLE ONLINE  14.20
+    `;
+    const res = parseExtractedText('chase_jan26.pdf', decJanCard, false, 'local:pdf.js');
+    expect(res.transactions[0].date).toBe('2025-12-28');
+    expect(res.transactions[1].date).toBe('2026-01-04');
   });
 });
 
