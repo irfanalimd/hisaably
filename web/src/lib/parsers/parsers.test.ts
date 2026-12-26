@@ -66,23 +66,24 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
       bucketId: 'food-dining',
     });
     expect(res.transactions[1].bucketId).toBe('subscriptions');
-    // Without Chase card statements tracked yet, Chase payment stays outgoing; with treatChasePaymentsAsTransfer it becomes transfer
-    expect(res.transactions[2]).toMatchObject({ direction: 'debit', selected: true });
+    // In the complete BofA + Chase + Robinhood ecosystem, Chase card payoffs default to neutral transfers;
+    // passing treatChasePaymentsAsTransfer: false opts out if Chase card statements aren't tracked.
+    expect(res.transactions[2]).toMatchObject({ direction: 'debit', bucketId: 'transfers', selected: false });
     expect(res.transactions[3]).toMatchObject({
       direction: 'credit',
       bucketId: 'income-salary',
       selected: true,
     });
 
-    const withChaseTracked = parseExtractedText(
+    const withoutChaseTracked = parseExtractedText(
       'bofa_checking.pdf',
       bofaChecking,
       false,
       'local:pdf.js',
       [],
-      { treatChasePaymentsAsTransfer: true },
+      { treatChasePaymentsAsTransfer: false },
     );
-    expect(withChaseTracked.transactions[2]).toMatchObject({ bucketId: 'transfers', selected: false });
+    expect(withoutChaseTracked.transactions[2]).toMatchObject({ bucketId: 'other', selected: true });
 
     const bofaCard = `
       Bank of America Customized Cash Rewards
@@ -272,6 +273,149 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
       isSubscription: true,
     });
     expect(res.transactions[2].direction).toBe('credit');
+  });
+
+  it('parses Combined Chase Checking & Savings single PDF into TWO accounts with cross-bank transfers neutral', () => {
+    const combinedChase = `
+      JPMorgan Chase Bank
+      Statement Period 10/14/2026 - 11/12/2026
+      CONSOLIDATED BALANCE SUMMARY
+      Chase Total Checking  000000727033931  $4,061.30  $2,446.09
+      Chase Savings         000005076263997   3,582.14   2,082.16
+      CHECKING SUMMARY
+      Beginning Balance $4,061.30
+      Ending Balance $2,446.09
+      TRANSACTION DETAIL
+      10/23  Acme Corp Payroll PPD ID: 9111111101  1,500.00  5,561.30
+      10/26  10/25 Payment To Chase Card Ending IN 0049  -365.21  5,196.09
+      10/29  10/29 Online Realtime Transfer To Bofa Checking 7825 Transaction#:  -2,500.00  2,696.09
+      11/12  Online Transfer From Sav ...3997 Transaction#: 31599698828  500.00  3,946.09
+      Ending Balance $2,446.09
+      SAVINGS SUMMARY
+      Beginning Balance $3,582.14
+      Ending Balance $2,082.16
+      TRANSACTION DETAIL
+      10/27  10/27 Online Realtime Transfer To Bofa Checking 7825 Transaction#:  -1,000.00  2,582.14
+      11/12  11/12 Online Transfer To Chk ...3931 Transaction#: 31599698828  -500.00  2,082.14
+      11/12  Interest Payment  0.02  2,082.16
+      Ending Balance $2,082.16
+    `;
+    const res = parseExtractedText('chase_combined.pdf', combinedChase, false, 'local:pdf.js');
+    expect(res.kind).toBe('chase_statement');
+    expect(res.kindLabel).toBe('Chase Checking & Savings');
+    expect(res.accountHints).toHaveLength(2);
+    expect(res.accountHints?.[0]).toMatchObject({
+      institution: 'Chase',
+      type: 'checking',
+      last4: '3931',
+      endingBalance: 2446.09,
+    });
+    expect(res.accountHints?.[1]).toMatchObject({
+      institution: 'Chase',
+      type: 'savings',
+      last4: '3997',
+      endingBalance: 2082.16,
+    });
+    expect(res.transactions).toHaveLength(7);
+    // Checking transactions bound to checking account
+    expect(res.transactions[0]).toMatchObject({
+      direction: 'credit',
+      amount: 1500,
+      bucketId: 'income-salary',
+      selected: true,
+      account: 'chase:checking:3931',
+    });
+    expect(res.transactions[1]).toMatchObject({
+      direction: 'debit',
+      amount: 365.21,
+      bucketId: 'transfers',
+      selected: false,
+      account: 'chase:checking:3931',
+    });
+    expect(res.transactions[2]).toMatchObject({
+      direction: 'debit',
+      amount: 2500,
+      bucketId: 'transfers',
+      selected: false,
+      account: 'chase:checking:3931',
+    });
+    expect(res.transactions[3]).toMatchObject({
+      direction: 'credit',
+      amount: 500,
+      bucketId: 'transfers',
+      selected: false,
+      account: 'chase:checking:3931',
+    });
+    // Savings transactions bound to savings account
+    expect(res.transactions[4]).toMatchObject({
+      direction: 'debit',
+      amount: 1000,
+      bucketId: 'transfers',
+      selected: false,
+      account: 'chase:savings:3997',
+    });
+    expect(res.transactions[5]).toMatchObject({
+      direction: 'debit',
+      amount: 500,
+      bucketId: 'transfers',
+      selected: false,
+      account: 'chase:savings:3997',
+    });
+    expect(res.transactions[6]).toMatchObject({
+      direction: 'credit',
+      amount: 0.02,
+      bucketId: 'income-other',
+      selected: true,
+      account: 'chase:savings:3997',
+    });
+  });
+
+  it('parses Chase Sapphire Preferred PDF with whole-dollar Credit Access Line, refunds, hotel credits, and Mobile payments', () => {
+    const sapphireText = `
+      JPMorgan Chase Bank — Sapphire Preferred
+      Account Number: XXXX XXXX XXXX 0049
+      New Balance $705.87
+      Opening/Closing Date 06/07/26 - 07/06/26
+      Credit Access Line $15,300
+      ACCOUNT ACTIVITY
+      PAYMENTS AND OTHER CREDITS
+      06/06  Sixt DG585WVNS Fort Lauderda FL  -849.29
+      06/30  ANNUAL HOTEL CREDIT  -100.00
+      07/03  Payment Thank You-Mobile  -502.89
+      PURCHASE
+      06/19  MBTA PAY BY PHONE 617-222-3200 MA  3.00
+      06/26  VISIBLE 866-331-3527 CO  25.00
+      06/29  CL *Chase Travel TRIPCHRG.COM VA  205.75
+      07/01  COMPUTER HISTORY MUSEU WWW.COMPUTERH CA  33.00
+      07/02  LYFT *SCHD AIR 07-01 LYFT.COM CA  43.91
+      07/02  NATIONAL CAR RENTAL SAN FRANCISCO CA  117.08
+      07/02  SPRINGHILL SUITES RENO RENO NV  233.90
+      07/01  FAIRFIELD INN MILLBRAE MILLBRAE CA  37.69
+      07/05  DEPARTURES @SFO 684 SAN FRANCISCO CA  6.54
+    `;
+    const res = parseExtractedText('chase_sapphire.pdf', sapphireText, false, 'local:pdf.js');
+    expect(res.accountHint).toMatchObject({
+      institution: 'Chase',
+      type: 'credit_card',
+      last4: '0049',
+      endingBalance: 705.87,
+      creditLimit: 15300,
+      statementCloseDay: 6,
+    });
+    expect(res.transactions).toHaveLength(12);
+    // Refunds & hotel credits selected to offset card spend; Payment Thank You-Mobile unchecked transfer
+    expect(res.transactions[0]).toMatchObject({ direction: 'credit', amount: 849.29, bucketId: 'transport', selected: true });
+    expect(res.transactions[1]).toMatchObject({ direction: 'credit', amount: 100, bucketId: 'travel', selected: true });
+    expect(res.transactions[2]).toMatchObject({ direction: 'credit', amount: 502.89, bucketId: 'transfers', selected: false });
+    expect(res.transactions[3]).toMatchObject({ amount: 3, bucketId: 'transport' });
+    expect(res.transactions[4]).toMatchObject({ amount: 25, bucketId: 'utilities' });
+    expect(res.transactions[5]).toMatchObject({ amount: 205.75, bucketId: 'travel' });
+    expect(res.transactions[6]).toMatchObject({ amount: 33, bucketId: 'entertainment' });
+    expect(res.transactions[7]).toMatchObject({ amount: 43.91, bucketId: 'transport' });
+    expect(res.transactions[8]).toMatchObject({ amount: 117.08, bucketId: 'transport' });
+    expect(res.transactions[9]).toMatchObject({ amount: 233.9, bucketId: 'travel' });
+    expect(res.transactions[10]).toMatchObject({ amount: 37.69, bucketId: 'travel' });
+    expect(res.transactions[11]).toMatchObject({ amount: 6.54, bucketId: 'food-dining' });
   });
 
   it('resolves Dec-Jan year boundary dates accurately on card statements', () => {

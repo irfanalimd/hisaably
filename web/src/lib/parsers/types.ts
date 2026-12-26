@@ -71,6 +71,7 @@ export interface IngestResult {
   engine: string;
   rawText: string;
   accountHint?: DetectedAccountHint;
+  accountHints?: DetectedAccountHint[];
   transactions: ParsedTransactionDraft[];
   holdings: ParsedHoldingDraft[];
   warnings: string[];

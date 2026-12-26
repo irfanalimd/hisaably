@@ -21,18 +21,18 @@ function matchesRulePattern(haystack: string, pattern: string): boolean {
  * unless Chase Card statements are imported (controlled via `options.hasExternalCardInstitutions`).
  */
 export const INTERNAL_TRANSFER_RE =
-  /\b(online banking transfer (to|from) (sav|chk)|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|wire transfer|self transfer|ba electronic payment)\b/i;
+  /\b(online banking transfer (to|from) (sav|chk)|online realtime transfer (to|from)|online transfer (to|from) (sav|chk)|jpmorgan chase ext trnsfr|chase ext trnsfr|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|payment to chase card|wire transfer|self transfer|ba electronic payment)\b/i;
 
 export const CARD_BILL_PAYOFF_RE =
-  /\b(robinhood\s*(gold\s*)?card|rh\s*(gold\s*)?card|robinhood\s*credit|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|payment[\s-]+thank you|autopay payment|online payment.*thank you|credit card bill payment|card payment|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay)\b/i;
+  /\b(robinhood\s*(gold\s*)?card|rh\s*(gold\s*)?card|robinhood\s*credit|payment to chase card|chase credit crd epay|chase card serv|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|payment[\s-]+thank you|autopay payment|online payment.*thank you|credit card bill payment|card payment|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay)\b/i;
 
-export const CHASE_CARD_PAYMENT_RE = /\b(chase credit crd epay|chase card serv)\b/i;
+export const CHASE_CARD_PAYMENT_RE = /\b(chase credit crd epay|chase card serv|payment to chase card)\b/i;
 
 export const INVESTMENT_CONTRIBUTION_RE =
   /\b(rh\s*brokerag|robinhood\s*(securities|funds|markets|app|\.com)|fidelity\s*(brokerage|investments|inv)?|vanguard|charles\s*schwab|schwab\s*brokerage|zerodha|groww|coinbase|interactive\s*brokers|wealthfront|betterment)\b/i;
 
 export const EARNINGS_SIGNAL_RE =
-  /\b(des:payroll|payroll|direct deposit|salary|paycheck|des:expensify|expensify|des:expense|reimburse|dividend|interest earned|bonus|stipend|freelance|irs treas|tax ref)\b/i;
+  /\b(des:payroll|payroll|direct deposit|salary|paycheck|des:expensify|expensify|des:expense|reimburse|dividend|interest earned|interest payment|bonus|stipend|freelance|irs treas|tax ref)\b/i;
 
 export const ATM_WITHDRAWAL_RE = /\b(bkofamerica atm|atm\s+\d{2}\/\d{2}|withdrwl|atm withdrawal)\b/i;
 
@@ -56,18 +56,12 @@ export function classifyMerchant(
     }
   }
 
-  // 2. Internal bank-to-bank transfers (e.g., CHK 7825 <-> SAV 7854) and known card payoffs (e.g., ACCT# 1753, Robinhood Card)
+  // 2. Internal bank-to-bank transfers (BofA <-> Chase, Checking <-> Savings) and card bill payoffs
+  if (opts.treatChasePaymentsAsTransfer === false && CHASE_CARD_PAYMENT_RE.test(haystack)) {
+    return { bucketId: 'other', isSubscription: false };
+  }
   if (INTERNAL_TRANSFER_RE.test(haystack) || CARD_BILL_PAYOFF_RE.test(haystack)) {
     return { bucketId: 'transfers', isSubscription: false };
-  }
-
-  // 2b. Chase payments from checking: treated as outgoing spend until Chase card statements are tracked,
-  //     or as neutral transfers once Chase card statements exist in the vault.
-  if (CHASE_CARD_PAYMENT_RE.test(haystack)) {
-    return {
-      bucketId: opts.treatChasePaymentsAsTransfer ? 'transfers' : 'other',
-      isSubscription: false,
-    };
   }
 
   // 3. ATM cash withdrawals (checked BEFORE merchant dictionary so "ATM QUINCY CVS STORE" doesn't match CVS Health!)

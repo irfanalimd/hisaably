@@ -20,6 +20,7 @@
       count: number;
       dupes: number;
       accountHint?: IngestResult['accountHint'];
+      accountHints?: IngestResult['accountHints'];
     }[]
   >([]);
   let reviewFilter = $state<'selected' | 'all' | 'other'>('selected');
@@ -51,9 +52,9 @@
         count: number;
         dupes: number;
         accountHint?: IngestResult['accountHint'];
+        accountHints?: IngestResult['accountHints'];
       }[] = [];
       const existingKeys = vaultStore.buildExistingTxFingerprints();
-      const treatChaseAsTransfer = vaultStore.hasAccountForInstitution('chase', 'credit_card');
 
       for (let i = 0; i < list.length; i++) {
         const f = list[i];
@@ -65,7 +66,7 @@
           serverOcr: vaultStore.serverOcr,
           preferServerFallback: vaultStore.vault.preferences.preferServerOcrForLargeFiles,
           forceServer: forceServerFallback,
-          parseOpts: { treatChasePaymentsAsTransfer: treatChaseAsTransfer },
+          parseOpts: { treatChasePaymentsAsTransfer: true },
           onProgress: (p) => {
             progressText = `${f.name}: ${p.stage}`;
             progressPct = p.percent;
@@ -73,16 +74,23 @@
         });
 
         let dupes = 0;
-        const matchedAccount = res.accountHint
-          ? vaultStore.findMatchingAccount(res.accountHint)
-          : undefined;
+        const hints = res.accountHints?.length
+          ? res.accountHints
+          : res.accountHint
+            ? [res.accountHint]
+            : [];
+        const hintMap = new Map(hints.map((h) => [h.fingerprint, h]));
+
         const checkedTxs = res.transactions.map((t) => {
           const alreadyImported = vaultStore.isDraftAlreadyImported(t, existingKeys);
           if (alreadyImported) dupes++;
+          const rowFp = t.account ?? res.accountHint?.fingerprint;
+          const rowHint = rowFp ? hintMap.get(rowFp) ?? res.accountHint : res.accountHint;
+          const matchedAccount = rowHint ? vaultStore.findMatchingAccount(rowHint) : undefined;
           return {
             ...t,
             accountId: matchedAccount?.id,
-            account: res.accountHint?.fingerprint,
+            account: rowFp,
             alreadyImported,
             selected: alreadyImported ? false : t.selected,
           };
@@ -94,6 +102,7 @@
           count: checkedTxs.length + res.holdings.length,
           dupes,
           accountHint: res.accountHint,
+          accountHints: hints,
         });
 
         if (!combined) {
@@ -161,12 +170,17 @@
     if (!result) return;
     let msgParts: string[] = [];
 
-    // Auto-create or update detected accounts (e.g. BofA Checking, BofA Savings, BofA Card ···1753)
+    // Auto-create or update ALL detected accounts (including combined Chase Checking + Savings PDFs)
     const fpToAccountId = new Map<string, string>();
     for (const fb of fileBadges) {
-      if (fb.accountHint) {
-        const acc = vaultStore.upsertAccountFromHint(fb.accountHint, true);
-        fpToAccountId.set(fb.accountHint.fingerprint, acc.id);
+      const hints = fb.accountHints?.length
+        ? fb.accountHints
+        : fb.accountHint
+          ? [fb.accountHint]
+          : [];
+      for (const h of hints) {
+        const acc = vaultStore.upsertAccountFromHint(h, true);
+        fpToAccountId.set(h.fingerprint, acc.id);
       }
     }
 
