@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Transaction } from '../types';
-import { buildBucketBreakdown, matchTransactionBucket } from './analytics';
+import {
+  buildBucketBreakdown,
+  buildCashflowSeries,
+  buildCashflowSummary,
+  buildSpendStructure,
+  matchTransactionBucket,
+  resolveDateRange,
+} from './analytics';
 import { DEFAULT_BUCKETS } from './defaults';
 
 describe('Hierarchical Categories, Cross-Tagging & Non-Overlapping Charts', () => {
@@ -79,5 +86,87 @@ describe('Hierarchical Categories, Cross-Tagging & Non-Overlapping Charts', () =
       matched: false,
       isSecondary: false,
     });
+  });
+
+  it('computes Earned vs Spent vs Net cashflow, offsets card refunds, excludes card payoffs, and segregates rails', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'inc-1',
+        date: '2026-05-22',
+        merchant: 'Berkshire Grey Payroll',
+        amount: 3000,
+        currency: 'USD',
+        direction: 'credit',
+        bucketId: 'income-salary',
+        source: 'BofA Checking PDF',
+        createdAt: '2026-05-22T09:00:00Z',
+      },
+      {
+        id: 'card-payoff',
+        date: '2026-05-23',
+        merchant: 'Chase Credit Crd Epay',
+        amount: 900,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'transfers',
+        source: 'BofA Checking PDF',
+        createdAt: '2026-05-23T09:00:00Z',
+      },
+      {
+        id: 'rent',
+        date: '2026-05-01',
+        merchant: 'City Apartments Rent',
+        amount: 1200,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'housing',
+        source: 'BofA Checking PDF',
+        createdAt: '2026-05-01T09:00:00Z',
+      },
+      {
+        id: 'shop',
+        date: '2026-05-10',
+        merchant: 'Amazon',
+        amount: 200,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'shopping',
+        source: 'Chase Card PDF',
+        createdAt: '2026-05-10T09:00:00Z',
+      },
+      {
+        id: 'refund',
+        date: '2026-05-12',
+        merchant: 'Amazon Return',
+        amount: 50,
+        currency: 'USD',
+        direction: 'credit',
+        bucketId: 'shopping',
+        source: 'Chase Card PDF',
+        createdAt: '2026-05-12T09:00:00Z',
+      },
+    ];
+
+    const prefs = { displayCurrency: 'USD' as const, usdToInrRate: 85.5 };
+    const summary = buildCashflowSummary(txs, buckets, prefs);
+    expect(summary.earned).toBe(3000);
+    // $1200 rent + ($200 - $50 refund) = $1350; $900 card payoff excluded!
+    expect(summary.spent).toBe(1350);
+    expect(summary.net).toBe(1650);
+    expect(summary.savingsRate).toBeCloseTo(55, 1);
+    expect(summary.excludedTransfers).toBe(900);
+
+    const structure = buildSpendStructure(txs, buckets, prefs);
+    expect(structure.fixed).toBe(1200);
+    expect(structure.variable).toBe(150);
+    expect(structure.rails).toHaveLength(2);
+    expect(structure.rails[0]).toMatchObject({ id: 'checking_debit', total: 1200 });
+    expect(structure.rails[1]).toMatchObject({ id: 'credit_card', total: 150 });
+
+    const ytdRange = resolveDateRange('ytd', { billingCycleStartDay: 1, customRollingDays: 30 }, new Date(2026, 5, 15));
+    const series = buildCashflowSeries(txs, buckets, ytdRange, prefs);
+    expect(series.granularity).toBe('Monthly');
+    const may = series.points.find((p) => p.key === '2026-05')!;
+    expect(may).toMatchObject({ earned: 3000, spent: 1350, net: 1650 });
   });
 });
