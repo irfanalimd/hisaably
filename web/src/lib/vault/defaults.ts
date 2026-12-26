@@ -3,6 +3,7 @@ import type { Bucket, MerchantRule, VaultData } from '../types';
 export const DEFAULT_BUCKETS: Bucket[] = [
   // Core Top-Level Categories
   { id: 'income', name: 'Income', color: '#00C805', icon: 'wallet', kind: 'income' },
+  { id: 'investments', name: 'Investments', color: '#14B8A6', icon: 'trending-up', kind: 'investment' },
   { id: 'food', name: 'Food', color: '#F97316', icon: 'utensils', kind: 'expense' },
   { id: 'beverages', name: 'Beverages', color: '#0EA5E9', icon: 'coffee', kind: 'expense' },
   { id: 'entertainment', name: 'Entertainment', color: '#EC4899', icon: 'sparkles', kind: 'expense' },
@@ -38,21 +39,23 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'dividend', bucketId: 'income-other' },
   { pattern: 'interest earned', bucketId: 'income-other' },
 
-  // Transfers, P2P, Card Payoffs & Brokerage funding (excluded from spend & earnings)
+  // Brokerage / Investment App Contributions (distinct from Credit Card Bill Payoffs)
+  { pattern: 'rh brokerag', bucketId: 'investments' },
+  { pattern: 'robinhood', bucketId: 'investments' },
+  { pattern: 'fidelity', bucketId: 'investments' },
+  { pattern: 'vanguard', bucketId: 'investments' },
+  { pattern: 'charles schwab', bucketId: 'investments' },
+  { pattern: 'coinbase', bucketId: 'investments' },
+  { pattern: 'zerodha', bucketId: 'investments' },
+  { pattern: 'groww', bucketId: 'investments' },
+
+  // Transfers, P2P & Credit Card Bill Payoffs (excluded from spend & earnings)
   { pattern: 'zelle', bucketId: 'transfers' },
   { pattern: 'venmo', bucketId: 'transfers' },
   { pattern: 'cash app', bucketId: 'transfers' },
   { pattern: 'remitly', bucketId: 'transfers' },
   { pattern: 'wise transfer', bucketId: 'transfers' },
   { pattern: 'xoom', bucketId: 'transfers' },
-  { pattern: 'robinhood', bucketId: 'transfers' },
-  { pattern: 'rh brokerag', bucketId: 'transfers' },
-  { pattern: 'fidelity', bucketId: 'transfers' },
-  { pattern: 'vanguard', bucketId: 'transfers' },
-  { pattern: 'charles schwab', bucketId: 'transfers' },
-  { pattern: 'coinbase', bucketId: 'transfers' },
-  { pattern: 'zerodha', bucketId: 'transfers' },
-  { pattern: 'groww', bucketId: 'transfers' },
   { pattern: 'credit crd epay', bucketId: 'transfers' },
   { pattern: 'chase card serv', bucketId: 'transfers' },
   { pattern: 'amex epayment', bucketId: 'transfers' },
@@ -385,7 +388,8 @@ export function createEmptyVault(): VaultData {
     holdings: [],
     netWorthAccounts: [],
     netWorthHistory: [],
-    merchantRules: structuredClone(DEFAULT_MERCHANT_RULES),
+    // Keep user-learned rules strictly separate from DEFAULT_MERCHANT_RULES so built-in upgrades always apply
+    merchantRules: [],
     extensions: {},
   };
 }

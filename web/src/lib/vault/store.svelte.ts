@@ -25,8 +25,14 @@ import type {
   VaultData,
   WindowMode,
 } from '../types';
+import {
+  CARD_BILL_PAYOFF_RE,
+  classifyMerchant,
+  EARNINGS_SIGNAL_RE,
+  INVESTMENT_CONTRIBUTION_RE,
+} from '../parsers/categorizer';
 import { convertCurrency, summarizeNetWorth, toISODate } from './analytics';
-import { createEmptyVault } from './defaults';
+import { createEmptyVault, DEFAULT_MERCHANT_RULES } from './defaults';
 
 const IDB_NAME = 'hisably_vault_cache';
 const IDB_STORE = 'encrypted_vaults';
@@ -367,26 +373,73 @@ class VaultStore {
     const base = createEmptyVault();
     const buckets = raw.buckets && raw.buckets.length > 0 ? [...raw.buckets] : base.buckets;
 
-    // Ensure Income category + starter subcategories exist in older vaults cleanly
-    for (const reqId of ['income', 'income-salary', 'income-other']) {
+    // Ensure Income + Investments categories exist cleanly in older vaults
+    for (const reqId of ['income', 'income-salary', 'income-other', 'investments']) {
       if (!buckets.some((b) => b.id === reqId)) {
         const def = base.buckets.find((b) => b.id === reqId);
         if (def) buckets.unshift(def);
       }
     }
 
-    // Migrate any previously-imported payroll/direct-deposit credits out of transfers/other into income
+    // Strip stale frozen copies of legacy DEFAULT_MERCHANT_RULES from older vaults so
+    // updated built-in rules (Income, Investments, Card Payoffs) are never shadowed.
+    const defaultPatterns = new Set(DEFAULT_MERCHANT_RULES.map((r) => r.pattern.toLowerCase()));
+    const legacyPoisonPatterns = new Set([
+      'payroll',
+      'direct deposit',
+      'irs treas',
+      'robinhood',
+      'rh brokerag',
+      'fidelity',
+      'vanguard',
+      'charles schwab',
+      'coinbase',
+      'zerodha',
+      'groww',
+      'tea',
+      'ola',
+      'pub',
+      'bar ',
+      'shell',
+      'united',
+      'delta',
+      'metro',
+    ]);
+    const rawRules = raw.merchantRules ?? [];
+    const cleanedRules = rawRules.filter((r) => {
+      const p = r.pattern.trim().toLowerCase();
+      if (legacyPoisonPatterns.has(p) && r.bucketId === 'transfers') return false;
+      // Drop untouched copies of old built-in rules
+      if (rawRules.length > 40 && defaultPatterns.has(p)) return false;
+      return true;
+    });
+
+    // Auto-migrate existing vault transactions that were misclassified by pre-PR#7/PR#9 rules
     const transactions = (raw.transactions ?? []).map((tx) => {
+      const hay = `${tx.merchant} ${tx.note ?? ''}`;
+      // 1. Credit card bill payoffs stuck in Other -> transfers (prevents double-counting)
+      if (
+        (tx.bucketId === 'other' || tx.bucketId === 'shopping') &&
+        CARD_BILL_PAYOFF_RE.test(hay)
+      ) {
+        return { ...tx, bucketId: 'transfers' };
+      }
+      // 2. Brokerage funding (e.g. Rh Brokerag, Fidelity) stuck in transfers/other -> investments
+      if (
+        tx.direction === 'debit' &&
+        (tx.bucketId === 'transfers' || tx.bucketId === 'other') &&
+        !CARD_BILL_PAYOFF_RE.test(hay) &&
+        INVESTMENT_CONTRIBUTION_RE.test(hay)
+      ) {
+        return { ...tx, bucketId: 'investments' };
+      }
+      // 3. Payroll / Direct Deposit / Tax Refund credits stuck in transfers/other -> income
       if (
         tx.direction === 'credit' &&
         (tx.bucketId === 'transfers' || tx.bucketId === 'other') &&
-        /\b(payroll|direct deposit|salary|paycheck|des:payroll|des:expense|irs treas|tax ref|dividend)\b/i.test(
-          `${tx.merchant} ${tx.note ?? ''}`,
-        )
+        EARNINGS_SIGNAL_RE.test(hay)
       ) {
-        const isSalary = /\b(payroll|salary|paycheck|direct deposit)\b/i.test(
-          `${tx.merchant} ${tx.note ?? ''}`,
-        );
+        const isSalary = /\b(payroll|salary|paycheck|direct deposit)\b/i.test(hay);
         return { ...tx, bucketId: isSalary ? 'income-salary' : 'income-other' };
       }
       return tx;
@@ -402,10 +455,25 @@ class VaultStore {
       holdings: raw.holdings ?? [],
       netWorthAccounts: raw.netWorthAccounts ?? [],
       netWorthHistory: raw.netWorthHistory ?? [],
-      merchantRules:
-        raw.merchantRules && raw.merchantRules.length > 0 ? raw.merchantRules : base.merchantRules,
+      merchantRules: cleanedRules,
       extensions: raw.extensions ?? {},
     };
+  }
+
+  reclassifyUncategorized(): number {
+    let updated = 0;
+    this.mutate((v) => {
+      for (const tx of v.transactions) {
+        if (tx.bucketId !== 'other') continue;
+        const hit = classifyMerchant(tx.merchant, tx.note ?? '', v.merchantRules, tx.direction);
+        if (hit.bucketId !== 'other') {
+          tx.bucketId = hit.bucketId;
+          tx.isSubscription = hit.isSubscription;
+          updated++;
+        }
+      }
+    });
+    return updated;
   }
 
   lockVault() {
