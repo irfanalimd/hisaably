@@ -1223,10 +1223,15 @@ class VaultStore {
   recordNetWorthSnapshot() {
     this.mutate((v) => {
       const today = toISODate(new Date());
-      const inrSummary = summarizeNetWorth(v.netWorthAccounts, v.holdings, {
-        displayCurrency: 'INR',
-        usdToInrRate: v.preferences.usdToInrRate,
-      });
+      const inrSummary = summarizeNetWorth(
+        v.netWorthAccounts,
+        v.holdings,
+        {
+          displayCurrency: 'INR',
+          usdToInrRate: v.preferences.usdToInrRate,
+        },
+        v.accounts,
+      );
       const snap = {
         date: today,
         totalAssetsINR: Math.round(inrSummary.assets),

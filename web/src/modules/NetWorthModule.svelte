@@ -1,15 +1,47 @@
 <script lang="ts">
-  import { Plus, Trash2 } from 'lucide-svelte';
+  import { ArrowUpRight, Plus, Trash2 } from 'lucide-svelte';
   import InteractiveChart, { type ChartPoint } from '../components/InteractiveChart.svelte';
-  import type { Currency, NetWorthAccount } from '../lib/types';
+  import type { Account, Currency, NetWorthAccount } from '../lib/types';
   import { convertCurrency, formatMoney, summarizeNetWorth } from '../lib/vault/analytics';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
   const currency = $derived(prefs.displayCurrency);
   const summary = $derived(
-    summarizeNetWorth(vaultStore.vault.netWorthAccounts, vaultStore.vault.holdings, prefs),
+    summarizeNetWorth(
+      vaultStore.vault.netWorthAccounts,
+      vaultStore.vault.holdings,
+      prefs,
+      vaultStore.vault.accounts,
+    ),
   );
+
+  const bankAccounts = $derived(
+    vaultStore.vault.accounts.filter(
+      (a) => !a.archived && (a.type === 'checking' || a.type === 'savings' || a.type === 'wallet'),
+    ),
+  );
+  const cardAccounts = $derived(
+    vaultStore.vault.accounts.filter((a) => !a.archived && a.type === 'credit_card'),
+  );
+  const loanAccounts = $derived(
+    vaultStore.vault.accounts.filter((a) => !a.archived && a.type === 'loan'),
+  );
+
+  function viewAccountActivity(accId: string) {
+    vaultStore.selectedAccountId = accId;
+    vaultStore.activeModule = 'expenses';
+  }
+
+  function updateAccountBalance(acc: Account, raw: string) {
+    const val = Number(raw);
+    if (!Number.isFinite(val) || val < 0) return;
+    vaultStore.upsertAccount({
+      ...acc,
+      currentBalance: Math.round(val * 100) / 100,
+      balanceAsOf: new Date().toISOString().slice(0, 10),
+    });
+  }
 
   let hovered = $state<ChartPoint | null>(null);
   let showForm = $state(false);
@@ -147,6 +179,119 @@
       />
       <button type="submit" class="btn-primary text-xs py-2 col-span-2">Save Account</button>
     </form>
+  {/if}
+
+  <!-- Connected Bank Accounts, Credit Cards & Loans Command Center -->
+  {#if bankAccounts.length > 0 || cardAccounts.length > 0 || loanAccounts.length > 0}
+    <section class="space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold tracking-tight">Accounts & Credit Cards</h2>
+        <span class="text-[11px] text-[var(--text-faint)]">Auto-synced from imported statements</span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {#if bankAccounts.length > 0}
+          <div class="surface rounded-2xl overflow-hidden">
+            <div class="px-4 py-2.5 hairline-b bg-[var(--bg-subtle)] text-xs font-semibold">
+              Cash & Banking
+            </div>
+            <div class="divide-y divide-[var(--border)]">
+              {#each bankAccounts as acc (acc.id)}
+                <div class="px-4 py-3 flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2">
+                      <span class="w-2 h-2 rounded-full shrink-0" style={`background:${acc.color}`}></span>
+                      <span class="text-sm font-medium truncate">{acc.name}</span>
+                    </div>
+                    <div class="text-[11px] text-[var(--text-faint)] mt-0.5 capitalize">
+                      {acc.institution} · {acc.type}{acc.balanceAsOf ? ` · as of ${acc.balanceAsOf}` : ''}
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="Balance"
+                      class="input-clean w-24 py-1 px-2 text-xs text-right font-semibold tabular"
+                      value={acc.currentBalance ?? ''}
+                      onchange={(e) => updateAccountBalance(acc, e.currentTarget.value)}
+                    />
+                    <button
+                      type="button"
+                      class="btn-ghost p-1.5"
+                      title="View transactions for this account"
+                      onclick={() => viewAccountActivity(acc.id)}
+                    >
+                      <ArrowUpRight class="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+
+        {#if cardAccounts.length > 0}
+          <div class="surface rounded-2xl overflow-hidden">
+            <div class="px-4 py-2.5 hairline-b bg-[var(--bg-subtle)] text-xs font-semibold">
+              Credit Cards
+            </div>
+            <div class="divide-y divide-[var(--border)]">
+              {#each cardAccounts as acc (acc.id)}
+                {@const util =
+                  acc.creditLimit && typeof acc.currentBalance === 'number'
+                    ? Math.min(100, (acc.currentBalance / acc.creditLimit) * 100)
+                    : null}
+                <div class="px-4 py-3 space-y-2">
+                  <div class="flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full shrink-0" style={`background:${acc.color}`}></span>
+                        <span class="text-sm font-medium truncate">{acc.name}</span>
+                      </div>
+                      <div class="text-[11px] text-[var(--text-faint)] mt-0.5">
+                        {acc.institution}
+                        {#if acc.statementCloseDay} · Closes {acc.statementCloseDay}th{/if}
+                        {#if acc.creditLimit} · Limit {formatMoney(acc.creditLimit, acc.currency)}{/if}
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="Owed"
+                        class="input-clean w-24 py-1 px-2 text-xs text-right font-semibold tabular"
+                        value={acc.currentBalance ?? ''}
+                        onchange={(e) => updateAccountBalance(acc, e.currentTarget.value)}
+                      />
+                      <button
+                        type="button"
+                        class="btn-ghost p-1.5"
+                        title="View transactions for this card"
+                        onclick={() => viewAccountActivity(acc.id)}
+                      >
+                        <ArrowUpRight class="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {#if util !== null}
+                    <div class="flex items-center gap-2">
+                      <div class="flex-1 h-1.5 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                        <div
+                          class="h-full rounded-full"
+                          style={`width:${Math.max(2, util)}%; background:${util > 30 ? 'var(--danger)' : 'var(--accent)'}`}
+                        ></div>
+                      </div>
+                      <span class="text-[10px] text-[var(--text-faint)] tabular">{util.toFixed(0)}% used</span>
+                    </div>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+      </div>
+    </section>
   {/if}
 
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
