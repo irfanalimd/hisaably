@@ -13,7 +13,15 @@
   let forceServerFallback = $state(false);
   let lastFile = $state<File | null>(null);
   let result = $state<IngestResult | null>(null);
-  let fileBadges = $state<{ filename: string; kindLabel: string; count: number }[]>([]);
+  let fileBadges = $state<
+    {
+      filename: string;
+      kindLabel: string;
+      count: number;
+      dupes: number;
+      accountHint?: IngestResult['accountHint'];
+    }[]
+  >([]);
   let reviewFilter = $state<'selected' | 'all' | 'other'>('selected');
   let showRawText = $state(false);
   let toast = $state('');
@@ -37,7 +45,16 @@
     try {
       let combined: IngestResult | null = null;
       const filenames: string[] = [];
-      const badges: { filename: string; kindLabel: string; count: number }[] = [];
+      const badges: {
+        filename: string;
+        kindLabel: string;
+        count: number;
+        dupes: number;
+        accountHint?: IngestResult['accountHint'];
+      }[] = [];
+      const existingKeys = vaultStore.buildExistingTxFingerprints();
+      const treatChaseAsTransfer = vaultStore.hasAccountForInstitution('chase', 'credit_card');
+
       for (let i = 0; i < list.length; i++) {
         const f = list[i];
         lastFile = f;
@@ -48,22 +65,46 @@
           serverOcr: vaultStore.serverOcr,
           preferServerFallback: vaultStore.vault.preferences.preferServerOcrForLargeFiles,
           forceServer: forceServerFallback,
+          parseOpts: { treatChasePaymentsAsTransfer: treatChaseAsTransfer },
           onProgress: (p) => {
             progressText = `${f.name}: ${p.stage}`;
             progressPct = p.percent;
           },
         });
 
+        let dupes = 0;
+        const matchedAccount = res.accountHint
+          ? vaultStore.findMatchingAccount(res.accountHint)
+          : undefined;
+        const checkedTxs = res.transactions.map((t) => {
+          const alreadyImported = vaultStore.isDraftAlreadyImported(t, existingKeys);
+          if (alreadyImported) dupes++;
+          return {
+            ...t,
+            accountId: matchedAccount?.id,
+            account: res.accountHint?.fingerprint,
+            alreadyImported,
+            selected: alreadyImported ? false : t.selected,
+          };
+        });
+
         badges.push({
           filename: f.name,
           kindLabel: res.kindLabel,
-          count: res.transactions.length + res.holdings.length,
+          count: checkedTxs.length + res.holdings.length,
+          dupes,
+          accountHint: res.accountHint,
         });
 
         if (!combined) {
-          combined = { ...res, transactions: [...res.transactions], holdings: [...res.holdings], warnings: [...res.warnings] };
+          combined = {
+            ...res,
+            transactions: checkedTxs,
+            holdings: [...res.holdings],
+            warnings: [...res.warnings],
+          };
         } else {
-          combined.transactions.push(...res.transactions);
+          combined.transactions.push(...checkedTxs);
           combined.holdings.push(...res.holdings);
           combined.warnings.push(...res.warnings);
           combined.rawText += `\n\n--- ${f.name} ---\n` + res.rawText;
@@ -120,9 +161,20 @@
     if (!result) return;
     let msgParts: string[] = [];
 
-    const selectedTxs = result.transactions.filter((t) => t.selected && t.amount > 0);
+    // Auto-create or update detected accounts (e.g. BofA Checking, BofA Savings, BofA Card ···1753)
+    const fpToAccountId = new Map<string, string>();
+    for (const fb of fileBadges) {
+      if (fb.accountHint) {
+        const acc = vaultStore.upsertAccountFromHint(fb.accountHint, true);
+        fpToAccountId.set(fb.accountHint.fingerprint, acc.id);
+      }
+    }
+
+    const selectedTxs = result.transactions.filter(
+      (t) => t.selected && !t.alreadyImported && t.amount > 0,
+    );
     if (selectedTxs.length > 0) {
-      const added = vaultStore.addTransactions(
+      const { added, skipped } = vaultStore.addTransactions(
         selectedTxs.map((t) => ({
           date: t.date,
           merchant: t.merchant,
@@ -132,11 +184,17 @@
           bucketId: t.bucketId,
           isSubscription: t.isSubscription || t.bucketId === 'subscriptions',
           source: t.source,
+          accountId: t.accountId ?? (t.account ? fpToAccountId.get(t.account) : undefined),
           note: t.note,
           importedHash: t.importedHash,
         })),
       );
-      msgParts.push(`${added} transaction${added === 1 ? '' : 's'} encrypted & added`);
+      msgParts.push(
+        `${added} new transaction${added === 1 ? '' : 's'} encrypted & saved` +
+          (skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)` : ''),
+      );
+    } else if (result.transactions.some((t) => t.alreadyImported)) {
+      msgParts.push('All transactions from this statement are already in your vault (0 duplicates added)');
     }
 
     const selectedHoldings = result.holdings.filter((h) => h.selected && h.marketValue > 0);
@@ -343,7 +401,7 @@
             <div class="flex flex-wrap items-center gap-1.5">
               {#each fileBadges as fb}
                 <span class="px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)]">
-                  <strong class="text-[var(--text)]">{fb.kindLabel}</strong> · {fb.filename} ({fb.count})
+                  <strong class="text-[var(--text)]">{fb.kindLabel}</strong> · {fb.filename} ({fb.count}{#if fb.dupes > 0}, <span class="text-[var(--accent)]">{fb.dupes} already saved</span>{/if})
                 </span>
               {/each}
             </div>
@@ -381,8 +439,19 @@
                 ? t.selected && t.bucketId === 'other'
                 : true
           ) as tx}
-            <div class="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs">
-              <input type="checkbox" bind:checked={tx.selected} class="accent-[var(--accent)] w-4 h-4 shrink-0" />
+            <div class="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs {tx.alreadyImported ? 'opacity-45' : ''}">
+              <input
+                type="checkbox"
+                bind:checked={tx.selected}
+                disabled={tx.alreadyImported}
+                title={tx.alreadyImported ? 'Already in your vault — skipped to prevent duplicates' : 'Include transaction'}
+                class="accent-[var(--accent)] w-4 h-4 shrink-0"
+              />
+              {#if tx.alreadyImported}
+                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                  Saved
+                </span>
+              {/if}
               <input
                 type="date"
                 bind:value={tx.date}
