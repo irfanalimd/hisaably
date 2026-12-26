@@ -222,6 +222,10 @@
 
   onMount(() => {
     const onPaste = (e: ClipboardEvent) => {
+      // Don't hijack paste inside an input/textarea
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
       const items = e.clipboardData?.items;
       if (!items) return;
       const files: File[] = [];
@@ -234,6 +238,15 @@
       if (files.length > 0) {
         e.preventDefault();
         void processFiles(files);
+        return;
+      }
+
+      // Also support pasting raw CSV text directly (e.g., Robinhood Gold Card CSV)
+      const pastedText = e.clipboardData?.getData('text/plain') ?? '';
+      if (pastedText.includes('\n') && pastedText.includes(',') && /date/i.test(pastedText.split('\n')[0] ?? '')) {
+        e.preventDefault();
+        const csvFile = new File([pastedText], 'pasted_statement.csv', { type: 'text/csv' });
+        void processFiles([csvFile]);
       }
     };
     window.addEventListener('paste', onPaste);
@@ -246,11 +259,11 @@
     <div>
       <div class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
         <ShieldCheck class="w-3.5 h-3.5" />
-        Local-First OCR & PDF Engine
+        Local-First CSV, PDF & OCR Engine
       </div>
       <h1 class="text-3xl font-semibold tracking-tight mt-1">Smart Import Studio</h1>
       <p class="text-xs text-[var(--text-muted)] mt-1">
-        Auto-detects SBI, ICICI, Bank of America, Chase PDFs · Apple Pay, GPay, PhonePe, Paytm, UPI screenshots · Investment PDFs.
+        Auto-detects Robinhood Gold Card CSV · BofA, Chase, SBI & ICICI PDFs/CSVs · Apple Pay, GPay, PhonePe, Paytm, UPI screenshots · Investment PDFs.
       </p>
     </div>
 
@@ -281,7 +294,7 @@
     <input
       bind:this={fileInputEl}
       type="file"
-      accept="image/*,application/pdf,.pdf"
+      accept="image/*,application/pdf,.pdf,.csv,text/csv"
       multiple
       class="hidden"
       onchange={(e) => {
@@ -295,18 +308,18 @@
     </div>
 
     <p class="text-sm font-semibold">
-      Drop screenshots or PDFs here, or tap to choose
+      Drop CSVs, PDFs, or screenshots here, or tap to choose
     </p>
     <p class="text-xs text-[var(--text-muted)] mt-1.5 max-w-md mx-auto">
-      Press <kbd class="px-1.5 py-0.5 rounded surface font-mono text-[11px]">Cmd/Ctrl + V</kbd> anywhere on this screen to paste a payment screenshot straight from your clipboard.
+      Press <kbd class="px-1.5 py-0.5 rounded surface font-mono text-[11px]">Cmd/Ctrl + V</kbd> anywhere on this screen to paste a payment screenshot or raw CSV straight from your clipboard.
     </p>
 
     <div class="mt-4 flex flex-wrap items-center justify-center gap-2 text-[11px] text-[var(--text-faint)]">
       <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface">
-        <ImageIcon class="w-3 h-3" /> Apple Pay · GPay · PhonePe · Paytm · UPI
+        <FileText class="w-3 h-3" /> Robinhood Gold CSV · BofA · Chase · SBI · ICICI
       </span>
       <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface">
-        <FileText class="w-3 h-3" /> SBI · ICICI · BofA · Chase · Investments PDF
+        <ImageIcon class="w-3 h-3" /> Apple Pay · GPay · PhonePe · Paytm · UPI
       </span>
       <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface">
         <ClipboardPaste class="w-3 h-3" /> Clipboard Paste
@@ -450,6 +463,10 @@
               {#if tx.alreadyImported}
                 <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
                   Saved
+                </span>
+              {:else if tx.status === 'pending'}
+                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                  Pending
                 </span>
               {/if}
               <input

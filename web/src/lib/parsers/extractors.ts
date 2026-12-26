@@ -103,6 +103,18 @@ export async function extractFileText(
     onProgress?: (p: ExtractProgress) => void;
   },
 ): Promise<{ text: string; engine: string }> {
+  const isCsv =
+    file.type === 'text/csv' ||
+    file.type === 'application/vnd.ms-excel' ||
+    file.name.toLowerCase().endsWith('.csv');
+
+  if (isCsv) {
+    opts.onProgress?.({ stage: 'Reading CSV locally...', percent: 60 });
+    const text = await file.text();
+    opts.onProgress?.({ stage: 'Parsing CSV transactions...', percent: 95 });
+    return { text, engine: 'local:csv' };
+  }
+
   const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
   const isLarge = file.size > 4 * 1024 * 1024; // > 4MB heavy batch threshold
 

@@ -426,3 +426,72 @@ describe('Rolling Window, Custom Billing Cycle, and YTD Math', () => {
     expect(fy.start).toBe('2026-04-01');
   });
 });
+
+describe('Robinhood Gold Card & Generic CSV Statement Parsers', () => {
+  it('parses Robinhood Gold Card CSV: skips Declined, leaves Payments as neutral Transfers, splits Fuel vs Wholesale, and preserves identical hash from Pending to Posted', () => {
+    const rhCsv = [
+      'Date,Time,Cardholder,Amount,Points,Balance,Status,Type,Merchant,Description',
+      '2026-12-25,"1:52 PM","Jane Doe",10.48,31,,Pending,Purchase,"Db Mart Quincy",',
+      '2026-12-23,"7:22 PM","Jane Doe",27.79,83,3239.97,Posted,Purchase,"BJ\'s Wholesale Club","BJ\'S FUEL #9353 QUINCY MA"',
+      '2026-12-23,"6:14 PM","Jane Doe",112.69,338,3212.18,Posted,Purchase,"BJ\'s Wholesale Club","BJS WHOLESALE #0353 QUINCY MA"',
+      '2026-12-20,"10:33 PM","Jane Doe",2.40,7,2905.79,Posted,Purchase,MBTA-550056829728-7022,"MBTA-550056829728 BOSTON MA"',
+      '2026-12-20,"5:51 PM","Jane Doe",2.40,7,2887.97,Posted,Purchase,MBTA-550056829728-7022,"MBTA-550056829728 BOSTON MA"',
+      '2026-12-18,"9:49 PM","Jane Doe",-1781.02,0,2882.63,Posted,Payment,Payment,"PAYMENT - THANK YOU"',
+      '2026-12-13,"3:00 PM","Jane Doe",-9.99,-30,4601.52,Posted,Refund,"Refund: DashPass","DD *DOORDASHDASHPASS SAN FRANCISCOCA"',
+      '2026-12-02,"3:07 PM","Jane Doe",1406.17,4219,4362.92,Posted,Purchase,Apple,"APPLE.COM/US 800-676-2775 CA"',
+      '2026-12-02,"3:07 PM","Jane Doe",1406.17,0,,Declined,Purchase,Apple,',
+      '2026-11-23,"3:00 PM","Jane Doe",-200.00,-600,2555.30,Posted,Other,"Credit for Dispute",ADJUSTMENT-PURCHASES',
+      '2026-09-08,"11:51 PM","Jane Doe",5.30,16,2406.58,Posted,Purchase,PRO,"PRO WWW.PERPLEXITCA"',
+      '2026-08-12,"8:16 PM","Jane Doe",9.99,30,2280.15,Posted,Purchase,Uber,"UBER *ONE MEMBERSHIP UBER.COM/BILLCA"',
+      '2026-03-24,"12:30 AM","Jane Doe",50.00,0,4789.96,Posted,Fee,"Gold Annual Subscription","GOLD ANNUAL SUBSCRIPTIO"',
+    ].join('\n');
+
+    const res = parseExtractedText('robinhood_gold_2026.csv', rhCsv, false, 'local:csv');
+    expect(res.kind).toBe('robinhood_card_csv');
+    expect(res.kindLabel).toBe('Robinhood Gold Card');
+    expect(res.accountHint).toMatchObject({
+      institution: 'Robinhood',
+      suggestedName: 'Robinhood Gold Card',
+      type: 'credit_card',
+      currency: 'USD',
+      endingBalance: 3239.97,
+      balanceAsOf: '2026-12-23',
+    });
+
+    // 13 rows minus 1 Declined = 12 drafts
+    expect(res.transactions).toHaveLength(12);
+    expect(res.transactions[0]).toMatchObject({
+      merchant: 'Db Mart Quincy',
+      bucketId: 'groceries',
+      status: 'pending',
+      selected: true,
+    });
+    // BJ's Fuel -> transport, BJ's Wholesale -> groceries
+    expect(res.transactions[1]).toMatchObject({ merchant: "BJ's Fuel", bucketId: 'transport' });
+    expect(res.transactions[2]).toMatchObject({ merchant: "BJ's Wholesale Club", bucketId: 'groceries' });
+    // Two identical $2.40 MBTA rides on same day get distinct occurrence hashes
+    expect(res.transactions[3].importedHash).not.toBe(res.transactions[4].importedHash);
+    // Card bill payment -> transfers, unchecked
+    expect(res.transactions[5]).toMatchObject({ direction: 'credit', bucketId: 'transfers', selected: false });
+    // Refund -> credit in subscriptions, selected so it offsets spend
+    expect(res.transactions[6]).toMatchObject({ direction: 'credit', bucketId: 'subscriptions', selected: true });
+    // Apple hardware -> shopping (and Declined row excluded!)
+    expect(res.transactions[7]).toMatchObject({ merchant: 'Apple', amount: 1406.17, bucketId: 'shopping', selected: true });
+    // Dispute credit -> credit in other, selected so card refund logic offsets spend
+    expect(res.transactions[8]).toMatchObject({ direction: 'credit', amount: 200, bucketId: 'other', selected: true });
+    // PRO WWW.PERPLEXITCA -> normalized to Perplexity AI / subscriptions
+    expect(res.transactions[9]).toMatchObject({ merchant: 'Perplexity AI', bucketId: 'subscriptions', isSubscription: true });
+    // UBER *ONE MEMBERSHIP -> subscriptions (not transport!)
+    expect(res.transactions[10]).toMatchObject({ bucketId: 'subscriptions', isSubscription: true });
+    // Gold Annual Subscription fee -> subscriptions
+    expect(res.transactions[11]).toMatchObject({ amount: 50, bucketId: 'subscriptions', isSubscription: true });
+
+    // Re-uploading the exact Pending transaction once it becomes Posted must produce the EXACT same hash!
+    const postedCsv = [
+      'Date,Time,Cardholder,Amount,Points,Balance,Status,Type,Merchant,Description',
+      '2026-12-25,"1:52 PM","Jane Doe",10.48,31,3250.45,Posted,Purchase,"Db Mart Quincy","DB MART QUINCY QUINCY MA"',
+    ].join('\n');
+    const postedRes = parseExtractedText('robinhood_jan.csv', postedCsv, false, 'local:csv');
+    expect(postedRes.transactions[0].importedHash).toBe(res.transactions[0].importedHash);
+  });
+});

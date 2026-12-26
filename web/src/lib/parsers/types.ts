@@ -6,6 +6,8 @@ export type DetectedDocumentKind =
   | 'bofa_statement'
   | 'chase_statement'
   | 'robinhood_card_statement'
+  | 'robinhood_card_csv'
+  | 'generic_csv_statement'
   | 'generic_bank_statement'
   | 'apple_pay_screenshot'
   | 'gpay_screenshot'
@@ -21,6 +23,7 @@ export interface DetectedAccountHint {
   type: AccountType;
   last4?: string;
   currency: Currency;
+  color?: string;
   endingBalance?: number;
   balanceAsOf?: string;
   creditLimit?: number;
@@ -40,6 +43,7 @@ export interface ParsedTransactionDraft {
   accountId?: string;
   account?: string;
   note?: string;
+  status?: 'posted' | 'pending';
   confidence: number; // 0..1
   importedHash: string;
   selected: boolean;

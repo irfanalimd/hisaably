@@ -24,7 +24,7 @@ export const INTERNAL_TRANSFER_RE =
   /\b(online banking transfer (to|from) (sav|chk)|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|wire transfer|self transfer|ba electronic payment)\b/i;
 
 export const CARD_BILL_PAYOFF_RE =
-  /\b(robinhood\s*(gold\s*)?card|rh\s*(gold\s*)?card|robinhood\s*credit|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|payment thank you|autopay payment|online payment.*thank you|credit card bill payment|card payment|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay)\b/i;
+  /\b(robinhood\s*(gold\s*)?card|rh\s*(gold\s*)?card|robinhood\s*credit|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|payment[\s-]+thank you|autopay payment|online payment.*thank you|credit card bill payment|card payment|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay)\b/i;
 
 export const CHASE_CARD_PAYMENT_RE = /\b(chase credit crd epay|chase card serv)\b/i;
 
