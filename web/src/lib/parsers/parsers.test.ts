@@ -19,10 +19,10 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
       date: '2026-10-12',
       amount: 450,
       currency: 'INR',
-      bucketId: 'food',
+      bucketId: 'food-delivery',
       direction: 'debit',
     });
-    expect(res.transactions[1].bucketId).toBe('beverages');
+    expect(res.transactions[1].bucketId).toBe('beverages-coffee');
     expect(res.transactions[2].bucketId).toBe('subscriptions');
     expect(res.transactions[2].isSubscription).toBe(true);
   });
@@ -38,33 +38,66 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
     const res = parseExtractedText('icici_card.pdf', iciciText, false, 'local:pdf.js');
     expect(res.kind).toBe('icici_statement');
     expect(res.transactions).toHaveLength(3);
-    expect(res.transactions[0]).toMatchObject({ amount: 685.5, currency: 'INR', bucketId: 'food' });
-    expect(res.transactions[1]).toMatchObject({ amount: 410, currency: 'INR', bucketId: 'beverages' });
+    expect(res.transactions[0]).toMatchObject({ amount: 685.5, currency: 'INR', bucketId: 'food-delivery' });
+    expect(res.transactions[1]).toMatchObject({ amount: 410, currency: 'INR', bucketId: 'beverages-coffee' });
     expect(res.transactions[2].direction).toBe('credit');
   });
 
-  it('parses Bank of America (USD) statements', () => {
-    const bofaText = `
+  it('parses Bank of America Checking AND Credit Card statements distinctly', () => {
+    const bofaChecking = `
       Bank of America Advantage Banking
       Statement 2026
       Withdrawals and other subtractions
       10/08/26  CHIPOTLE ONLINE SAN FRANCISCO CA  -16.45
       10/09/26  SPOTIFY USA NEW YORK NY  -11.99
+      10/11/26  CHASE CREDIT CRD EPAY  -650.00
       Deposits and other additions
       10/10/26  PAYROLL DIRECT DEPOSIT  3,500.00
     `;
-    const res = parseExtractedText('bofa.pdf', bofaText, false, 'local:pdf.js');
+    const res = parseExtractedText('bofa_checking.pdf', bofaChecking, false, 'local:pdf.js');
     expect(res.kind).toBe('bofa_statement');
-    expect(res.transactions).toHaveLength(3);
+    expect(res.kindLabel).toBe('Bank of America Checking');
+    expect(res.transactions).toHaveLength(4);
     expect(res.transactions[0]).toMatchObject({
       date: '2026-10-08',
       amount: 16.45,
       currency: 'USD',
       direction: 'debit',
-      bucketId: 'food',
+      bucketId: 'food-dining',
     });
     expect(res.transactions[1].bucketId).toBe('subscriptions');
-    expect(res.transactions[2].direction).toBe('credit');
+    // Card bill payment on checking must be auto-unchecked as transfer to avoid double counting
+    expect(res.transactions[2]).toMatchObject({ bucketId: 'transfers', selected: false });
+    expect(res.transactions[3].direction).toBe('credit');
+
+    const bofaCard = `
+      Bank of America Customized Cash Rewards
+      Statement Closing Date 06/09/2026
+      Total Credit Line $12,000.00
+      Minimum Payment Due $35.00
+      Payments and Other Credits
+      05/18  05/18  ONLINE PAYMENT THANK YOU  4412  9182  -450.00
+      Purchases and Adjustments
+      05/12  05/13  SQ *BLUE BOTTLE COFFEE BOSTON MA  7492  9182  6.50
+      05/14  05/15  DD *DOORDASH CHIPOTLE  8811  9182  22.40
+    `;
+    const cardRes = parseExtractedText('bofa_card.pdf', bofaCard, false, 'local:pdf.js');
+    expect(cardRes.kindLabel).toBe('Bank of America Credit Card');
+    expect(cardRes.transactions).toHaveLength(3);
+    expect(cardRes.transactions[0]).toMatchObject({ direction: 'credit', selected: false });
+    expect(cardRes.transactions[1]).toMatchObject({
+      direction: 'debit',
+      amount: 6.5,
+      bucketId: 'beverages-coffee',
+      selected: true,
+    });
+    expect(cardRes.transactions[1].merchant).not.toContain('7492');
+    expect(cardRes.transactions[2]).toMatchObject({
+      direction: 'debit',
+      amount: 22.4,
+      bucketId: 'food-delivery',
+      selected: true,
+    });
   });
 
   it('does not misclassify BofA statements mentioning Robinhood transfers and brokerage disclaimers as investment PDFs', () => {
@@ -86,8 +119,8 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
     expect(res.warnings).toHaveLength(0);
     expect(res.transactions).toHaveLength(4);
     expect(res.transactions[0].bucketId).toBe('transfers');
-    expect(res.transactions[2].amount).toBe(500);
-    expect(res.transactions[3].bucketId).toBe('beverages');
+    expect(res.transactions[2]).toMatchObject({ amount: 500, bucketId: 'transfers' });
+    expect(res.transactions[3].bucketId).toBe('beverages-coffee');
   });
 
   it('parses Chase Sapphire card statements', () => {
@@ -106,7 +139,7 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
       date: '2026-10-02',
       amount: 6.75,
       currency: 'USD',
-      bucketId: 'beverages',
+      bucketId: 'beverages-coffee',
     });
     expect(res.transactions[1]).toMatchObject({
       amount: 20,
@@ -134,7 +167,7 @@ describe('Payment Screenshot OCR Parsers (Apple Pay, GPay, PhonePe, Paytm)', () 
       amount: 18.92,
       currency: 'USD',
       date: '2026-10-14',
-      bucketId: 'food',
+      bucketId: 'food-dining',
     });
   });
 
@@ -151,7 +184,7 @@ describe('Payment Screenshot OCR Parsers (Apple Pay, GPay, PhonePe, Paytm)', () 
     expect(gRes.transactions[0]).toMatchObject({
       amount: 280,
       currency: 'INR',
-      bucketId: 'beverages',
+      bucketId: 'beverages-coffee',
     });
 
     const phonepe = `
@@ -169,7 +202,7 @@ describe('Payment Screenshot OCR Parsers (Apple Pay, GPay, PhonePe, Paytm)', () 
       merchant: 'Zomato Foods',
       amount: 540,
       currency: 'INR',
-      bucketId: 'food',
+      bucketId: 'food-delivery',
     });
 
     const paytm = `
@@ -185,7 +218,7 @@ describe('Payment Screenshot OCR Parsers (Apple Pay, GPay, PhonePe, Paytm)', () 
     expect(ptRes.transactions[0]).toMatchObject({
       amount: 195,
       currency: 'INR',
-      bucketId: 'beverages',
+      bucketId: 'beverages-coffee',
     });
   });
 });
