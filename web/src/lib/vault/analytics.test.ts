@@ -135,6 +135,17 @@ describe('Hierarchical Categories, Cross-Tagging & Non-Overlapping Charts', () =
         createdAt: '2026-05-10T09:00:00Z',
       },
       {
+        id: 'rh-invest',
+        date: '2026-05-15',
+        merchant: 'Robinhood Brokerage',
+        amount: 500,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'investments',
+        source: 'BofA Checking PDF',
+        createdAt: '2026-05-15T09:00:00Z',
+      },
+      {
         id: 'refund',
         date: '2026-05-12',
         merchant: 'Amazon Return',
@@ -150,8 +161,9 @@ describe('Hierarchical Categories, Cross-Tagging & Non-Overlapping Charts', () =
     const prefs = { displayCurrency: 'USD' as const, usdToInrRate: 85.5 };
     const summary = buildCashflowSummary(txs, buckets, prefs);
     expect(summary.earned).toBe(3000);
-    // $1200 rent + ($200 - $50 refund) = $1350; $900 card payoff excluded!
+    // $1200 rent + ($200 - $50 refund) = $1350; $500 Robinhood tracked under Invested; $900 card payoff excluded!
     expect(summary.spent).toBe(1350);
+    expect(summary.invested).toBe(500);
     expect(summary.net).toBe(1650);
     expect(summary.savingsRate).toBeCloseTo(55, 1);
     expect(summary.excludedTransfers).toBe(900);

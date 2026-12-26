@@ -227,20 +227,28 @@ export function isIncomeBucket(bucketId: string, bucketMap: Map<string, Bucket>)
   return rootId === 'income' || root?.kind === 'income';
 }
 
-export type CashflowRole = 'income' | 'spend' | 'refund' | 'transfer';
+export function isInvestmentBucket(bucketId: string, bucketMap: Map<string, Bucket>): boolean {
+  const rootId = resolveRootBucketId(bucketId, bucketMap);
+  const root = bucketMap.get(rootId);
+  return rootId === 'investments' || root?.kind === 'investment';
+}
+
+export type CashflowRole = 'income' | 'spend' | 'refund' | 'investment' | 'transfer';
 
 /**
- * Airtight 4-way cashflow classification (zero double-counting):
- * - Transfers & card payoffs -> 'transfer' (excluded from Earned & Spent)
+ * Airtight 5-way cashflow classification (zero double-counting):
+ * - Transfers & card payoffs -> 'transfer' (excluded from Earned, Spent & Invested)
+ * - Brokerage / investment app contributions -> 'investment' (tracked cleanly under Invested)
  * - Credit in Income bucket (or non-card credit in Other) -> 'income'
  * - Credit in an Expense bucket (e.g. Amazon return) -> 'refund' (offsets Spent)
- * - Debit in non-transfer bucket -> 'spend'
+ * - Debit in non-transfer/non-investment bucket -> 'spend'
  */
 export function classifyCashflowRole(
   tx: Transaction,
   bucketMap: Map<string, Bucket>,
 ): CashflowRole {
   if (isTransferBucket(tx.bucketId, bucketMap)) return 'transfer';
+  if (isInvestmentBucket(tx.bucketId, bucketMap)) return 'investment';
   if (tx.direction === 'credit') {
     if (isIncomeBucket(tx.bucketId, bucketMap)) return 'income';
     const isCardSource = /\b(card|amex|sapphire|freedom|discover)\b/i.test(tx.source || '');
@@ -255,8 +263,9 @@ export function classifyCashflowRole(
 export interface CashflowSummary {
   earned: number;
   spent: number;
+  invested: number;
   net: number;
-  savingsRate: number | null; // 0..100 or negative, null when earned === 0
+  savingsRate: number | null; // (earned - spent) / earned, null when earned === 0
   excludedTransfers: number;
 }
 
@@ -268,6 +277,7 @@ export function buildCashflowSummary(
   const bucketMap = new Map(buckets.map((b) => [b.id, b]));
   let earned = 0;
   let spent = 0;
+  let invested = 0;
   let excludedTransfers = 0;
 
   for (const t of transactions) {
@@ -275,6 +285,8 @@ export function buildCashflowSummary(
     const role = classifyCashflowRole(t, bucketMap);
     if (role === 'transfer') {
       excludedTransfers += val;
+    } else if (role === 'investment') {
+      invested += t.direction === 'debit' ? val : -val;
     } else if (role === 'income') {
       earned += val;
     } else if (role === 'refund') {
@@ -285,9 +297,10 @@ export function buildCashflowSummary(
   }
 
   spent = Math.max(0, spent);
+  invested = Math.max(0, invested);
   const net = earned - spent;
   const savingsRate = earned > 0 ? (net / earned) * 100 : null;
-  return { earned, spent, net, savingsRate, excludedTransfers };
+  return { earned, spent, invested, net, savingsRate, excludedTransfers };
 }
 
 export type CashflowGranularity = 'Daily' | 'Weekly' | 'Monthly';
@@ -393,7 +406,7 @@ export function buildCashflowSeries(
   for (const t of transactions) {
     if (t.date < range.start || t.date > range.end) continue;
     const role = classifyCashflowRole(t, bucketMap);
-    if (role === 'transfer') continue;
+    if (role === 'transfer' || role === 'investment') continue;
 
     const val = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
     let key: string;
@@ -490,7 +503,7 @@ export function buildSpendStructure(
       excludedTransfers += val;
       continue;
     }
-    if (role === 'income') continue;
+    if (role === 'income' || role === 'investment') continue;
 
     const signed = role === 'refund' ? -val : val;
     const rootId = resolveRootBucketId(t.bucketId, bucketMap);

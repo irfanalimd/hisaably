@@ -104,16 +104,28 @@
     ></button>
 
     <div class="surface w-full max-w-lg h-dvh flex flex-col shadow-2xl">
-      <div class="px-5 py-4 hairline-b flex items-center justify-between">
+      <div class="px-5 py-4 hairline-b flex items-center justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold tracking-tight">Categories & Subcategories</h2>
           <p class="text-xs text-[var(--text-muted)] mt-0.5">
             Create nested buckets, set planned monthly targets, or move all expenses between categories.
           </p>
         </div>
-        <button type="button" class="btn-ghost p-1.5" onclick={() => (open = false)} aria-label="Close">
-          <X class="w-4 h-4" />
-        </button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            class="surface px-2.5 py-1.5 rounded-full text-[11px] font-medium hover:border-[var(--text)]"
+            onclick={() => {
+              const n = vaultStore.reclassifyUncategorized();
+              flash(n > 0 ? `Re-classified ${n} uncategorized item${n === 1 ? '' : 's'}.` : 'All items already classified.');
+            }}
+          >
+            Re-classify Other
+          </button>
+          <button type="button" class="btn-ghost p-1.5" onclick={() => (open = false)} aria-label="Close">
+            <X class="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       <!-- Create Form -->

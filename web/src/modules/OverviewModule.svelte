@@ -174,8 +174,8 @@
       </div>
     </div>
 
-    <!-- Locked 3-Column Earnings / Spending / Savings Rate Strip -->
-    <div class="mt-5 grid grid-cols-3 gap-4 py-3 hairline-t hairline-b">
+    <!-- Locked Earnings / Spending / Invested / Savings Rate Strip -->
+    <div class="mt-5 grid {cashflow.invested > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-4 py-3 hairline-t hairline-b">
       <div>
         <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
           <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
@@ -195,6 +195,18 @@
           {formatMoney(activeSpent, currency)}
         </div>
       </div>
+
+      {#if cashflow.invested > 0}
+        <div>
+          <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+            <span class="w-1.5 h-1.5 rounded-full bg-[#14B8A6]"></span>
+            Invested
+          </div>
+          <div class="text-base sm:text-lg font-semibold tabular mt-0.5">
+            {formatMoney(cashflow.invested, currency)}
+          </div>
+        </div>
+      {/if}
 
       <div>
         <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
