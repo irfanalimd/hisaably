@@ -5,10 +5,6 @@ function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * Matches a merchant rule safely using word boundaries for short or single-word patterns
- * so "tea" doesn't match "steak", "ola" doesn't match "chocolate", and "jio" doesn't match inside unrelated words.
- */
 function matchesRulePattern(haystack: string, pattern: string): boolean {
   const p = pattern.trim().toLowerCase();
   if (!p) return false;
@@ -19,20 +15,33 @@ function matchesRulePattern(haystack: string, pattern: string): boolean {
   return re.test(haystack);
 }
 
+/**
+ * Internal BofA/bank-to-bank transfers & own-card payoffs that are ALWAYS neutral transfers.
+ * Note: Outgoing Chase payments from BofA Checking are intentionally NOT forced into transfers
+ * unless Chase Card statements are imported (controlled via `options.hasExternalCardInstitutions`).
+ */
+export const INTERNAL_TRANSFER_RE =
+  /\b(online banking transfer (to|from) (sav|chk)|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|wire transfer|self transfer|ba electronic payment)\b/i;
+
 export const CARD_BILL_PAYOFF_RE =
-  /\b(credit crd epay|chase card serv|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|robinhood.*(gold\s*)?card|rh\s*(gold\s*)?card|robinhood\s*credit|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay|credit card bill payment|card payment|payment thank you|autopay payment|online payment.*thank you|ba electronic payment)\b/i;
+  /\b(robinhood\s*(gold\s*)?card|rh\s*(gold\s*)?card|robinhood\s*credit|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|payment thank you|autopay payment|online payment.*thank you|credit card bill payment|card payment|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay)\b/i;
+
+export const CHASE_CARD_PAYMENT_RE = /\b(chase credit crd epay|chase card serv)\b/i;
 
 export const INVESTMENT_CONTRIBUTION_RE =
-  /\b(rh\s*brokerag|robinhood\s*(securities|funds|markets|app)?|fidelity\s*(brokerage|investments|inv)?|vanguard|charles\s*schwab|schwab\s*brokerage|zerodha|groww|coinbase|interactive\s*brokers|wealthfront|betterment)\b/i;
+  /\b(rh\s*brokerag|robinhood\s*(securities|funds|markets|app|\.com)|fidelity\s*(brokerage|investments|inv)?|vanguard|charles\s*schwab|schwab\s*brokerage|zerodha|groww|coinbase|interactive\s*brokers|wealthfront|betterment)\b/i;
 
 export const EARNINGS_SIGNAL_RE =
-  /\b(des:payroll|payroll|direct deposit|salary|paycheck|des:expense|reimburse|dividend|interest earned|bonus|stipend|freelance|irs treas|tax ref)\b/i;
+  /\b(des:payroll|payroll|direct deposit|salary|paycheck|des:expensify|expensify|des:expense|reimburse|dividend|interest earned|bonus|stipend|freelance|irs treas|tax ref)\b/i;
+
+export const ATM_WITHDRAWAL_RE = /\b(bkofamerica atm|atm\s+\d{2}\/\d{2}|withdrwl|atm withdrawal)\b/i;
 
 export function classifyMerchant(
   merchant: string,
   note = '',
   customRules: MerchantRule[] = [],
   direction: 'debit' | 'credit' = 'debit',
+  opts: { treatChasePaymentsAsTransfer?: boolean } = {},
 ): { bucketId: string; isSubscription: boolean } {
   const haystack = `${merchant} ${note}`.toLowerCase().trim();
 
@@ -47,27 +56,53 @@ export function classifyMerchant(
     }
   }
 
-  // 2. Credit card payoffs (including Robinhood Gold Card payments) & internal transfers stay neutral transfers
+  // 2. Internal bank-to-bank transfers (e.g., CHK 7825 <-> SAV 7854) and known card payoffs (e.g., ACCT# 1753, Robinhood Card)
+  if (INTERNAL_TRANSFER_RE.test(haystack) || CARD_BILL_PAYOFF_RE.test(haystack)) {
+    return { bucketId: 'transfers', isSubscription: false };
+  }
+
+  // 2b. Chase payments from checking: treated as outgoing spend until Chase card statements are tracked,
+  //     or as neutral transfers once Chase card statements exist in the vault.
+  if (CHASE_CARD_PAYMENT_RE.test(haystack)) {
+    return {
+      bucketId: opts.treatChasePaymentsAsTransfer ? 'transfers' : 'other',
+      isSubscription: false,
+    };
+  }
+
+  // 3. ATM cash withdrawals (checked BEFORE merchant dictionary so "ATM QUINCY CVS STORE" doesn't match CVS Health!)
+  if (ATM_WITHDRAWAL_RE.test(haystack)) {
+    return { bucketId: 'other', isSubscription: false };
+  }
+
+  // 4. Zelle P2P: outgoing Zelle is real cash going out; incoming Zelle is repayment/inflow
+  if (/\bzelle payment to\b/i.test(haystack)) {
+    return { bucketId: 'other', isSubscription: false };
+  }
+  if (/\bzelle payment from\b/i.test(haystack)) {
+    return { bucketId: 'income-other', isSubscription: false };
+  }
+
+  // 5. Brokerage / investment contributions (Robinhood Brokerage, Fidelity, Vanguard, Zerodha, etc.)
+  if (direction === 'debit' && INVESTMENT_CONTRIBUTION_RE.test(haystack)) {
+    return { bucketId: 'investments', isSubscription: false };
+  }
+  // Brokerage return-of-capital withdrawal back to checking -> neutral transfer (unless dividend/interest)
   if (
-    CARD_BILL_PAYOFF_RE.test(haystack) ||
-    /\b(zelle payment|online banking transfer|wire transfer|self transfer)\b/i.test(haystack)
+    direction === 'credit' &&
+    INVESTMENT_CONTRIBUTION_RE.test(haystack) &&
+    !/\b(dividend|interest)\b/i.test(haystack)
   ) {
     return { bucketId: 'transfers', isSubscription: false };
   }
 
-  // 3. Brokerage / investment contributions (Robinhood Brokerage, Fidelity, Vanguard, Zerodha, etc.)
-  // Checked AFTER card payoffs so "Robinhood Card Payment" -> transfers, while "Rh Brokerag" -> investments!
-  if (direction === 'debit' && INVESTMENT_CONTRIBUTION_RE.test(haystack)) {
-    return { bucketId: 'investments', isSubscription: false };
-  }
-
-  // 4. Genuine earnings (Payroll, Salary, Direct Deposit, Tax Refund, Reimbursements)
+  // 6. Genuine earnings (Payroll, Expensify reimbursement, Tax Refund, Interest Earned, Dividends)
   if (direction === 'credit' && EARNINGS_SIGNAL_RE.test(haystack)) {
     const isSalary = /\b(payroll|salary|paycheck|direct deposit)\b/i.test(haystack);
     return { bucketId: isSalary ? 'income-salary' : 'income-other', isSubscription: false };
   }
 
-  // 4. Built-in merchant dictionary (word-boundary safe)
+  // 7. Built-in merchant dictionary (word-boundary safe)
   for (const rule of DEFAULT_MERCHANT_RULES) {
     if (!rule.pattern) continue;
     if (matchesRulePattern(haystack, rule.pattern)) {
@@ -78,7 +113,7 @@ export function classifyMerchant(
     }
   }
 
-  // 4. Fallback semantic heuristics (word-boundary safe, mapped to clean subcategories)
+  // 8. Fallback semantic heuristics
   if (/\b(autopay|mandate|recurring|subscription|membership|renewal)\b/i.test(haystack)) {
     return { bucketId: 'subscriptions', isSubscription: true };
   }
@@ -98,7 +133,7 @@ export function classifyMerchant(
   if (/\b(grocery|supermarket|grocer|produce|organic market|fresh market|mart)\b/i.test(haystack)) {
     return { bucketId: 'groceries', isSubscription: false };
   }
-  if (/\b(cinema|theater|theatre|movie|concert|museum|tickets|bowling|arcade)\b/i.test(haystack)) {
+  if (/\b(cinema|theater|theatre|movie|concert|museum|tickets|bowling|arcade|stateparks)\b/i.test(haystack)) {
     return { bucketId: 'entertainment', isSubscription: false };
   }
   if (/\b(fuel|petrol|diesel|gas station|parking|toll|metro|transit|cab|taxi|rideshare)\b/i.test(haystack)) {
@@ -107,16 +142,16 @@ export function classifyMerchant(
   if (/\b(airline|airways|flight|hotel|resort|motel|lodging)\b/i.test(haystack)) {
     return { bucketId: 'travel', isSubscription: false };
   }
-  if (/\b(rent|mortgage|lease|apartment|hoa)\b/i.test(haystack)) {
+  if (/\b(rent|apartment|hoa|lease)\b/i.test(haystack)) {
     return { bucketId: 'housing', isSubscription: false };
   }
-  if (/\b(electric|water bill|broadband|fiber|wifi|internet|mobile recharge|postpaid|utility|wireless)\b/i.test(haystack)) {
+  if (/\b(electric|water bill|broadband|fiber|wifi|internet|mobile recharge|postpaid|utility|wireless|municipal)\b/i.test(haystack)) {
     return { bucketId: 'utilities', isSubscription: false };
   }
   if (/\b(pharmacy|hospital|clinic|dental|dentist|doctor|medical|optometry|health)\b/i.test(haystack)) {
     return { bucketId: 'health', isSubscription: false };
   }
-  if (/\b(neft|imps|rtgs|transfer to|internal transfer|atm withdrawal)\b/i.test(haystack)) {
+  if (/\b(neft|imps|rtgs|transfer to|internal transfer)\b/i.test(haystack)) {
     return { bucketId: 'transfers', isSubscription: false };
   }
 
@@ -133,12 +168,14 @@ export function buildImportHash(
   currency: string,
   merchant: string,
   direction: 'debit' | 'credit' = 'debit',
+  occurrence = 1,
 ): string {
   const normMerchant = merchant
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '')
     .slice(0, 28);
-  return `${date}|${direction}|${amount.toFixed(2)}|${currency}|${normMerchant}`;
+  const base = `${date}|${direction}|${amount.toFixed(2)}|${currency}|${normMerchant}`;
+  return occurrence > 1 ? `${base}#${occurrence}` : base;
 }
 
 export function cleanMerchantName(raw: string): string {
@@ -146,16 +183,15 @@ export function cleanMerchantName(raw: string): string {
     .replace(/\s+/g, ' ')
     // Strip Indian UPI / NEFT / IMPS prefixes
     .replace(/^(UPI\/DR\/\d+\/|UPI\/CR\/\d+\/|UPI-|TO TRANSFER-UPI\/DR\/\d+\/|BY TRANSFER-)/i, '')
-    .replace(/^(POS\s+\d+\s+|ATM\s+|NEFT\*[^*]+\*|IMPS\/\d+\/|ACH\s+(DEBIT|CREDIT)\s+)/i, '')
-    // Strip US BofA / Chase debit & card processor prefixes (CHECKCARD, SQ *, TST*, DD *, APLPAY, PAYPAL *)
+    .replace(/^(POS\s+\d+\s+|NEFT\*[^*]+\*|IMPS\/\d+\/|ACH\s+(DEBIT|CREDIT)\s+)/i, '')
+    // Strip US BofA / Chase debit & card processor prefixes
     .replace(/^(CHECKCARD\s+\d{4}\s+|PURCHASE\s+\d{4}\s+|RECURRING\s+PAYMENT\s+AUTHORIZED\s+ON\s+\d{2}\/\d{2}\s+)/i, '')
     .replace(/^(SQ\s*\*|TST\s*\*|DD\s*\*|SP\s+|APLPAY\s+|APPLE PAY\s+|PAYPAL\s*\*|CKE\*|IC\*)\s*/i, '')
-    // Strip bank IFSC / UPI handles / long confirmation IDs
+    // Strip bank IFSC / UPI handles / long confirmation & ACH IDs
     .replace(/\b(SBIN\d+|ICIC\d+|HDFC\d+|UTIB\d+|YESB\d+|OKICICI|OKAXIS|OKHDFCBANK|OKSBI|YBL|IBL|AXL)\b/gi, '')
     .replace(/@[a-z0-9._-]+/gi, '')
-    .replace(/\b(CONF#|CONFIRMATION#|ID:|INDN:|CO ID:|PPD|WEB|CCD)\s*[A-Z0-9\-]+/gi, '')
+    .replace(/\b(CONF#|CONFIRMATION#|ID:|INDN:|CO ID:|PMT INFO:)[\s\S]*$/i, '')
     .replace(/\b\d{7,}\b/g, '')
-    // Strip trailing US state + card suffix noise like "MA  1234" or "CA 94105"
     .replace(/\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?$/i, '')
     .replace(/^[\/\-:*#.\s]+|[\/\-:*#.\s]+$/g, '')
     .trim();

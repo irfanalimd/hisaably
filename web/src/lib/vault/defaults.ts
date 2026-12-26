@@ -37,6 +37,8 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'salary', bucketId: 'income-salary' },
   { pattern: 'paycheck', bucketId: 'income-salary' },
   { pattern: 'des:payroll', bucketId: 'income-salary' },
+  { pattern: 'des:expensify', bucketId: 'income-other' },
+  { pattern: 'expensify', bucketId: 'income-other' },
   { pattern: 'des:expense', bucketId: 'income-other' },
   { pattern: 'irs treas', bucketId: 'income-other' },
   { pattern: 'tax ref', bucketId: 'income-other' },
@@ -44,7 +46,9 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'interest earned', bucketId: 'income-other' },
 
   // Brokerage / Investment App Contributions (distinct from Credit Card Bill Payoffs)
+  { pattern: 'rh brokerage', bucketId: 'investments' },
   { pattern: 'rh brokerag', bucketId: 'investments' },
+  { pattern: 'robinhood.com', bucketId: 'investments' },
   { pattern: 'robinhood', bucketId: 'investments' },
   { pattern: 'fidelity', bucketId: 'investments' },
   { pattern: 'vanguard', bucketId: 'investments' },
@@ -53,25 +57,16 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'zerodha', bucketId: 'investments' },
   { pattern: 'groww', bucketId: 'investments' },
 
-  // Transfers, P2P & Credit Card Bill Payoffs (excluded from spend & earnings)
-  { pattern: 'zelle', bucketId: 'transfers' },
-  { pattern: 'venmo', bucketId: 'transfers' },
-  { pattern: 'cash app', bucketId: 'transfers' },
+  // Internal Bank Transfers & Known Card Payoffs
+  { pattern: 'online banking transfer', bucketId: 'transfers' },
+  { pattern: 'online scheduled payment to acct#', bucketId: 'transfers' },
+  { pattern: 'online/mobile recurring from sav', bucketId: 'transfers' },
+  { pattern: 'payment from chk', bucketId: 'transfers' },
+  { pattern: 'payment thank you', bucketId: 'transfers' },
   { pattern: 'remitly', bucketId: 'transfers' },
   { pattern: 'wise transfer', bucketId: 'transfers' },
   { pattern: 'xoom', bucketId: 'transfers' },
-  { pattern: 'credit crd epay', bucketId: 'transfers' },
-  { pattern: 'chase card serv', bucketId: 'transfers' },
-  { pattern: 'amex epayment', bucketId: 'transfers' },
-  { pattern: 'citi autopay', bucketId: 'transfers' },
-  { pattern: 'capital one mobile pmt', bucketId: 'transfers' },
-  { pattern: 'discover e-payment', bucketId: 'transfers' },
-  { pattern: 'applecard gsbank', bucketId: 'transfers' },
-  { pattern: 'cred.club', bucketId: 'transfers' },
-  { pattern: 'cred club', bucketId: 'transfers' },
   { pattern: 'card bill payment', bucketId: 'transfers' },
-  { pattern: 'payment thank you', bucketId: 'transfers' },
-  { pattern: 'online banking transfer', bucketId: 'transfers' },
 
   // Food -> Delivery
   { pattern: 'swiggy', bucketId: 'food-delivery' },
@@ -223,6 +218,8 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'xbox', bucketId: 'entertainment' },
   { pattern: 'topgolf', bucketId: 'entertainment' },
   { pattern: 'bowling', bucketId: 'entertainment' },
+  { pattern: 'stateparks', bucketId: 'entertainment' },
+  { pattern: 'nhstateparks', bucketId: 'entertainment' },
 
   // Groceries
   { pattern: 'trader joe', bucketId: 'groceries' },
@@ -307,6 +304,7 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'irctc', bucketId: 'travel' },
 
   // Loans & Monthly EMIs (Auto, Mortgage, Student, Personal)
+  { pattern: 'honda pmt', bucketId: 'loans-auto' },
   { pattern: 'honda finance', bucketId: 'loans-auto' },
   { pattern: 'american honda', bucketId: 'loans-auto' },
   { pattern: 'honda fin', bucketId: 'loans-auto' },
@@ -337,7 +335,9 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'residential', bucketId: 'housing' },
   { pattern: 'nobroker', bucketId: 'housing' },
 
-  // Utilities
+  // Utilities & Municipal Taxes
+  { pattern: 'kelley & ryan', bucketId: 'utilities' },
+  { pattern: 'des:municipal', bucketId: 'utilities' },
   { pattern: 'comcast', bucketId: 'utilities' },
   { pattern: 'xfinity', bucketId: 'utilities' },
   { pattern: 'verizon', bucketId: 'utilities' },
@@ -372,6 +372,8 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
 
   // Shopping
   { pattern: 'amzn mktp', bucketId: 'shopping' },
+  { pattern: 'amazon mktpl', bucketId: 'shopping' },
+  { pattern: 'amazon reta', bucketId: 'shopping' },
   { pattern: 'amazon.com', bucketId: 'shopping' },
   { pattern: 'amazon', bucketId: 'shopping' },
   { pattern: 'flipkart', bucketId: 'shopping' },
@@ -399,7 +401,7 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
 
 export function createEmptyVault(): VaultData {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     updatedAt: new Date().toISOString(),
     preferences: {
       displayCurrency: 'INR',
@@ -411,6 +413,7 @@ export function createEmptyVault(): VaultData {
       openaiModel: 'gpt-4o-mini',
       preferServerOcrForLargeFiles: true,
     },
+    accounts: [],
     buckets: structuredClone(DEFAULT_BUCKETS),
     transactions: [],
     subscriptions: [],

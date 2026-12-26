@@ -11,6 +11,35 @@ export type AssetClass =
   | 'cash'
   | 'other';
 
+export type AccountType =
+  | 'checking'
+  | 'savings'
+  | 'credit_card'
+  | 'loan'
+  | 'brokerage'
+  | 'wallet';
+
+export interface Account {
+  id: string;
+  name: string;
+  institution: string;
+  type: AccountType;
+  last4?: string;
+  currency: Currency;
+  color: string;
+  currentBalance?: number;
+  balanceAsOf?: string; // YYYY-MM-DD
+  creditLimit?: number;
+  apr?: number;
+  statementCloseDay?: number; // 1..28
+  monthlyPayment?: number;
+  originalPrincipal?: number;
+  aliases?: string[];
+  includeInNetWorth?: boolean;
+  archived?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
 export interface Bucket {
   id: string;
   name: string;
@@ -31,11 +60,12 @@ export interface Transaction {
   direction: 'debit' | 'credit';
   bucketId: string; // Authoritative primary Category or Subcategory (used exclusively in charts)
   extraBucketIds?: string[]; // Optional cross-category tags (shown in filters, never double-counted in charts)
-  source: string; // e.g., "GPay", "Apple Pay", "SBI PDF", "Chase PDF", "Manual"
+  source: string; // e.g., "BofA Checking PDF", "BofA Card PDF", "GPay", "Manual"
+  accountId?: string; // First-class FK to Account.id
   account?: string;
   note?: string;
   isSubscription?: boolean;
-  importedHash?: string; // for duplicate detection
+  importedHash?: string; // occurrence-aware deterministic hash for duplicate prevention
   createdAt: string;
 }
 
@@ -104,9 +134,10 @@ export interface UserPreferences {
 }
 
 export interface VaultData {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   updatedAt: string;
   preferences: UserPreferences;
+  accounts: Account[];
   buckets: Bucket[];
   transactions: Transaction[];
   subscriptions: SubscriptionItem[];
