@@ -127,11 +127,14 @@ Hisably exposes a typed `HisablyModule` registry on the frontend (`src/lib/modul
 - [x] Automated **Nightly Encrypted GitHub Backup** (`03:00 UTC` daily → `backups/nightly/YYYY-MM-DD/<userId>.enc.json` + live `vaults/<userId>.enc.json`) with bundled zero-knowledge `keyEnvelope` and self-service **Recovery-Key Restore** + `.enc.json` download for every user
 - [x] Seamless browser-refresh vault persistence via non-extractable Web Crypto `CryptoKey` in IndexedDB (wiped immediately on Lock / Sign Out)
 
+### Implemented (v0.3 Monarch / Treasury Elevation — PR #18–#20)
+- [x] **Monarch-Grade Cashflow & Budget Pacing (PR #18):** Single-bar Income Flow ribbon (`Fixed` + `Variable` + `Invested` + `Saved`), period-over-period delta badges, Top Merchants breakdown (net of refunds), inline monthly budget targets with today's-date pace markers & `BudgetPacingModal`, and Smart Insights action strip
+- [x] **Ledger Inspector, Atomic Splits, Auto-Rules & Bill Calendar (PR #19):** Slide-over `TransactionDrawer` for full inline editing, 1-click "Always categorize" merchant rules, atomic multi-leg transaction splitting (deduplication-preserving), `MerchantRulesDrawer` with live match counts & batch apply, CSV ledger export, and monthly Recurring Bill Calendar in Subscriptions
+- [x] **Design System Polish, Keyboard Mastery & Account/Loan Tools (PR #20):** Refined Light/Dark surface elevation, crisp `:focus-visible` rings, smooth `160ms` modal/drawer transitions, instant Light ↔ Dark toggle in sidebar & mobile header, global keyboard shortcuts (`⌘K`, `N`, `I`, `1`–`6`, `?`, `Esc`) + `ShortcutsModal`, `AccountEditModal` with account editing, archiving, deletion & transaction-preserving account merging, Wealth Composition Bar, pure `calculateLoanAmortization` Loan/Car EMI payoff tracker, and 0-warning Svelte 5 runes compliance
+
 ### Planned / Future Modules
 - [ ] Shared household / split expenses vault (per-group shared key)
 - [ ] Apple Shortcuts quick-capture integration for iOS screenshots
-- [ ] Recurring budget targets & pacing alerts
-- [ ] CSV/OFX export & encrypted backup download
 - [ ] Custom user-defined modules / life-hub widgets (notes, documents, goals)
 
 ### Removed / Deferred

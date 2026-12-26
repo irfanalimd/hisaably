@@ -48,6 +48,17 @@
     return counts;
   });
 
+  const rootRows = $derived(
+    roots.map((root) => ({
+      root,
+      count: countByBucket.get(root.id) ?? 0,
+      subs: (subsByParent.get(root.id) ?? []).map((sub) => ({
+        sub,
+        count: countByBucket.get(sub.id) ?? 0,
+      })),
+    })),
+  );
+
   function createBucket(e: SubmitEvent) {
     e.preventDefault();
     if (!newName.trim()) return;
@@ -95,7 +106,7 @@
 </script>
 
 {#if open}
-  <div class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex justify-end" role="dialog" aria-modal="true">
+  <div class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex justify-end animate-backdrop" role="dialog" aria-modal="true">
     <button
       type="button"
       class="flex-1 cursor-default"
@@ -103,7 +114,7 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="surface w-full max-w-lg h-dvh flex flex-col shadow-2xl">
+    <div class="surface hairline-l animate-drawer w-full max-w-lg h-dvh flex flex-col">
       <div class="px-5 py-4 hairline-b flex items-center justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold tracking-tight">Categories & Subcategories</h2>
@@ -186,15 +197,13 @@
 
       <!-- Tree List -->
       <div class="flex-1 overflow-y-auto divide-y divide-[var(--border)]">
-        {#each roots as root (root.id)}
-          {@const subs = subsByParent.get(root.id) ?? []}
-          {@const rootCount = countByBucket.get(root.id) ?? 0}
+        {#each rootRows as row (row.root.id)}
           <div class="px-5 py-3.5 space-y-2">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2.5 min-w-0">
-                <span class="w-3 h-3 rounded-full shrink-0" style={`background:${root.color}`}></span>
-                <span class="text-sm font-semibold truncate">{root.name}</span>
-                <span class="text-[11px] text-[var(--text-faint)] tabular">{rootCount}</span>
+                <span class="w-3 h-3 rounded-full shrink-0" style={`background:${row.root.color}`}></span>
+                <span class="text-sm font-semibold truncate">{row.root.name}</span>
+                <span class="text-[11px] text-[var(--text-faint)] tabular">{row.count}</span>
               </div>
 
               <div class="flex items-center gap-1.5 shrink-0">
@@ -204,14 +213,14 @@
                   title="Planned monthly target"
                   placeholder="Target"
                   class="input-clean w-20 py-1 px-2 text-[11px] text-right tabular"
-                  value={root.monthlyBudget ?? ''}
-                  onchange={(e) => updateBudget(root.id, e.currentTarget.value)}
+                  value={row.root.monthlyBudget ?? ''}
+                  onchange={(e) => updateBudget(row.root.id, e.currentTarget.value)}
                 />
                 <button
                   type="button"
                   class="btn-ghost px-2 py-1 text-[11px]"
                   title="Add subcategory"
-                  onclick={() => startAddSub(root.id)}
+                  onclick={() => startAddSub(row.root.id)}
                 >
                   + Sub
                 </button>
@@ -220,18 +229,18 @@
                   class="btn-ghost p-1"
                   title="Move all expenses out of this category"
                   onclick={() => {
-                    movingFromId = movingFromId === root.id ? null : root.id;
-                    moveTargetId = root.id === 'other' ? 'food' : 'other';
+                    movingFromId = movingFromId === row.root.id ? null : row.root.id;
+                    moveTargetId = row.root.id === 'other' ? 'food' : 'other';
                   }}
                 >
                   <ArrowRightLeft class="w-3.5 h-3.5" />
                 </button>
-                {#if root.id !== 'other' && root.id !== 'transfers'}
+                {#if row.root.id !== 'other' && row.root.id !== 'transfers'}
                   <button
                     type="button"
                     class="btn-ghost p-1 hover:text-[var(--danger)]"
                     title="Delete category (moves expenses to Other)"
-                    onclick={() => vaultStore.deleteBucket(root.id, 'other')}
+                    onclick={() => vaultStore.deleteBucket(row.root.id, 'other')}
                   >
                     <Trash2 class="w-3.5 h-3.5" />
                   </button>
@@ -239,34 +248,33 @@
               </div>
             </div>
 
-            {#if movingFromId === root.id}
+            {#if movingFromId === row.root.id}
               <div class="surface-subtle rounded-xl p-2.5 flex items-center gap-2 text-xs">
                 <span class="text-[var(--text-muted)] shrink-0">Move all to</span>
                 <select class="input-clean flex-1 py-1 text-xs" bind:value={moveTargetId}>
-                  {#each vaultStore.vault.buckets.filter((b) => b.id !== root.id) as opt}
+                  {#each vaultStore.vault.buckets.filter((b) => b.id !== row.root.id) as opt}
                     <option value={opt.id}>
                       {opt.parentId ? `↳ ${opt.name}` : opt.name}
                     </option>
                   {/each}
                 </select>
-                <button type="button" class="btn-primary px-3 py-1 text-xs" onclick={() => executeMoveAll(root.id)}>
+                <button type="button" class="btn-primary px-3 py-1 text-xs" onclick={() => executeMoveAll(row.root.id)}>
                   Move
                 </button>
               </div>
             {/if}
 
             <!-- Nested Subcategories -->
-            {#if subs.length > 0}
+            {#if row.subs.length > 0}
               <div class="pl-5 space-y-1.5 pt-1">
-                {#each subs as sub (sub.id)}
-                  {@const subCount = countByBucket.get(sub.id) ?? 0}
+                {#each row.subs as subRow (subRow.sub.id)}
                   <div class="space-y-1.5">
                     <div class="flex items-center justify-between gap-2 text-xs">
                       <div class="flex items-center gap-2 min-w-0">
                         <CornerDownRight class="w-3 h-3 text-[var(--text-faint)] shrink-0" />
-                        <span class="w-2 h-2 rounded-full shrink-0" style={`background:${sub.color}`}></span>
-                        <span class="font-medium truncate">{sub.name}</span>
-                        <span class="text-[11px] text-[var(--text-faint)] tabular">{subCount}</span>
+                        <span class="w-2 h-2 rounded-full shrink-0" style={`background:${subRow.sub.color}`}></span>
+                        <span class="font-medium truncate">{subRow.sub.name}</span>
+                        <span class="text-[11px] text-[var(--text-faint)] tabular">{subRow.count}</span>
                       </div>
                       <div class="flex items-center gap-1">
                         <button
@@ -274,8 +282,8 @@
                           class="btn-ghost p-1"
                           title="Move all expenses in this subcategory"
                           onclick={() => {
-                            movingFromId = movingFromId === sub.id ? null : sub.id;
-                            moveTargetId = root.id;
+                            movingFromId = movingFromId === subRow.sub.id ? null : subRow.sub.id;
+                            moveTargetId = row.root.id;
                           }}
                         >
                           <ArrowRightLeft class="w-3 h-3" />
@@ -284,24 +292,24 @@
                           type="button"
                           class="btn-ghost p-1 hover:text-[var(--danger)]"
                           title="Delete subcategory (rolls expenses to parent)"
-                          onclick={() => vaultStore.deleteBucket(sub.id, root.id)}
+                          onclick={() => vaultStore.deleteBucket(subRow.sub.id, row.root.id)}
                         >
                           <Trash2 class="w-3 h-3" />
                         </button>
                       </div>
                     </div>
 
-                    {#if movingFromId === sub.id}
+                    {#if movingFromId === subRow.sub.id}
                       <div class="surface-subtle rounded-xl p-2 flex items-center gap-2 text-xs ml-4">
                         <span class="text-[var(--text-muted)] shrink-0">Move to</span>
                         <select class="input-clean flex-1 py-1 text-xs" bind:value={moveTargetId}>
-                          {#each vaultStore.vault.buckets.filter((b) => b.id !== sub.id) as opt}
+                          {#each vaultStore.vault.buckets.filter((b) => b.id !== subRow.sub.id) as opt}
                             <option value={opt.id}>
                               {opt.parentId ? `↳ ${opt.name}` : opt.name}
                             </option>
                           {/each}
                         </select>
-                        <button type="button" class="btn-primary px-3 py-1 text-xs" onclick={() => executeMoveAll(sub.id)}>
+                        <button type="button" class="btn-primary px-3 py-1 text-xs" onclick={() => executeMoveAll(subRow.sub.id)}>
                           Move
                         </button>
                       </div>

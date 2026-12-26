@@ -285,7 +285,7 @@
 
 {#if open && tx}
   <div
-    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex justify-end"
+    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex justify-end animate-backdrop"
     role="dialog"
     aria-modal="true"
     aria-label="Transaction inspector"
@@ -297,7 +297,7 @@
       onclick={closeDrawer}
     ></button>
 
-    <div class="surface w-full max-w-lg h-dvh flex flex-col shadow-2xl">
+    <div class="surface hairline-l animate-drawer w-full max-w-lg h-dvh flex flex-col">
       <!-- Header -->
       <div class="px-5 py-4 hairline-b space-y-3">
         <div class="flex items-start justify-between gap-3">

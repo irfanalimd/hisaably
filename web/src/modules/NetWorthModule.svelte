@@ -1,13 +1,18 @@
 <script lang="ts">
-  import { ArrowUpRight, Plus, Trash2 } from 'lucide-svelte';
+  import { ArrowUpRight, Car, Pencil, Plus, Trash2 } from 'lucide-svelte';
+  import AccountEditModal from '../components/AccountEditModal.svelte';
   import InteractiveChart, { type ChartPoint } from '../components/InteractiveChart.svelte';
-  import type { Account, Currency, NetWorthAccount } from '../lib/types';
+  import type { Account, AccountType, Currency, NetWorthAccount } from '../lib/types';
   import {
     buildInstitutionEcosystem,
+    calculateLoanAmortization,
     convertCurrency,
     formatMoney,
+    parseISODate,
     resolveDateRange,
     summarizeNetWorth,
+    summarizeWealthComposition,
+    type LoanAmortizationResult,
   } from '../lib/vault/analytics';
   import { vaultStore } from '../lib/vault/store.svelte';
 
@@ -15,6 +20,15 @@
   const currency = $derived(prefs.displayCurrency);
   const summary = $derived(
     summarizeNetWorth(
+      vaultStore.vault.netWorthAccounts,
+      vaultStore.vault.holdings,
+      prefs,
+      vaultStore.vault.accounts,
+    ),
+  );
+
+  const composition = $derived(
+    summarizeWealthComposition(
       vaultStore.vault.netWorthAccounts,
       vaultStore.vault.holdings,
       prefs,
@@ -34,6 +48,53 @@
       prefs,
     ),
   );
+
+  interface AccountRowView {
+    acc: Account;
+    isCard: boolean;
+    isLoan: boolean;
+    util: number | null;
+    loan: LoanAmortizationResult | null;
+    payoffLabel: string;
+  }
+
+  const ecosystemViews = $derived.by(() => {
+    const now = new Date();
+    return ecosystem.map((inst) => {
+      const rows: AccountRowView[] = inst.accounts.map((acc) => {
+        const isCard = acc.type === 'credit_card';
+        const isLoan = acc.type === 'loan';
+        const util =
+          isCard && acc.creditLimit && typeof acc.currentBalance === 'number'
+            ? Math.min(100, (acc.currentBalance / acc.creditLimit) * 100)
+            : null;
+        const loan =
+          isLoan &&
+          typeof acc.currentBalance === 'number' &&
+          acc.currentBalance > 0 &&
+          typeof acc.monthlyPayment === 'number' &&
+          acc.monthlyPayment > 0
+            ? calculateLoanAmortization(
+                acc.currentBalance,
+                acc.apr ?? 0,
+                acc.monthlyPayment,
+                now,
+                acc.originalPrincipal,
+              )
+            : null;
+        const payoffLabel =
+          loan && loan.payoffDate
+            ? parseISODate(loan.payoffDate).toLocaleDateString('en-US', {
+                month: 'short',
+                year: 'numeric',
+              })
+            : '';
+        return { acc, isCard, isLoan, util, loan, payoffLabel };
+      });
+      const hasLoan = inst.accounts.some((a) => a.type === 'loan');
+      return { inst, rows, hasLoan };
+    });
+  });
 
   function viewAccountActivity(accId: string) {
     vaultStore.selectedAccountId = accId;
@@ -58,6 +119,23 @@
   let balance = $state('');
   let accCurrency = $state<Currency>('INR');
   let institution = $state('');
+
+  // Account editor / creator modal state
+  let accountModalOpen = $state(false);
+  let editingAccount = $state<Account | null>(null);
+  let accountModalPreset = $state<AccountType>('checking');
+
+  function openAccountEditor(acc: Account) {
+    editingAccount = acc;
+    accountModalPreset = acc.type;
+    accountModalOpen = true;
+  }
+
+  function openLoanCreator() {
+    editingAccount = null;
+    accountModalPreset = 'loan';
+    accountModalOpen = true;
+  }
 
   const chartPoints = $derived.by<ChartPoint[]>(() => {
     const hist = vaultStore.vault.netWorthHistory;
@@ -123,14 +201,24 @@
         </div>
       </div>
 
-      <button
-        type="button"
-        class="btn-primary px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
-        onclick={() => (showForm = !showForm)}
-      >
-        <Plus class="w-3.5 h-3.5" />
-        Add Account
-      </button>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="btn-ghost surface px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
+          onclick={openLoanCreator}
+        >
+          <Car class="w-3.5 h-3.5 text-[#F59E0B]" />
+          + Add Loan / Car EMI
+        </button>
+        <button
+          type="button"
+          class="btn-primary px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
+          onclick={() => (showForm = !showForm)}
+        >
+          <Plus class="w-3.5 h-3.5" />
+          Add Account
+        </button>
+      </div>
     </div>
 
     <div class="mt-5">
@@ -141,6 +229,53 @@
         onHover={(p) => (hovered = p)}
       />
     </div>
+
+    <!-- Sleek Wealth Composition Bar -->
+    {#if composition.grossTotal > 0}
+      <div class="mt-5 surface rounded-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2 text-[11px]">
+          <span class="font-semibold tracking-tight text-[var(--text)]">Wealth Composition</span>
+          <span class="text-[var(--text-faint)] tabular">
+            {((composition.totalAssets / composition.grossTotal) * 100).toFixed(0)}% Assets
+            {#if composition.totalLiabilities > 0}
+              · {((composition.totalLiabilities / composition.grossTotal) * 100).toFixed(0)}% Liabilities
+            {/if}
+          </span>
+        </div>
+
+        <div class="h-2.5 w-full rounded-full overflow-hidden flex items-center gap-0.5 bg-[var(--bg-subtle)]">
+          {#each composition.assetSegments as seg (seg.id)}
+            <div
+              class="h-full first:rounded-l-full last:rounded-r-full transition-all"
+              style={`width:${Math.max(2, seg.share)}%; background:${seg.color}`}
+              title={`${seg.label}: ${formatMoney(seg.amount, currency)} (${seg.share.toFixed(1)}%)`}
+            ></div>
+          {/each}
+          {#if composition.assetSegments.length > 0 && composition.liabilitySegments.length > 0}
+            <div class="w-1 h-full bg-[var(--bg)] shrink-0"></div>
+          {/if}
+          {#each composition.liabilitySegments as seg (seg.id)}
+            <div
+              class="h-full first:rounded-l-full last:rounded-r-full transition-all"
+              style={`width:${Math.max(2, seg.share)}%; background:${seg.color}`}
+              title={`${seg.label}: -${formatMoney(seg.amount, currency)} (${seg.share.toFixed(1)}%)`}
+            ></div>
+          {/each}
+        </div>
+
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs tabular">
+          {#each composition.segments as seg (seg.id)}
+            <div class="inline-flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full shrink-0" style={`background:${seg.color}`}></span>
+              <span class="font-medium text-[var(--text)]">{seg.label}</span>
+              <span class="text-[var(--text-muted)]">
+                {seg.side === 'liability' ? '-' : ''}{formatMoney(seg.amount, currency)}
+              </span>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
   </section>
 
   {#if showForm}
@@ -189,13 +324,13 @@
   {/if}
 
   <!-- Institution Ecosystem Subsections (BofA · Chase · Robinhood) -->
-  {#if ecosystem.length > 0}
+  {#if ecosystemViews.length > 0}
     <section class="space-y-4">
       <div class="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 class="text-sm font-semibold tracking-tight">Your Financial Stack by Institution</h2>
           <p class="text-[11px] text-[var(--text-faint)] mt-0.5">
-            Checking & Savings add to Assets · Credit Cards count as Liabilities · Internal transfers across institutions are neutral
+            Checking & Savings add to Assets · Credit Cards & Loans count as Liabilities · Internal transfers across institutions are neutral
           </p>
         </div>
         <span class="text-[11px] text-[var(--text-faint)]">Auto-synced from PDFs & CSVs</span>
@@ -222,37 +357,37 @@
       </div>
 
       <div class="space-y-4">
-        {#each ecosystem as inst (inst.id)}
+        {#each ecosystemViews as group (group.inst.id)}
           <div class="surface rounded-2xl overflow-hidden">
             <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)] flex flex-wrap items-center justify-between gap-3">
               <div>
                 <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${inst.color}`}></span>
-                  <h3 class="text-sm font-semibold tracking-tight">{inst.institution}</h3>
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${group.inst.color}`}></span>
+                  <h3 class="text-sm font-semibold tracking-tight">{group.inst.institution}</h3>
                   <span class="text-[10px] font-medium px-2 py-0.5 rounded-full surface text-[var(--text-muted)]">
-                    {inst.accounts.length} {inst.accounts.length === 1 ? 'account' : 'accounts'}
+                    {group.inst.accounts.length} {group.inst.accounts.length === 1 ? 'account' : 'accounts'}
                   </span>
                 </div>
-                <p class="text-[11px] text-[var(--text-muted)] mt-0.5">{inst.roleSummary}</p>
+                <p class="text-[11px] text-[var(--text-muted)] mt-0.5">{group.inst.roleSummary}</p>
               </div>
 
               <div class="flex items-center gap-4 text-xs tabular">
-                {#if inst.cashAssets > 0}
+                {#if group.inst.cashAssets > 0}
                   <div class="text-right">
                     <div class="text-[10px] text-[var(--text-faint)]">Cash</div>
-                    <div class="font-semibold text-[var(--accent)]">{formatMoney(inst.cashAssets, currency)}</div>
+                    <div class="font-semibold text-[var(--accent)]">{formatMoney(group.inst.cashAssets, currency)}</div>
                   </div>
                 {/if}
-                {#if inst.cardLiabilities > 0}
+                {#if group.inst.cardLiabilities > 0}
                   <div class="text-right">
-                    <div class="text-[10px] text-[var(--text-faint)]">Card Owed</div>
-                    <div class="font-semibold text-[var(--danger)]">-{formatMoney(inst.cardLiabilities, currency)}</div>
+                    <div class="text-[10px] text-[var(--text-faint)]">{group.hasLoan ? 'Debt Owed' : 'Card Owed'}</div>
+                    <div class="font-semibold text-[var(--danger)]">-{formatMoney(group.inst.cardLiabilities, currency)}</div>
                   </div>
                 {/if}
                 <button
                   type="button"
                   class="btn-ghost px-2.5 py-1 text-[11px] inline-flex items-center gap-1 surface"
-                  onclick={() => viewAccountActivity(inst.id)}
+                  onclick={() => viewAccountActivity(group.inst.id)}
                 >
                   Activity
                   <ArrowUpRight class="w-3 h-3" />
@@ -261,61 +396,103 @@
             </div>
 
             <div class="divide-y divide-[var(--border)]">
-              {#each inst.accounts as acc (acc.id)}
-                {@const isCard = acc.type === 'credit_card'}
-                {@const util =
-                  isCard && acc.creditLimit && typeof acc.currentBalance === 'number'
-                    ? Math.min(100, (acc.currentBalance / acc.creditLimit) * 100)
-                    : null}
+              {#each group.rows as row (row.acc.id)}
                 <div class="px-4 py-3 space-y-2">
                   <div class="flex items-center justify-between gap-3">
                     <div class="min-w-0">
                       <div class="flex items-center gap-2">
-                        <span class="w-2 h-2 rounded-full shrink-0" style={`background:${acc.color}`}></span>
-                        <span class="text-sm font-medium truncate">{acc.name}</span>
+                        <span class="w-2 h-2 rounded-full shrink-0" style={`background:${row.acc.color}`}></span>
+                        <span class="text-sm font-medium truncate">{row.acc.name}</span>
                         <span class="text-[10px] px-1.5 py-0.5 rounded surface-subtle text-[var(--text-muted)] capitalize">
-                          {acc.type.replace('_', ' ')}
+                          {row.acc.type.replace('_', ' ')}
                         </span>
+                        {#if row.acc.includeInNetWorth === false}
+                          <span class="text-[10px] px-1.5 py-0.5 rounded surface-subtle text-[var(--text-faint)]">
+                            Excluded
+                          </span>
+                        {/if}
                       </div>
                       <div class="text-[11px] text-[var(--text-faint)] mt-0.5">
-                        {#if isCard}
+                        {#if row.isCard}
                           Liability · counts negatively toward net worth
-                          {#if acc.statementCloseDay} · Closes {acc.statementCloseDay}th{/if}
-                          {#if acc.creditLimit} · Limit {formatMoney(acc.creditLimit, acc.currency)}{/if}
+                          {#if row.acc.statementCloseDay} · Closes {row.acc.statementCloseDay}th{/if}
+                          {#if row.acc.creditLimit} · Limit {formatMoney(row.acc.creditLimit, row.acc.currency)}{/if}
+                        {:else if row.isLoan}
+                          Loan Liability · counts negatively toward net worth
+                          {#if typeof row.acc.apr === 'number'} · {row.acc.apr.toFixed(2)}% APR{/if}
+                          {#if row.acc.monthlyPayment} · {formatMoney(row.acc.monthlyPayment, row.acc.currency)}/mo{/if}
                         {:else}
                           Liquid Cash Asset · counts positively toward net worth
-                          {#if acc.balanceAsOf} · as of {acc.balanceAsOf}{/if}
+                          {#if row.acc.balanceAsOf} · as of {row.acc.balanceAsOf}{/if}
                         {/if}
                       </div>
                     </div>
-                    <div class="flex items-center gap-2 shrink-0">
+                    <div class="flex items-center gap-1.5 shrink-0">
                       <input
                         type="number"
                         step="0.01"
-                        placeholder={isCard ? 'Owed' : 'Balance'}
+                        placeholder={row.isCard || row.isLoan ? 'Owed' : 'Balance'}
                         class="input-clean w-24 py-1 px-2 text-xs text-right font-semibold tabular"
-                        value={acc.currentBalance ?? ''}
-                        onchange={(e) => updateAccountBalance(acc, e.currentTarget.value)}
+                        value={row.acc.currentBalance ?? ''}
+                        onchange={(e) => updateAccountBalance(row.acc, e.currentTarget.value)}
                       />
                       <button
                         type="button"
                         class="btn-ghost p-1.5"
+                        title="Edit account, loan terms, or merge"
+                        aria-label={`Edit ${row.acc.name}`}
+                        onclick={() => openAccountEditor(row.acc)}
+                      >
+                        <Pencil class="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-ghost p-1.5"
                         title="View transactions for this account"
-                        onclick={() => viewAccountActivity(acc.id)}
+                        aria-label={`View activity for ${row.acc.name}`}
+                        onclick={() => viewAccountActivity(row.acc.id)}
                       >
                         <ArrowUpRight class="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
-                  {#if util !== null}
+
+                  {#if row.util !== null}
                     <div class="flex items-center gap-2">
                       <div class="flex-1 h-1.5 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
                         <div
                           class="h-full rounded-full"
-                          style={`width:${Math.max(2, util)}%; background:${util > 30 ? 'var(--danger)' : 'var(--accent)'}`}
+                          style={`width:${Math.max(2, row.util)}%; background:${row.util > 30 ? 'var(--danger)' : 'var(--accent)'}`}
                         ></div>
                       </div>
-                      <span class="text-[10px] text-[var(--text-faint)] tabular">{util.toFixed(0)}% used</span>
+                      <span class="text-[10px] text-[var(--text-faint)] tabular">{row.util.toFixed(0)}% used</span>
+                    </div>
+                  {/if}
+
+                  {#if row.loan}
+                    <div class="space-y-1.5 pt-0.5">
+                      {#if row.loan.negativeAmortization}
+                        <div class="text-[11px] font-medium text-[var(--danger)]">
+                          Payment does not cover monthly interest at {row.acc.apr ?? 0}% APR
+                        </div>
+                      {:else}
+                        <div class="flex items-center gap-2">
+                          <div class="flex-1 h-1.5 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                            <div
+                              class="h-full rounded-full bg-[var(--accent)]"
+                              style={`width:${Math.max(3, row.loan.progressPct ?? Math.min(100, (1 / Math.max(1, row.loan.monthsRemaining)) * 100))}%`}
+                            ></div>
+                          </div>
+                          {#if row.loan.progressPct !== undefined}
+                            <span class="text-[10px] text-[var(--text-faint)] tabular shrink-0">
+                              {row.loan.progressPct.toFixed(0)}% paid
+                            </span>
+                          {/if}
+                        </div>
+                        <div class="text-[11px] text-[var(--text-muted)] tabular">
+                          Payoff in <strong class="text-[var(--text)]">{row.loan.monthsRemaining} mos</strong> ({row.payoffLabel}) · {formatMoney(row.loan.totalInterestRemaining, row.acc.currency)} interest left
+                        </div>
+                      {/if}
                     </div>
                   {/if}
                 </div>
@@ -429,3 +606,9 @@
     </div>
   </div>
 </div>
+
+<AccountEditModal
+  bind:open={accountModalOpen}
+  account={editingAccount}
+  presetType={accountModalPreset}
+/>

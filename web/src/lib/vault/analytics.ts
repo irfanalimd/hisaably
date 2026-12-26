@@ -867,6 +867,191 @@ export function summarizeNetWorth(
   };
 }
 
+export interface WealthCompositionSegment {
+  id: 'cash_banking' | 'investments' | 'other_assets' | 'credit_cards' | 'loans';
+  label: string;
+  side: 'asset' | 'liability';
+  amount: number;
+  share: number; // % of total gross volume (assets + liabilities)
+  color: string;
+}
+
+export interface WealthCompositionSummary {
+  segments: WealthCompositionSegment[];
+  assetSegments: WealthCompositionSegment[];
+  liabilitySegments: WealthCompositionSegment[];
+  totalAssets: number;
+  totalLiabilities: number;
+  grossTotal: number;
+}
+
+/**
+ * Strictly non-overlapping wealth composition across Assets
+ * (Cash & Banking, Investments, Other Assets) and Liabilities (Credit Cards, Loans).
+ */
+export function summarizeWealthComposition(
+  manualAccounts: NetWorthAccount[],
+  holdings: InvestmentHolding[],
+  prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+  linkedAccounts: Account[] = [],
+): WealthCompositionSummary {
+  let cashBanking = 0;
+  let investments = summarizePortfolio(holdings, prefs).marketValue;
+  let otherAssets = 0;
+  let creditCards = 0;
+  let loans = 0;
+
+  for (const a of manualAccounts) {
+    const val = Math.max(
+      0,
+      convertCurrency(a.balance, a.currency, prefs.displayCurrency, prefs.usdToInrRate),
+    );
+    if (a.kind === 'asset') {
+      if (a.category === 'cash' || a.category === 'bank') cashBanking += val;
+      else if (a.category === 'investment') investments += val;
+      else otherAssets += val;
+    } else {
+      if (a.category === 'credit_card') creditCards += val;
+      else loans += val;
+    }
+  }
+
+  for (const acc of linkedAccounts) {
+    if (acc.archived || acc.includeInNetWorth === false || typeof acc.currentBalance !== 'number') {
+      continue;
+    }
+    const val = Math.max(
+      0,
+      convertCurrency(acc.currentBalance, acc.currency, prefs.displayCurrency, prefs.usdToInrRate),
+    );
+    if (acc.type === 'credit_card') {
+      creditCards += val;
+    } else if (acc.type === 'loan') {
+      loans += val;
+    } else if (acc.type !== 'brokerage') {
+      cashBanking += val;
+    }
+  }
+
+  const totalAssets = cashBanking + investments + otherAssets;
+  const totalLiabilities = creditCards + loans;
+  const grossTotal = totalAssets + totalLiabilities;
+
+  const raw: Omit<WealthCompositionSegment, 'share'>[] = [
+    { id: 'cash_banking', label: 'Cash & Banking', side: 'asset', amount: cashBanking, color: '#10B981' },
+    { id: 'investments', label: 'Investments', side: 'asset', amount: investments, color: '#3B82F6' },
+    { id: 'other_assets', label: 'Other Assets', side: 'asset', amount: otherAssets, color: '#8B5CF6' },
+    { id: 'credit_cards', label: 'Credit Cards', side: 'liability', amount: creditCards, color: '#FF5000' },
+    { id: 'loans', label: 'Loans', side: 'liability', amount: loans, color: '#F59E0B' },
+  ];
+
+  const segments: WealthCompositionSegment[] = raw
+    .filter((s) => s.amount > 0)
+    .map((s) => ({
+      ...s,
+      share: grossTotal > 0 ? (s.amount / grossTotal) * 100 : 0,
+    }));
+
+  return {
+    segments,
+    assetSegments: segments.filter((s) => s.side === 'asset'),
+    liabilitySegments: segments.filter((s) => s.side === 'liability'),
+    totalAssets,
+    totalLiabilities,
+    grossTotal,
+  };
+}
+
+export interface LoanAmortizationResult {
+  monthsRemaining: number;
+  payoffDate: string; // YYYY-MM-DD (empty string when negativeAmortization)
+  totalInterestRemaining: number;
+  totalRemaining: number;
+  progressPct?: number;
+  negativeAmortization: boolean;
+}
+
+const MAX_AMORTIZATION_MONTHS = 600; // 50-year safety cap so simulation never loops infinitely
+
+/**
+ * Pure month-by-month loan amortization calculator.
+ * Handles 0% APR, standard amortizing loans, and high-APR negative amortization safely.
+ */
+export function calculateLoanAmortization(
+  balance: number,
+  aprPct: number,
+  monthlyPayment: number,
+  now: Date = new Date(),
+  originalPrincipal?: number,
+): LoanAmortizationResult {
+  const safeBalance = Number.isFinite(balance) && balance > 0 ? balance : 0;
+  const safeApr = Number.isFinite(aprPct) && aprPct > 0 ? aprPct : 0;
+  const safePayment = Number.isFinite(monthlyPayment) && monthlyPayment > 0 ? monthlyPayment : 0;
+  const hasOriginal =
+    typeof originalPrincipal === 'number' &&
+    Number.isFinite(originalPrincipal) &&
+    originalPrincipal > 0;
+
+  const progressPct = hasOriginal
+    ? Math.max(0, Math.min(100, ((originalPrincipal - safeBalance) / originalPrincipal) * 100))
+    : undefined;
+
+  if (safeBalance <= 0.005) {
+    return {
+      monthsRemaining: 0,
+      payoffDate: toISODate(now),
+      totalInterestRemaining: 0,
+      totalRemaining: 0,
+      progressPct: hasOriginal ? 100 : undefined,
+      negativeAmortization: false,
+    };
+  }
+
+  const monthlyRate = safeApr / 100 / 12;
+  const firstMonthInterest = safeBalance * monthlyRate;
+
+  if (safePayment <= 0 || (monthlyRate > 0 && safePayment <= firstMonthInterest + 1e-9)) {
+    return {
+      monthsRemaining: 0,
+      payoffDate: '',
+      totalInterestRemaining: 0,
+      totalRemaining: Math.round(safeBalance * 100) / 100,
+      progressPct,
+      negativeAmortization: true,
+    };
+  }
+
+  let remaining = safeBalance;
+  let months = 0;
+  let totalInterest = 0;
+  let totalPaid = 0;
+
+  while (remaining > 0.005 && months < MAX_AMORTIZATION_MONTHS) {
+    const interest = remaining * monthlyRate;
+    const due = remaining + interest;
+    const payment = Math.min(due, safePayment);
+    totalInterest += interest;
+    totalPaid += payment;
+    remaining = Math.max(0, due - payment);
+    months++;
+  }
+
+  const payoffTarget = new Date(now.getFullYear(), now.getMonth() + months, 1);
+  const totalRemaining =
+    remaining > 0.005
+      ? Math.round((totalPaid + remaining) * 100) / 100
+      : Math.round(totalPaid * 100) / 100;
+
+  return {
+    monthsRemaining: months,
+    payoffDate: toISODate(payoffTarget),
+    totalInterestRemaining: Math.round(totalInterest * 100) / 100,
+    totalRemaining,
+    progressPct,
+    negativeAmortization: false,
+  };
+}
+
 export interface InstitutionEcosystemSummary {
   id: string; // e.g., "inst:Bank of America"
   institution: string;

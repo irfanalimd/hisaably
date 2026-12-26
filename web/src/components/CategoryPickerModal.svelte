@@ -67,7 +67,19 @@
 
   const flattenedMatches = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const out: { bucket: Bucket; parent?: Bucket }[] = [];
+    const out: {
+      bucket: Bucket;
+      parent?: Bucket;
+      isPrimary: boolean;
+      isCross: boolean;
+      disabled: boolean;
+    }[] = [];
+    const pushItem = (bucket: Bucket, parent?: Bucket) => {
+      const isPrimary = bucket.id === primaryBucketId;
+      const isCross = extraBucketIds.includes(bucket.id);
+      const disabled = tab === 'cross' && isPrimary;
+      out.push({ bucket, parent, isPrimary, isCross, disabled });
+    };
     for (const root of roots) {
       const subs = childrenByParent.get(root.id) ?? [];
       const rootMatches = !q || root.name.toLowerCase().includes(q);
@@ -75,9 +87,9 @@
         (s) => !q || s.name.toLowerCase().includes(q) || root.name.toLowerCase().includes(q),
       );
       if (rootMatches || matchingSubs.length > 0) {
-        out.push({ bucket: root });
+        pushItem(root);
         for (const sub of matchingSubs) {
-          out.push({ bucket: sub, parent: root });
+          pushItem(sub, root);
         }
       }
     }
@@ -132,7 +144,7 @@
 
 {#if open}
   <div
-    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-backdrop"
     role="dialog"
     aria-modal="true"
   >
@@ -143,7 +155,7 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82dvh]">
+    <div class="relative z-10 surface animate-modal w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl overflow-hidden flex flex-col max-h-[82dvh]">
       <!-- Header -->
       <div class="px-4 pt-4 pb-3 hairline-b space-y-3">
         <div class="flex items-start justify-between gap-3">
@@ -203,15 +215,12 @@
       <!-- Hierarchical List -->
       <div class="flex-1 overflow-y-auto py-1.5 px-2 space-y-0.5">
         {#each flattenedMatches as item (item.bucket.id)}
-          {@const isPrimary = item.bucket.id === primaryBucketId}
-          {@const isCross = extraBucketIds.includes(item.bucket.id)}
-          {@const disabled = tab === 'cross' && isPrimary}
           <button
             type="button"
-            {disabled}
-            class="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-xs transition-colors {disabled
+            disabled={item.disabled}
+            class="w-full px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left text-xs transition-colors {item.disabled
               ? 'opacity-45 cursor-not-allowed'
-              : 'hover:bg-[var(--bg-subtle)]'} {tab === 'primary' && isPrimary ? 'bg-[var(--bg-subtle)] font-semibold' : ''}"
+              : 'hover:bg-[var(--bg-subtle)]'} {tab === 'primary' && item.isPrimary ? 'bg-[var(--bg-subtle)] font-semibold' : ''}"
             onclick={() => pick(item.bucket.id)}
           >
             <div class="flex items-center gap-2 min-w-0 {item.parent ? 'pl-4' : ''}">
@@ -229,11 +238,11 @@
             </div>
 
             <div class="shrink-0">
-              {#if tab === 'primary' && isPrimary}
+              {#if tab === 'primary' && item.isPrimary}
                 <Check class="w-3.5 h-3.5 text-[var(--accent)]" />
-              {:else if tab === 'cross' && isPrimary}
+              {:else if tab === 'cross' && item.isPrimary}
                 <span class="text-[10px] text-[var(--text-faint)]">Primary</span>
-              {:else if tab === 'cross' && isCross}
+              {:else if tab === 'cross' && item.isCross}
                 <span class="w-4 h-4 rounded-md bg-[var(--accent)] text-[#051107] inline-flex items-center justify-center">
                   <Check class="w-3 h-3" />
                 </span>

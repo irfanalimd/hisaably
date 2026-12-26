@@ -64,11 +64,17 @@
 
 {#if open}
   <div
-    class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+    class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-backdrop"
     role="dialog"
     aria-modal="true"
   >
-    <div class="surface w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 shadow-2xl">
+    <button
+      type="button"
+      class="fixed inset-0 cursor-default"
+      aria-label="Close quick entry"
+      onclick={() => (open = false)}
+    ></button>
+    <div class="relative z-10 surface animate-modal w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 sm:p-6">
       <div class="flex items-center justify-between mb-5">
         <div>
           <h2 class="text-base font-semibold tracking-tight">Quick Entry</h2>

@@ -67,6 +67,9 @@
   }
 
   const gradId = `hisably-grad-${Math.random().toString(36).slice(2, 8)}`;
+  const hoveredPoint = $derived(
+    hoverIdx !== null ? (geometry.coords[hoverIdx] ?? null) : null,
+  );
 </script>
 
 <div class="relative w-full select-none touch-none">
@@ -118,11 +121,10 @@
       />
     {/if}
 
-    {#if hoverIdx !== null && geometry.coords[hoverIdx]}
-      {@const pt = geometry.coords[hoverIdx]}
+    {#if hoveredPoint}
       <line
-        x1={pt.x}
-        x2={pt.x}
+        x1={hoveredPoint.x}
+        x2={hoveredPoint.x}
         y1="0"
         y2={height}
         stroke="var(--border-strong)"
@@ -130,8 +132,8 @@
         vector-effect="non-scaling-stroke"
       />
       <circle
-        cx={pt.x}
-        cy={pt.y}
+        cx={hoveredPoint.x}
+        cy={hoveredPoint.y}
         r="5"
         fill={color}
         stroke="var(--bg)"

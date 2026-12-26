@@ -43,7 +43,7 @@
 </script>
 
 {#if open}
-  <div class="fixed inset-0 z-50 flex justify-end">
+  <div class="fixed inset-0 z-50 flex justify-end animate-backdrop">
     <button
       type="button"
       class="flex-1 bg-black/35 backdrop-blur-[2px]"
@@ -51,7 +51,7 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="w-full max-w-md bg-[var(--bg)] hairline-l h-dvh flex flex-col shadow-2xl">
+    <div class="w-full max-w-md bg-[var(--bg)] hairline-l animate-drawer h-dvh flex flex-col">
       <div class="px-5 py-4 hairline-b flex items-center justify-between gap-3">
         <div>
           <div class="text-sm font-semibold flex items-center gap-2">
