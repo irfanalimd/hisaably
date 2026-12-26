@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { Transaction } from '../types';
+import type { Account, Transaction } from '../types';
 import {
   buildBucketBreakdown,
   buildCashflowSeries,
   buildCashflowSummary,
+  buildInstitutionEcosystem,
   buildSpendStructure,
+  filterTransactionsByAccount,
   matchTransactionBucket,
   resolveDateRange,
 } from './analytics';
@@ -180,5 +182,105 @@ describe('Hierarchical Categories, Cross-Tagging & Non-Overlapping Charts', () =
     expect(series.granularity).toBe('Monthly');
     const may = series.points.find((p) => p.key === '2026-05')!;
     expect(may).toMatchObject({ earned: 3000, spent: 1350, net: 1650 });
+  });
+
+  it('groups BofA, Chase, and Robinhood accounts into institution ecosystem summaries and filters by inst:', () => {
+    const accounts: Account[] = [
+      {
+        id: 'bofa-chk',
+        name: 'BofA Checking',
+        institution: 'Bank of America',
+        type: 'checking',
+        currency: 'USD',
+        color: '#10B981',
+        currentBalance: 2128.82,
+        createdAt: '2026-06-01T00:00:00Z',
+        updatedAt: '2026-06-01T00:00:00Z',
+      },
+      {
+        id: 'bofa-cc',
+        name: 'BofA Credit Card ···1753',
+        institution: 'Bank of America',
+        type: 'credit_card',
+        currency: 'USD',
+        color: '#3B82F6',
+        currentBalance: 56.49,
+        creditLimit: 10000,
+        createdAt: '2026-06-01T00:00:00Z',
+        updatedAt: '2026-06-01T00:00:00Z',
+      },
+      {
+        id: 'chase-chk',
+        name: 'Chase Total Checking ···3931',
+        institution: 'Chase',
+        type: 'checking',
+        currency: 'USD',
+        color: '#0284C7',
+        currentBalance: 2446.09,
+        createdAt: '2026-06-01T00:00:00Z',
+        updatedAt: '2026-06-01T00:00:00Z',
+      },
+      {
+        id: 'chase-cc',
+        name: 'Chase Sapphire Preferred ···0049',
+        institution: 'Chase',
+        type: 'credit_card',
+        currency: 'USD',
+        color: '#3B82F6',
+        currentBalance: 705.87,
+        creditLimit: 15300,
+        createdAt: '2026-06-01T00:00:00Z',
+        updatedAt: '2026-06-01T00:00:00Z',
+      },
+      {
+        id: 'rh-gold',
+        name: 'Robinhood Gold Card',
+        institution: 'Robinhood',
+        type: 'credit_card',
+        currency: 'USD',
+        color: '#D97706',
+        currentBalance: 3239.97,
+        createdAt: '2026-06-01T00:00:00Z',
+        updatedAt: '2026-06-01T00:00:00Z',
+      },
+    ];
+    const txs: Transaction[] = [
+      {
+        id: 't1',
+        date: '2026-06-15',
+        merchant: 'Delta Airlines',
+        amount: 400,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'travel',
+        source: 'Robinhood Gold Card CSV',
+        accountId: 'rh-gold',
+        createdAt: '2026-06-15T00:00:00Z',
+      },
+      {
+        id: 't2',
+        date: '2026-06-29',
+        merchant: 'Chase Travel',
+        amount: 205.75,
+        currency: 'USD',
+        direction: 'debit',
+        bucketId: 'travel',
+        source: 'Chase Sapphire Preferred PDF',
+        accountId: 'chase-cc',
+        createdAt: '2026-06-29T00:00:00Z',
+      },
+    ];
+    const prefs = { displayCurrency: 'USD' as const, usdToInrRate: 85.5 };
+    const eco = buildInstitutionEcosystem(accounts, txs, buckets, prefs);
+    expect(eco).toHaveLength(3);
+
+    const chase = eco.find((e) => e.institution === 'Chase')!;
+    expect(chase.cashAssets).toBeCloseTo(2446.09, 2);
+    expect(chase.cardLiabilities).toBeCloseTo(705.87, 2);
+    expect(chase.windowSpent).toBeCloseTo(205.75, 2);
+
+    const rhFiltered = filterTransactionsByAccount(txs, 'inst:Robinhood', accounts);
+    expect(rhFiltered).toHaveLength(1);
+    expect(rhFiltered[0].merchant).toBe('Delta Airlines');
   });
 });

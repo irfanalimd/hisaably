@@ -460,6 +460,14 @@ export function filterTransactionsByAccount(
         : detectPaymentRail(t) === 'checking_debit';
     });
   }
+  if (selectedAccountId.startsWith('inst:')) {
+    const instNeedle = selectedAccountId.slice(5).toLowerCase();
+    return transactions.filter((t) => {
+      const acc = t.accountId ? accMap.get(t.accountId) : undefined;
+      if (acc) return acc.institution.toLowerCase() === instNeedle;
+      return (t.source || '').toLowerCase().includes(instNeedle);
+    });
+  }
   return transactions.filter((t) => t.accountId === selectedAccountId);
 }
 
@@ -857,4 +865,113 @@ export function summarizeNetWorth(
     investmentsValue: portfolio.marketValue,
     netWorth: assets - liabilities,
   };
+}
+
+export interface InstitutionEcosystemSummary {
+  id: string; // e.g., "inst:Bank of America"
+  institution: string;
+  shortLabel: string;
+  color: string;
+  roleSummary: string;
+  accounts: Account[];
+  cashAssets: number;
+  cardLiabilities: number;
+  netPosition: number;
+  windowEarned: number;
+  windowSpent: number;
+  windowInvested: number;
+}
+
+const INSTITUTION_STYLE: Record<string, { short: string; color: string }> = {
+  'bank of america': { short: 'BofA', color: '#E31837' },
+  chase: { short: 'Chase', color: '#117ACA' },
+  robinhood: { short: 'Robinhood', color: '#D97706' },
+  sbi: { short: 'SBI', color: '#2563EB' },
+  'icici bank': { short: 'ICICI', color: '#EA580C' },
+};
+
+export function buildInstitutionEcosystem(
+  accounts: Account[],
+  rangeTransactions: Transaction[],
+  buckets: Bucket[],
+  prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+): InstitutionEcosystemSummary[] {
+  const activeAccounts = accounts.filter((a) => !a.archived);
+  const byInst = new Map<string, Account[]>();
+
+  for (const acc of activeAccounts) {
+    const key = acc.institution.trim() || 'Other';
+    const list = byInst.get(key) ?? [];
+    list.push(acc);
+    byInst.set(key, list);
+  }
+
+  const summaries: InstitutionEcosystemSummary[] = [];
+  for (const [institution, instAccounts] of byInst.entries()) {
+    const lower = institution.toLowerCase();
+    const style = INSTITUTION_STYLE[lower] ?? {
+      short: institution,
+      color: instAccounts[0]?.color ?? '#71717A',
+    };
+
+    let cashAssets = 0;
+    let cardLiabilities = 0;
+    const typeSet = new Set(instAccounts.map((a) => a.type));
+
+    for (const acc of instAccounts) {
+      if (typeof acc.currentBalance !== 'number') continue;
+      const val = convertCurrency(acc.currentBalance, acc.currency, prefs.displayCurrency, prefs.usdToInrRate);
+      if (acc.type === 'credit_card' || acc.type === 'loan') {
+        cardLiabilities += val;
+      } else if (acc.type !== 'brokerage') {
+        cashAssets += val;
+      }
+    }
+
+    const instId = `inst:${institution}`;
+    const instTxs = filterTransactionsByAccount(rangeTransactions, instId, activeAccounts);
+    const cf = buildCashflowSummary(instTxs, buckets, prefs);
+
+    const roleParts: string[] = [];
+    if (typeSet.has('checking') && typeSet.has('savings')) {
+      roleParts.push('Checking & Savings cash assets');
+    } else if (typeSet.has('checking')) {
+      roleParts.push('Checking cash asset');
+    } else if (typeSet.has('savings')) {
+      roleParts.push('Savings reserve');
+    }
+    if (typeSet.has('credit_card')) {
+      roleParts.push(
+        typeSet.size === 1
+          ? 'Credit card spend (balance counts as liability)'
+          : 'Credit card liability',
+      );
+    }
+    if (typeSet.has('loan')) roleParts.push('Loan liability');
+    if (typeSet.has('wallet')) roleParts.push('Payment wallet');
+
+    summaries.push({
+      id: instId,
+      institution,
+      shortLabel: style.short,
+      color: style.color,
+      roleSummary: roleParts.join(' · ') || 'Connected financial account',
+      accounts: instAccounts.sort((a, b) => {
+        const order = { checking: 0, savings: 1, credit_card: 2, loan: 3, brokerage: 4, wallet: 5 };
+        return (order[a.type] ?? 9) - (order[b.type] ?? 9);
+      }),
+      cashAssets,
+      cardLiabilities,
+      netPosition: cashAssets - cardLiabilities,
+      windowEarned: cf.earned,
+      windowSpent: cf.spent,
+      windowInvested: cf.invested,
+    });
+  }
+
+  return summaries.sort((a, b) => {
+    const scoreA = a.windowSpent + Math.abs(a.netPosition);
+    const scoreB = b.windowSpent + Math.abs(b.netPosition);
+    return scoreB - scoreA;
+  });
 }

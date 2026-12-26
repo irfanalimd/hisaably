@@ -2,7 +2,13 @@
   import { ArrowUpRight, Plus, Trash2 } from 'lucide-svelte';
   import InteractiveChart, { type ChartPoint } from '../components/InteractiveChart.svelte';
   import type { Account, Currency, NetWorthAccount } from '../lib/types';
-  import { convertCurrency, formatMoney, summarizeNetWorth } from '../lib/vault/analytics';
+  import {
+    buildInstitutionEcosystem,
+    convertCurrency,
+    formatMoney,
+    resolveDateRange,
+    summarizeNetWorth,
+  } from '../lib/vault/analytics';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
@@ -16,16 +22,17 @@
     ),
   );
 
-  const bankAccounts = $derived(
-    vaultStore.vault.accounts.filter(
-      (a) => !a.archived && (a.type === 'checking' || a.type === 'savings' || a.type === 'wallet'),
+  const ytdRange = $derived(resolveDateRange('ytd', prefs));
+  const ytdTxs = $derived(
+    vaultStore.vault.transactions.filter((t) => t.date >= ytdRange.start && t.date <= ytdRange.end),
+  );
+  const ecosystem = $derived(
+    buildInstitutionEcosystem(
+      vaultStore.vault.accounts,
+      ytdTxs,
+      vaultStore.vault.buckets,
+      prefs,
     ),
-  );
-  const cardAccounts = $derived(
-    vaultStore.vault.accounts.filter((a) => !a.archived && a.type === 'credit_card'),
-  );
-  const loanAccounts = $derived(
-    vaultStore.vault.accounts.filter((a) => !a.archived && a.type === 'loan'),
   );
 
   function viewAccountActivity(accId: string) {
@@ -181,65 +188,83 @@
     </form>
   {/if}
 
-  <!-- Connected Bank Accounts, Credit Cards & Loans Command Center -->
-  {#if bankAccounts.length > 0 || cardAccounts.length > 0 || loanAccounts.length > 0}
+  <!-- Institution Ecosystem Subsections (BofA · Chase · Robinhood) -->
+  {#if ecosystem.length > 0}
     <section class="space-y-4">
-      <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold tracking-tight">Accounts & Credit Cards</h2>
-        <span class="text-[11px] text-[var(--text-faint)]">Auto-synced from imported statements</span>
+      <div class="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold tracking-tight">Your Financial Stack by Institution</h2>
+          <p class="text-[11px] text-[var(--text-faint)] mt-0.5">
+            Checking & Savings add to Assets · Credit Cards count as Liabilities · Internal transfers across institutions are neutral
+          </p>
+        </div>
+        <span class="text-[11px] text-[var(--text-faint)]">Auto-synced from PDFs & CSVs</span>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {#if bankAccounts.length > 0}
-          <div class="surface rounded-2xl overflow-hidden">
-            <div class="px-4 py-2.5 hairline-b bg-[var(--bg-subtle)] text-xs font-semibold">
-              Cash & Banking
-            </div>
-            <div class="divide-y divide-[var(--border)]">
-              {#each bankAccounts as acc (acc.id)}
-                <div class="px-4 py-3 flex items-center justify-between gap-3">
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-2">
-                      <span class="w-2 h-2 rounded-full shrink-0" style={`background:${acc.color}`}></span>
-                      <span class="text-sm font-medium truncate">{acc.name}</span>
-                    </div>
-                    <div class="text-[11px] text-[var(--text-faint)] mt-0.5 capitalize">
-                      {acc.institution} · {acc.type}{acc.balanceAsOf ? ` · as of ${acc.balanceAsOf}` : ''}
-                    </div>
-                  </div>
-                  <div class="flex items-center gap-2 shrink-0">
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="Balance"
-                      class="input-clean w-24 py-1 px-2 text-xs text-right font-semibold tabular"
-                      value={acc.currentBalance ?? ''}
-                      onchange={(e) => updateAccountBalance(acc, e.currentTarget.value)}
-                    />
-                    <button
-                      type="button"
-                      class="btn-ghost p-1.5"
-                      title="View transactions for this account"
-                      onclick={() => viewAccountActivity(acc.id)}
-                    >
-                      <ArrowUpRight class="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              {/each}
-            </div>
-          </div>
-        {/if}
+      <!-- Concise Net Worth Flow Legend -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px]">
+        <div class="surface-subtle rounded-xl px-3 py-2.5">
+          <div class="font-semibold text-[var(--accent)]">+ Net Worth Inflow</div>
+          <div class="text-[var(--text-muted)] mt-0.5">Payroll, Expensify, Tax Refunds, Bank Interest</div>
+        </div>
+        <div class="surface-subtle rounded-xl px-3 py-2.5">
+          <div class="font-semibold text-[var(--danger)]">− Net Worth Outflow</div>
+          <div class="text-[var(--text-muted)] mt-0.5">Card & debit purchases, Car EMI, Rent, Outgoing Zelle</div>
+        </div>
+        <div class="surface-subtle rounded-xl px-3 py-2.5">
+          <div class="font-semibold text-[#14B8A6]">→ Asset Reallocation</div>
+          <div class="text-[var(--text-muted)] mt-0.5">Robinhood Brokerage deposits move Cash into Investments</div>
+        </div>
+        <div class="surface-subtle rounded-xl px-3 py-2.5">
+          <div class="font-semibold text-[var(--text)]">⇄ Ecosystem Neutral</div>
+          <div class="text-[var(--text-muted)] mt-0.5">BofA ↔ Chase transfers & Card bill payoffs (0 double-count)</div>
+        </div>
+      </div>
 
-        {#if cardAccounts.length > 0}
+      <div class="space-y-4">
+        {#each ecosystem as inst (inst.id)}
           <div class="surface rounded-2xl overflow-hidden">
-            <div class="px-4 py-2.5 hairline-b bg-[var(--bg-subtle)] text-xs font-semibold">
-              Credit Cards
+            <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)] flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${inst.color}`}></span>
+                  <h3 class="text-sm font-semibold tracking-tight">{inst.institution}</h3>
+                  <span class="text-[10px] font-medium px-2 py-0.5 rounded-full surface text-[var(--text-muted)]">
+                    {inst.accounts.length} {inst.accounts.length === 1 ? 'account' : 'accounts'}
+                  </span>
+                </div>
+                <p class="text-[11px] text-[var(--text-muted)] mt-0.5">{inst.roleSummary}</p>
+              </div>
+
+              <div class="flex items-center gap-4 text-xs tabular">
+                {#if inst.cashAssets > 0}
+                  <div class="text-right">
+                    <div class="text-[10px] text-[var(--text-faint)]">Cash</div>
+                    <div class="font-semibold text-[var(--accent)]">{formatMoney(inst.cashAssets, currency)}</div>
+                  </div>
+                {/if}
+                {#if inst.cardLiabilities > 0}
+                  <div class="text-right">
+                    <div class="text-[10px] text-[var(--text-faint)]">Card Owed</div>
+                    <div class="font-semibold text-[var(--danger)]">-{formatMoney(inst.cardLiabilities, currency)}</div>
+                  </div>
+                {/if}
+                <button
+                  type="button"
+                  class="btn-ghost px-2.5 py-1 text-[11px] inline-flex items-center gap-1 surface"
+                  onclick={() => viewAccountActivity(inst.id)}
+                >
+                  Activity
+                  <ArrowUpRight class="w-3 h-3" />
+                </button>
+              </div>
             </div>
+
             <div class="divide-y divide-[var(--border)]">
-              {#each cardAccounts as acc (acc.id)}
+              {#each inst.accounts as acc (acc.id)}
+                {@const isCard = acc.type === 'credit_card'}
                 {@const util =
-                  acc.creditLimit && typeof acc.currentBalance === 'number'
+                  isCard && acc.creditLimit && typeof acc.currentBalance === 'number'
                     ? Math.min(100, (acc.currentBalance / acc.creditLimit) * 100)
                     : null}
                 <div class="px-4 py-3 space-y-2">
@@ -248,18 +273,26 @@
                       <div class="flex items-center gap-2">
                         <span class="w-2 h-2 rounded-full shrink-0" style={`background:${acc.color}`}></span>
                         <span class="text-sm font-medium truncate">{acc.name}</span>
+                        <span class="text-[10px] px-1.5 py-0.5 rounded surface-subtle text-[var(--text-muted)] capitalize">
+                          {acc.type.replace('_', ' ')}
+                        </span>
                       </div>
                       <div class="text-[11px] text-[var(--text-faint)] mt-0.5">
-                        {acc.institution}
-                        {#if acc.statementCloseDay} · Closes {acc.statementCloseDay}th{/if}
-                        {#if acc.creditLimit} · Limit {formatMoney(acc.creditLimit, acc.currency)}{/if}
+                        {#if isCard}
+                          Liability · counts negatively toward net worth
+                          {#if acc.statementCloseDay} · Closes {acc.statementCloseDay}th{/if}
+                          {#if acc.creditLimit} · Limit {formatMoney(acc.creditLimit, acc.currency)}{/if}
+                        {:else}
+                          Liquid Cash Asset · counts positively toward net worth
+                          {#if acc.balanceAsOf} · as of {acc.balanceAsOf}{/if}
+                        {/if}
                       </div>
                     </div>
                     <div class="flex items-center gap-2 shrink-0">
                       <input
                         type="number"
                         step="0.01"
-                        placeholder="Owed"
+                        placeholder={isCard ? 'Owed' : 'Balance'}
                         class="input-clean w-24 py-1 px-2 text-xs text-right font-semibold tabular"
                         value={acc.currentBalance ?? ''}
                         onchange={(e) => updateAccountBalance(acc, e.currentTarget.value)}
@@ -267,7 +300,7 @@
                       <button
                         type="button"
                         class="btn-ghost p-1.5"
-                        title="View transactions for this card"
+                        title="View transactions for this account"
                         onclick={() => viewAccountActivity(acc.id)}
                       >
                         <ArrowUpRight class="w-3.5 h-3.5" />
@@ -289,7 +322,7 @@
               {/each}
             </div>
           </div>
-        {/if}
+        {/each}
       </div>
     </section>
   {/if}
