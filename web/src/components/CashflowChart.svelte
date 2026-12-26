@@ -183,6 +183,32 @@
       />
     {/if}
 
+    <!-- Subtle upper/lower reference hairlines -->
+    <line
+      x1="0"
+      x2={width}
+      y1={padTop}
+      y2={padTop}
+      stroke="var(--border)"
+      stroke-width="1"
+      stroke-dasharray="3 4"
+      opacity="0.7"
+      vector-effect="non-scaling-stroke"
+    />
+    {#if hasEarnings}
+      <line
+        x1="0"
+        x2={width}
+        y1={padTop + innerH}
+        y2={padTop + innerH}
+        stroke="var(--border)"
+        stroke-width="1"
+        stroke-dasharray="3 4"
+        opacity="0.7"
+        vector-effect="non-scaling-stroke"
+      />
+    {/if}
+
     <!-- Shared zero baseline -->
     <line
       x1="0"

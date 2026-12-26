@@ -13,19 +13,26 @@
   let date = $state(toISODate(new Date()));
   let bucketId = $state('food');
   let direction = $state<'debit' | 'credit'>('debit');
-  let source = $state('Manual');
+  let selectedAccountOrSource = $state('Manual');
   let note = $state('');
   let manualBucketTouched = $state(false);
+
+  const activeAccounts = $derived(vaultStore.vault.accounts.filter((a) => !a.archived));
 
   $effect(() => {
     if (open) {
       currency = vaultStore.vault.preferences.displayCurrency;
+      const selAcc = activeAccounts.find((a) => a.id === vaultStore.selectedAccountId);
+      if (selAcc) {
+        selectedAccountOrSource = `acc:${selAcc.id}`;
+        currency = selAcc.currency;
+      }
     }
   });
 
   function onMerchantInput() {
     if (!manualBucketTouched && merchant.trim().length >= 3) {
-      const hit = classifyMerchant(merchant, note, vaultStore.vault.merchantRules);
+      const hit = classifyMerchant(merchant, note, vaultStore.vault.merchantRules, direction);
       bucketId = hit.bucketId;
     }
   }
@@ -34,6 +41,19 @@
     e.preventDefault();
     const val = Number(amount);
     if (!merchant.trim() || !Number.isFinite(val) || val <= 0) return;
+
+    let accountId: string | undefined;
+    let source = selectedAccountOrSource;
+    if (selectedAccountOrSource.startsWith('acc:')) {
+      const id = selectedAccountOrSource.slice(4);
+      const acc = activeAccounts.find((a) => a.id === id);
+      if (acc) {
+        accountId = acc.id;
+        source = acc.name;
+      } else {
+        source = 'Manual';
+      }
+    }
 
     vaultStore.addTransactions([
       {
@@ -44,6 +64,7 @@
         direction,
         bucketId,
         source,
+        accountId,
         note: note.trim() || undefined,
         isSubscription: bucketId === 'subscriptions',
       },
@@ -152,29 +173,30 @@
 
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-medium text-[var(--text-muted)] mb-1" for="qa-source">Payment App / Source</label>
-            <select id="qa-source" class="input-clean w-full" bind:value={source}>
-              <option value="Manual">Manual</option>
-              <option value="GPay">GPay</option>
-              <option value="PhonePe">PhonePe</option>
-              <option value="Paytm">Paytm</option>
-              <option value="UPI">UPI</option>
-              <option value="Apple Pay">Apple Pay</option>
-              <option value="Chase Card">Chase Credit Card</option>
-              <option value="BofA Card">BofA Credit Card</option>
-              <option value="ICICI Card">ICICI Credit Card</option>
-              <option value="SBI Card">SBI Credit Card</option>
-              <option value="BofA Checking">BofA Checking / Debit</option>
-              <option value="Chase Checking">Chase Checking / Debit</option>
-              <option value="SBI Bank">SBI Bank Account</option>
-              <option value="ICICI Bank">ICICI Bank Account</option>
+            <label class="block text-xs font-medium text-[var(--text-muted)] mb-1" for="qa-source">Account / Payment App</label>
+            <select id="qa-source" class="input-clean w-full" bind:value={selectedAccountOrSource}>
+              {#if activeAccounts.length > 0}
+                <optgroup label="Your Accounts">
+                  {#each activeAccounts as acc (acc.id)}
+                    <option value={`acc:${acc.id}`}>{acc.name}</option>
+                  {/each}
+                </optgroup>
+              {/if}
+              <optgroup label="Payment Apps & Cash">
+                <option value="Manual">Manual / Cash</option>
+                <option value="Apple Pay">Apple Pay</option>
+                <option value="GPay">GPay</option>
+                <option value="PhonePe">PhonePe</option>
+                <option value="Paytm">Paytm</option>
+                <option value="UPI">UPI</option>
+              </optgroup>
             </select>
           </div>
           <div>
             <label class="block text-xs font-medium text-[var(--text-muted)] mb-1" for="qa-dir">Type</label>
-            <select id="qa-dir" class="input-clean w-full" bind:value={direction}>
-              <option value="debit">Expense (Debit)</option>
-              <option value="credit">Income / Refund</option>
+            <select id="qa-dir" class="input-clean w-full" bind:value={direction} onchange={onMerchantInput}>
+              <option value="debit">Expense (Outflow)</option>
+              <option value="credit">Income / Refund (Inflow)</option>
             </select>
           </div>
         </div>
@@ -195,10 +217,10 @@
             onclick={jumpToImport}
           >
             <ScanLine class="w-3.5 h-3.5" />
-            Import Screenshot / PDF
+            Import CSV / PDF
           </button>
           <button type="submit" class="btn-primary px-6 py-2.5 text-sm">
-            Save Expense
+            {direction === 'credit' ? 'Save Income' : 'Save Expense'}
           </button>
         </div>
       </form>

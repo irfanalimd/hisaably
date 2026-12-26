@@ -1,12 +1,36 @@
 <script lang="ts">
-  import { FileUp, Plus, Trash2 } from 'lucide-svelte';
+  import { ArrowUpRight, FileUp, Plus, Trash2 } from 'lucide-svelte';
   import type { AssetClass, Currency } from '../lib/types';
-  import { convertCurrency, formatMoney, summarizePortfolio } from '../lib/vault/analytics';
+  import {
+    convertCurrency,
+    formatMoney,
+    isInvestmentBucket,
+    resolveDateRange,
+    summarizePortfolio,
+  } from '../lib/vault/analytics';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
   const currency = $derived(prefs.displayCurrency);
+  const bucketMap = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
   const summary = $derived(summarizePortfolio(vaultStore.vault.holdings, prefs));
+  const ytdRange = $derived(resolveDateRange('ytd', prefs));
+
+  // Auto-surfaced brokerage contributions detected from bank statements (e.g. RH BROKERAGE DEPOSIT)
+  const brokerageContributions = $derived.by(() => {
+    const txs = vaultStore.vault.transactions.filter(
+      (t) =>
+        t.direction === 'debit' &&
+        t.date >= ytdRange.start &&
+        t.date <= ytdRange.end &&
+        isInvestmentBucket(t.bucketId, bucketMap),
+    );
+    const total = txs.reduce(
+      (sum, t) => sum + convertCurrency(t.amount, t.currency, currency, prefs.usdToInrRate),
+      0,
+    );
+    return { txs: txs.slice(0, 6), count: txs.length, total };
+  });
   const holdingRows = $derived(
     vaultStore.vault.holdings.map((h) => {
       const pnl = h.marketValue - h.costBasis;
@@ -214,5 +238,52 @@
         </div>
       {/each}
     </div>
+  {/if}
+
+  {#if brokerageContributions.count > 0}
+    <section class="surface rounded-2xl overflow-hidden">
+      <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
+        <div>
+          <div class="text-xs font-semibold tracking-tight">
+            Detected Brokerage Contributions ({ytdRange.label})
+          </div>
+          <p class="text-[11px] text-[var(--text-faint)] mt-0.5">
+            Cash transferred from checking into brokerage accounts (tracked separately from spending)
+          </p>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          <div class="text-right tabular">
+            <div class="text-sm font-semibold text-[#14B8A6]">
+              {formatMoney(brokerageContributions.total, currency)}
+            </div>
+            <div class="text-[10px] text-[var(--text-faint)]">
+              {brokerageContributions.count} deposits
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn-ghost p-1.5"
+            title="View all investment deposits in ledger"
+            onclick={() => vaultStore.navigateToExpenses({ bucketId: 'investments', query: '' })}
+          >
+            <ArrowUpRight class="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div class="divide-y divide-[var(--border)]">
+        {#each brokerageContributions.txs as tx (tx.id)}
+          <div class="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+            <div class="min-w-0">
+              <div class="font-medium truncate">{tx.merchant}</div>
+              <div class="text-[11px] text-[var(--text-muted)] tabular">{tx.date} · {tx.source}</div>
+            </div>
+            <div class="font-semibold tabular text-[#14B8A6] shrink-0">
+              {formatMoney(tx.amount, tx.currency)}
+            </div>
+          </div>
+        {/each}
+      </div>
+    </section>
   {/if}
 </div>
