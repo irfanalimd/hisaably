@@ -57,12 +57,18 @@
 Hisably exposes a typed `HisablyModule` registry on the frontend (`src/lib/modules/registry.ts`) paired with namespaced encrypted collections inside each user's vault:
 
 - **Core Shell:** Auth, Unlock/Lock Vault, Recovery Key Manager, Encrypted Sync Engine (IndexedDB cache + optimistic versioned sync), Currency & Window Controls, Command/Import Studio, Theme Engine (Light/Dark), Admin Invite & Repo Sync Panel.
-- **Module 1 — `overview` (Pulse):** Instant executive dashboard with interactive scrubbable spend curve, rolling/cycle/YTD toggle, bucket distribution (Food, Beverages, Subscriptions, etc.), net worth snapshot, and recent activity.
-- **Module 2 — `expenses` (Ledger & Buckets):** High-speed searchable ledger, customizable buckets (**Food**, **Beverages**, **Subscriptions**, Groceries, Transport, Housing, Utilities, Shopping, Health, Travel, Transfers, Other), custom user buckets, merchant auto-categorization rules, manual quick-add, and multi-currency display (`INR ₹` & `USD $`).
-- **Module 3 — `subscriptions` (Recurring):** Dedicated subscription bucket tracker showing monthly/annualized burn in INR & USD, renewal cadence, auto-detected recurring charges, and active/paused status.
+- **Module 1 — `overview` (Pulse):** Instant executive dashboard with interactive scrubbable spend curve, rolling/cycle/YTD toggle, non-overlapping primary bucket allocation bar with expandable subcategory drill-down, planned-vs-actual pacing, net worth snapshot, and recent activity.
+- **Module 2 — `expenses` (Ledger, Categories & Subcategories):** High-speed searchable ledger with hierarchical **Categories & Subcategories** (e.g., `Food → Dining Out`, `Beverages → Coffee`, `Entertainment`, `Subscriptions`), **multi-bucket cross-tagging** (one expense can have 1 Primary category/subcategory + optional secondary buckets so it appears in both views without double-counting in charts), 1-click inline category/subcategory popover, Shift+Click bulk move bar, merchant bulk-apply toast, and a slide-over Category Manager (create/edit/recolor/set monthly targets/move all expenses from one bucket to another).
+- **Module 3 — `subscriptions` (Recurring & Upcoming Bills):** Dedicated subscription bucket tracker showing monthly/annualized burn in INR & USD, upcoming 30-day bill timeline, renewal cadence, auto-detected recurring charges, and active/paused status.
 - **Module 4 — `investments` (Portfolio):** Holdings table & asset allocation (Equities, Mutual Funds, ETFs, Bonds, Crypto, Cash), cost basis vs. market value, unrealized P&L, and **zero-config investment PDF auto-parsing** (CAS/CAMS/KFintech, Zerodha, Groww, Robinhood, Fidelity, Schwab, Vanguard, and generic brokerage statements).
 - **Module 5 — `net-worth` (Wealth):** Assets (investments, bank accounts, cash, property) minus liabilities (credit cards, loans), interactive net worth trendline, INR/USD currency consolidation, and historical snapshots.
 - **Module 6 — `ingest` (Smart Import Studio):** Drag-and-drop, file picker, iOS photo upload, or `Cmd+V` clipboard screenshot paste.
+- **Core Tool — `Ask Hisably (Cmd+K)`:** Plain-English ledger query bar (inspired by Treasury.sh) that answers spending, category/subcategory, subscription, and period-comparison questions 100% locally first, with optional BYO OpenAI enhancement.
+
+### Chart & Accounting Invariant (Non-Overlapping)
+- Keep charts minimal and high-signal (spend curve, primary allocation bar with subcategory drill-down, net worth curve).
+- Every transaction has **one authoritative Primary Category/Subcategory (`bucketId`)** used exclusively by charts and totals so percentages always sum to 100% with **zero double-counting**.
+- Optional **Secondary / Cross-Category Buckets (`extraBucketIds`)** let the same transaction appear in multiple filtered category views (e.g., `Beverages → Coffee` + `Entertainment`) without inflating chart totals.
 
 ---
 
