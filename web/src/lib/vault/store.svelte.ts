@@ -155,8 +155,17 @@ class VaultStore {
   // Active UI controls
   activeModule = $state<string>('overview');
   windowMode = $state<WindowMode>('30d');
-  selectedAccountId = $state<string>('all'); // 'all' | 'group:credit_card' | 'group:bank' | Account.id
+  selectedAccountId = $state<string>('all'); // 'all' | 'group:credit_card' | 'group:bank' | 'inst:...' | Account.id
+  expenseFilterBucket = $state<string>('all');
+  expenseSearchQuery = $state<string>('');
   quickAddOpen = $state(false);
+
+  navigateToExpenses(opts: { bucketId?: string; query?: string; accountId?: string } = {}) {
+    if (opts.bucketId !== undefined) this.expenseFilterBucket = opts.bucketId;
+    if (opts.query !== undefined) this.expenseSearchQuery = opts.query;
+    if (opts.accountId !== undefined) this.selectedAccountId = opts.accountId;
+    this.activeModule = 'expenses';
+  }
 
   // One-time recovery key banner shown immediately after registration/rotation
   pendingRecoveryKey = $state<string | null>(null);
