@@ -373,8 +373,17 @@ class VaultStore {
     const base = createEmptyVault();
     const buckets = raw.buckets && raw.buckets.length > 0 ? [...raw.buckets] : base.buckets;
 
-    // Ensure Income + Investments categories exist cleanly in older vaults
-    for (const reqId of ['income', 'income-salary', 'income-other', 'investments']) {
+    // Ensure Income + Investments + Loans & EMIs categories exist cleanly in older vaults
+    for (const reqId of [
+      'income',
+      'income-salary',
+      'income-other',
+      'investments',
+      'loans',
+      'loans-auto',
+      'loans-mortgage',
+      'loans-other',
+    ]) {
       if (!buckets.some((b) => b.id === reqId)) {
         const def = base.buckets.find((b) => b.id === reqId);
         if (def) buckets.unshift(def);
@@ -382,7 +391,7 @@ class VaultStore {
     }
 
     // Strip stale frozen copies of legacy DEFAULT_MERCHANT_RULES from older vaults so
-    // updated built-in rules (Income, Investments, Card Payoffs) are never shadowed.
+    // updated built-in rules (Income, Investments, Loans/EMIs, Card Payoffs) are never shadowed.
     const defaultPatterns = new Set(DEFAULT_MERCHANT_RULES.map((r) => r.pattern.toLowerCase()));
     const legacyPoisonPatterns = new Set([
       'payroll',
@@ -409,14 +418,29 @@ class VaultStore {
     const cleanedRules = rawRules.filter((r) => {
       const p = r.pattern.trim().toLowerCase();
       if (legacyPoisonPatterns.has(p) && r.bucketId === 'transfers') return false;
-      // Drop untouched copies of old built-in rules
       if (rawRules.length > 40 && defaultPatterns.has(p)) return false;
       return true;
     });
 
-    // Auto-migrate existing vault transactions that were misclassified by pre-PR#7/PR#9 rules
+    // Auto-heal existing vault transactions misclassified by earlier parsers
     const transactions = (raw.transactions ?? []).map((tx) => {
       const hay = `${tx.merchant} ${tx.note ?? ''}`;
+
+      // 0. Heal inbound Payroll / Direct Deposit / Tax Refunds that were wrongly parsed as debit
+      //    due to PDF.js double-spacing in "Deposits  and  other  additions"!
+      if (
+        /\b(des:payroll|direct deposit|des:expense|irs treas.*tax ref|zelle payment from)\b/i.test(hay) &&
+        (tx.bucketId === 'other' || tx.bucketId === 'transfers' || tx.direction === 'debit')
+      ) {
+        const isZelle = /\bzelle payment from\b/i.test(hay);
+        const isSalary = /\b(payroll|salary|paycheck|direct deposit)\b/i.test(hay);
+        return {
+          ...tx,
+          direction: 'credit' as const,
+          bucketId: isZelle ? 'transfers' : isSalary ? 'income-salary' : 'income-other',
+        };
+      }
+
       // 1. Credit card bill payoffs stuck in Other -> transfers (prevents double-counting)
       if (
         (tx.bucketId === 'other' || tx.bucketId === 'shopping') &&
@@ -424,6 +448,7 @@ class VaultStore {
       ) {
         return { ...tx, bucketId: 'transfers' };
       }
+
       // 2. Brokerage funding (e.g. Rh Brokerag, Fidelity) stuck in transfers/other -> investments
       if (
         tx.direction === 'debit' &&
@@ -433,7 +458,18 @@ class VaultStore {
       ) {
         return { ...tx, bucketId: 'investments' };
       }
-      // 3. Payroll / Direct Deposit / Tax Refund credits stuck in transfers/other -> income
+
+      // 3. Auto loans / Honda Finance / Mortgage EMIs stuck in other -> Loans & EMIs
+      if (tx.direction === 'debit' && tx.bucketId === 'other') {
+        if (/\b(honda fin|american honda|toyota financial|chase auto|ally auto|auto loan|car loan)\b/i.test(hay)) {
+          return { ...tx, bucketId: 'loans-auto' };
+        }
+        if (/\b(mortgage|home loan|rocket mortgage|mr cooper|pennymac)\b/i.test(hay)) {
+          return { ...tx, bucketId: 'loans-mortgage' };
+        }
+      }
+
+      // 4. Payroll / Direct Deposit / Tax Refund credits stuck in transfers/other -> income
       if (
         tx.direction === 'credit' &&
         (tx.bucketId === 'transfers' || tx.bucketId === 'other') &&

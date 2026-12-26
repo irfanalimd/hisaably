@@ -104,6 +104,38 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
     });
   });
 
+  it('handles PDF.js double-spaced BofA Deposits headers and Honda Finance Auto EMIs', () => {
+    const bofaDoubleSpaced = `
+      Bank  of  America  Advantage  Banking
+      Statement  Period  10/10/2026  to  11/09/2026
+      Deposits  and  other  additions
+      10/23/26  Berkshire  Grey  I  Des:Payroll  Id:577077260811kjv  1,416.20
+      11/06/26  Berkshire  Grey  I  Des:Payroll  Id:522080270507kjv  1,929.67
+      Withdrawals  and  other  subtractions
+      11/01/26  AMERICAN  HONDA  FINANCE  AUTO  PMT  -485.00
+    `;
+    const res = parseExtractedText('bofa_nov.pdf', bofaDoubleSpaced, false, 'local:pdf.js');
+    expect(res.transactions).toHaveLength(3);
+    expect(res.transactions[0]).toMatchObject({
+      direction: 'credit',
+      amount: 1416.2,
+      bucketId: 'income-salary',
+      selected: true,
+    });
+    expect(res.transactions[1]).toMatchObject({
+      direction: 'credit',
+      amount: 1929.67,
+      bucketId: 'income-salary',
+      selected: true,
+    });
+    expect(res.transactions[2]).toMatchObject({
+      direction: 'debit',
+      amount: 485,
+      bucketId: 'loans-auto',
+      selected: true,
+    });
+  });
+
   it('does not misclassify BofA statements mentioning Robinhood transfers and brokerage disclaimers as investment PDFs', () => {
     const bofaWithRh = `
       Bank of America Advantage Banking
