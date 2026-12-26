@@ -1,0 +1,128 @@
+<script lang="ts">
+  import { Search, Sparkles, X } from 'lucide-svelte';
+  import { answerVaultQueryLocal, type QueryAnswer } from '../lib/vault/queryEngine';
+  import { vaultStore } from '../lib/vault/store.svelte';
+
+  let { open = $bindable(false) }: { open: boolean } = $props();
+
+  const SUGGESTIONS = [
+    'Where did my money go this month?',
+    'How much on Coffee?',
+    'Which subscriptions am I paying for?',
+    'Top expenses YTD',
+    'Net worth snapshot',
+  ];
+
+  let query = $state('');
+  let answer = $state<QueryAnswer | null>(null);
+  let inputEl: HTMLInputElement | undefined = $state();
+
+  $effect(() => {
+    if (open) {
+      setTimeout(() => inputEl?.focus(), 20);
+      if (!answer) {
+        answer = answerVaultQueryLocal('Where did my money go?', vaultStore.vault, vaultStore.windowMode);
+      }
+    }
+  });
+
+  function runQuery(text: string) {
+    query = text;
+    answer = answerVaultQueryLocal(
+      text || 'Where did my money go?',
+      vaultStore.vault,
+      vaultStore.windowMode,
+    );
+  }
+
+  function handleKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') open = false;
+  }
+</script>
+
+{#if open}
+  <div
+    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-start justify-center p-3 sm:pt-20"
+    role="dialog"
+    aria-modal="true"
+  >
+    <button
+      type="button"
+      class="fixed inset-0 cursor-default"
+      aria-label="Close Ask Hisably"
+      onclick={() => (open = false)}
+    ></button>
+
+    <div class="relative z-10 surface w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[80dvh]">
+      <form
+        onsubmit={(e) => {
+          e.preventDefault();
+          runQuery(query);
+        }}
+        class="px-4 py-3 hairline-b flex items-center gap-2.5"
+      >
+        <Search class="w-4 h-4 text-[var(--accent)] shrink-0" />
+        <input
+          bind:this={inputEl}
+          type="text"
+          class="flex-1 bg-transparent text-sm focus:outline-none"
+          placeholder="Ask your encrypted vault (e.g. How much on coffee YTD?)"
+          bind:value={query}
+          oninput={() => runQuery(query)}
+          onkeydown={handleKey}
+        />
+        <button type="button" class="btn-ghost p-1" onclick={() => (open = false)} aria-label="Close">
+          <X class="w-4 h-4" />
+        </button>
+      </form>
+
+      <!-- Suggestion chips -->
+      <div class="px-4 py-2 hairline-b bg-[var(--bg-subtle)] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        {#each SUGGESTIONS as s}
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded-full surface text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] shrink-0"
+            onclick={() => runQuery(s)}
+          >
+            {s}
+          </button>
+        {/each}
+      </div>
+
+      <!-- Instant Local Answer -->
+      {#if answer}
+        <div class="p-4 sm:p-5 overflow-y-auto space-y-4">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <div class="text-xs font-medium text-[var(--text-muted)]">{answer.headline}</div>
+              {#if answer.metric}
+                <div class="text-3xl font-semibold hero-num mt-1">{answer.metric}</div>
+              {/if}
+              <p class="text-xs text-[var(--text-muted)] mt-1">{answer.detail}</p>
+            </div>
+            <span class="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+              <Sparkles class="w-3 h-3" />
+              On-Device
+            </span>
+          </div>
+
+          {#if answer.rows.length > 0}
+            <div class="surface-subtle rounded-xl divide-y divide-[var(--border)]">
+              {#each answer.rows as r}
+                <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div class="min-w-0">
+                    <div class="font-medium truncate">{r.label}</div>
+                    {#if r.meta}
+                      <div class="text-[11px] text-[var(--text-faint)] truncate">{r.meta}</div>
+                    {/if}
+                  </div>
+                  <div class="font-semibold tabular shrink-0">{r.value}</div>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
