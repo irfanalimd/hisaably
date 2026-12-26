@@ -1,4 +1,5 @@
 import type {
+  Account,
   Bucket,
   Currency,
   InvestmentHolding,
@@ -437,6 +438,31 @@ export function buildCashflowSeries(
 
 export type PaymentRailId = 'credit_card' | 'checking_debit' | 'upi_wallet' | 'manual';
 
+export function filterTransactionsByAccount(
+  transactions: Transaction[],
+  selectedAccountId: string,
+  accounts: Account[],
+): Transaction[] {
+  if (!selectedAccountId || selectedAccountId === 'all') return transactions;
+  const accMap = new Map(accounts.map((a) => [a.id, a]));
+
+  if (selectedAccountId === 'group:credit_card') {
+    return transactions.filter((t) => {
+      const acc = t.accountId ? accMap.get(t.accountId) : undefined;
+      return acc ? acc.type === 'credit_card' : detectPaymentRail(t) === 'credit_card';
+    });
+  }
+  if (selectedAccountId === 'group:bank') {
+    return transactions.filter((t) => {
+      const acc = t.accountId ? accMap.get(t.accountId) : undefined;
+      return acc
+        ? acc.type === 'checking' || acc.type === 'savings'
+        : detectPaymentRail(t) === 'checking_debit';
+    });
+  }
+  return transactions.filter((t) => t.accountId === selectedAccountId);
+}
+
 export interface SpendStructureSummary {
   totalSpent: number;
   fixed: number;
@@ -444,6 +470,14 @@ export interface SpendStructureSummary {
   fixedPct: number;
   variablePct: number;
   fixedDrivers: string[];
+  byAccount: {
+    id: string;
+    label: string;
+    color: string;
+    total: number;
+    share: number;
+    accountId?: string;
+  }[];
   rails: {
     id: PaymentRailId;
     label: string;
@@ -488,13 +522,19 @@ export function buildSpendStructure(
   transactions: Transaction[],
   buckets: Bucket[],
   prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+  accounts: Account[] = [],
 ): SpendStructureSummary {
   const bucketMap = new Map(buckets.map((b) => [b.id, b]));
+  const accMap = new Map(accounts.map((a) => [a.id, a]));
   let fixed = 0;
   let variable = 0;
   let excludedTransfers = 0;
   const fixedDriverSet = new Set<string>();
   const railTotals = new Map<PaymentRailId, number>();
+  const accTotals = new Map<
+    string,
+    { label: string; color: string; total: number; accountId?: string }
+  >();
 
   for (const t of transactions) {
     const val = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
@@ -518,11 +558,33 @@ export function buildSpendStructure(
 
     const rail = detectPaymentRail(t);
     railTotals.set(rail, (railTotals.get(rail) ?? 0) + signed);
+
+    const acc = t.accountId ? accMap.get(t.accountId) : undefined;
+    const accKey = acc ? acc.id : `src:${(t.source || 'Manual').toLowerCase()}`;
+    const prevAcc = accTotals.get(accKey) ?? {
+      label: acc ? acc.name : (t.source || 'Manual').replace(/\s*PDF$/i, ''),
+      color: acc ? acc.color : RAIL_META[rail].color,
+      total: 0,
+      accountId: acc?.id,
+    };
+    prevAcc.total += signed;
+    accTotals.set(accKey, prevAcc);
   }
 
   fixed = Math.max(0, fixed);
   variable = Math.max(0, variable);
   const totalSpent = fixed + variable;
+
+  const positiveAccounts = Array.from(accTotals.entries())
+    .map(([id, a]) => ({ ...a, id, total: Math.max(0, a.total) }))
+    .filter((a) => a.total > 0);
+  const accSum = positiveAccounts.reduce((s, a) => s + a.total, 0);
+  const byAccount = positiveAccounts
+    .map((a) => ({
+      ...a,
+      share: accSum > 0 ? (a.total / accSum) * 100 : 0,
+    }))
+    .sort((a, b) => b.total - a.total);
 
   const positiveRails = (['credit_card', 'checking_debit', 'upi_wallet', 'manual'] as PaymentRailId[])
     .map((id) => ({
@@ -548,6 +610,7 @@ export function buildSpendStructure(
     fixedPct: totalSpent > 0 ? (fixed / totalSpent) * 100 : 0,
     variablePct: totalSpent > 0 ? (variable / totalSpent) * 100 : 0,
     fixedDrivers: Array.from(fixedDriverSet),
+    byAccount,
     rails,
     excludedTransfers,
   };
@@ -759,17 +822,30 @@ export function summarizePortfolio(
 }
 
 export function summarizeNetWorth(
-  accounts: NetWorthAccount[],
+  manualAccounts: NetWorthAccount[],
   holdings: InvestmentHolding[],
   prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+  linkedAccounts: Account[] = [],
 ) {
   let assets = 0;
   let liabilities = 0;
 
-  for (const a of accounts) {
+  for (const a of manualAccounts) {
     const val = convertCurrency(a.balance, a.currency, prefs.displayCurrency, prefs.usdToInrRate);
     if (a.kind === 'asset') assets += val;
     else liabilities += val;
+  }
+
+  for (const acc of linkedAccounts) {
+    if (acc.archived || acc.includeInNetWorth === false || typeof acc.currentBalance !== 'number') {
+      continue;
+    }
+    const val = convertCurrency(acc.currentBalance, acc.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    if (acc.type === 'credit_card' || acc.type === 'loan') {
+      liabilities += val;
+    } else if (acc.type !== 'brokerage') {
+      assets += val;
+    }
   }
 
   const portfolio = summarizePortfolio(holdings, prefs);

@@ -1,10 +1,12 @@
 <script lang="ts">
   import { ArrowRightLeft, FolderTree, Plus, Search, Tag, Trash2, X } from 'lucide-svelte';
+  import AccountSwitcher from '../components/AccountSwitcher.svelte';
   import CategoryManagerDrawer from '../components/CategoryManagerDrawer.svelte';
   import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
   import type { Bucket, Transaction } from '../lib/types';
   import {
     convertCurrency,
+    filterTransactionsByAccount,
     filterTransactionsInRange,
     formatMoney,
     getBucketDisplayPath,
@@ -53,10 +55,12 @@
   );
 
   const filteredRows = $derived.by(() => {
-    const base =
-      scope === 'window'
-        ? filterTransactionsInRange(vaultStore.vault.transactions, range)
-        : vaultStore.vault.transactions;
+    const byAcc = filterTransactionsByAccount(
+      vaultStore.vault.transactions,
+      vaultStore.selectedAccountId,
+      vaultStore.vault.accounts,
+    );
+    const base = scope === 'window' ? filterTransactionsInRange(byAcc, range) : byAcc;
 
     const q = query.trim().toLowerCase();
     const out: { tx: Transaction; isSecondary: boolean }[] = [];
@@ -180,6 +184,8 @@
 </script>
 
 <div class="space-y-5">
+  <AccountSwitcher />
+
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
       <div class="text-xs font-medium text-[var(--text-muted)]">

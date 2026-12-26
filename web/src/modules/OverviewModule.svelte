@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ArrowUpRight, ChevronDown, ChevronRight, Plus, ScanLine, SlidersHorizontal } from 'lucide-svelte';
+  import AccountSwitcher from '../components/AccountSwitcher.svelte';
   import CashflowChart from '../components/CashflowChart.svelte';
   import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
   import type { Transaction, WindowMode } from '../lib/types';
@@ -10,6 +11,7 @@
     buildSpendStructure,
     classifyCashflowRole,
     convertCurrency,
+    filterTransactionsByAccount,
     filterTransactionsInRange,
     formatMoney,
     getBucketDisplayPath,
@@ -27,16 +29,29 @@
   let showWindowTuner = $state(false);
   let expandedBuckets = $state<Record<string, boolean>>({});
   let activityFilter = $state<'all' | 'income' | 'spend'>('all');
+  let railMode = $state<'accounts' | 'rails'>('accounts');
   let quickPickerOpen = $state(false);
   let quickPickerTxId = $state<string | null>(null);
 
   const range = $derived(resolveDateRange(vaultStore.windowMode, prefs));
-  const rangeTxs = $derived(filterTransactionsInRange(vaultStore.vault.transactions, range));
+  const accountFilteredTxs = $derived(
+    filterTransactionsByAccount(
+      vaultStore.vault.transactions,
+      vaultStore.selectedAccountId,
+      vaultStore.vault.accounts,
+    ),
+  );
+  const rangeTxs = $derived(filterTransactionsInRange(accountFilteredTxs, range));
   const bucketById = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
+  const activeAccount = $derived(
+    vaultStore.vault.accounts.find((a) => a.id === vaultStore.selectedAccountId) ?? null,
+  );
 
   const cashflow = $derived(buildCashflowSummary(rangeTxs, vaultStore.vault.buckets, prefs));
-  const series = $derived(buildCashflowSeries(vaultStore.vault.transactions, vaultStore.vault.buckets, range, prefs));
-  const structure = $derived(buildSpendStructure(rangeTxs, vaultStore.vault.buckets, prefs));
+  const series = $derived(buildCashflowSeries(accountFilteredTxs, vaultStore.vault.buckets, range, prefs));
+  const structure = $derived(
+    buildSpendStructure(rangeTxs, vaultStore.vault.buckets, prefs, vaultStore.vault.accounts),
+  );
   const breakdown = $derived(buildBucketBreakdown(rangeTxs, vaultStore.vault.buckets, prefs));
 
   const monthlySubBurn = $derived(
@@ -50,7 +65,12 @@
   );
 
   const netWorthSummary = $derived(
-    summarizeNetWorth(vaultStore.vault.netWorthAccounts, vaultStore.vault.holdings, prefs),
+    summarizeNetWorth(
+      vaultStore.vault.netWorthAccounts,
+      vaultStore.vault.holdings,
+      prefs,
+      vaultStore.vault.accounts,
+    ),
   );
 
   // Active Hero numbers (live-scrubbed or full-window)
@@ -64,7 +84,7 @@
 
   const recentTxs = $derived.by(() => {
     const out: Transaction[] = [];
-    for (const tx of vaultStore.vault.transactions) {
+    for (const tx of accountFilteredTxs) {
       const role = classifyCashflowRole(tx, bucketById);
       if (activityFilter === 'income' && role !== 'income') continue;
       if (activityFilter === 'spend' && role !== 'spend' && role !== 'refund') continue;
@@ -109,18 +129,32 @@
   }
 </script>
 
-<div class="space-y-8">
+<div class="space-y-7">
+  <AccountSwitcher />
+
   <!-- Hero Cashflow Header + Single Diverging Cashflow Plot -->
   <section>
     <div class="flex items-start justify-between gap-4">
       <div>
-        <div class="text-xs font-medium text-[var(--text-muted)] tracking-tight">
-          {#if hovered}
-            {hovered.rangeLabel}
-          {:else if hasAnyEarningsInWindow}
-            Net Cashflow · {range.label}
-          {:else}
-            Spent · {range.label}
+        <div class="text-xs font-medium text-[var(--text-muted)] tracking-tight flex flex-wrap items-center gap-2">
+          <span>
+            {#if hovered}
+              {hovered.rangeLabel}
+            {:else if activeAccount?.type === 'credit_card'}
+              {activeAccount.name} · {range.label}
+            {:else if activeAccount}
+              {activeAccount.name} · {range.label}
+            {:else if hasAnyEarningsInWindow}
+              Net Cashflow · {range.label}
+            {:else}
+              Spent · {range.label}
+            {/if}
+          </span>
+          {#if activeAccount?.type === 'credit_card' && activeAccount.creditLimit && typeof activeAccount.currentBalance === 'number'}
+            {@const util = (activeAccount.currentBalance / activeAccount.creditLimit) * 100}
+            <span class="px-2 py-0.5 rounded-full surface-subtle text-[11px] tabular">
+              Balance {formatMoney(activeAccount.currentBalance, activeAccount.currency)} / {formatMoney(activeAccount.creditLimit, activeAccount.currency)} ({util.toFixed(0)}%)
+            </span>
           {/if}
         </div>
 
@@ -355,37 +389,86 @@
         </div>
       </div>
 
-      <!-- By Payment Rail -->
+      <!-- By Account & Card (with Rails micro-toggle & 1-click drill-down) -->
       <div class="surface rounded-2xl p-4 flex flex-col justify-between gap-3.5">
         <div class="space-y-3.5">
-          <div class="flex items-center justify-between">
-            <h2 class="text-xs font-semibold tracking-tight">By Payment Rail</h2>
-            <span class="text-[11px] text-[var(--text-faint)]">Non-overlapping</span>
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-xs font-semibold tracking-tight">
+              {railMode === 'accounts' ? 'By Account & Card' : 'By Payment Rail'}
+            </h2>
+            <div class="flex rounded-full surface-subtle p-0.5 text-[10px] font-medium">
+              <button
+                type="button"
+                class="px-2 py-0.5 rounded-full {railMode === 'accounts' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+                onclick={() => (railMode = 'accounts')}
+              >
+                Accounts
+              </button>
+              <button
+                type="button"
+                class="px-2 py-0.5 rounded-full {railMode === 'rails' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+                onclick={() => (railMode = 'rails')}
+              >
+                Rails
+              </button>
+            </div>
           </div>
 
-          <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
-            {#each structure.rails as rail}
-              <div
-                style={`width:${Math.max(2, rail.share)}%; background:${rail.color}`}
-                title={`${rail.label}: ${formatMoney(rail.total, currency)} (${rail.share.toFixed(0)}%)`}
-              ></div>
-            {/each}
-          </div>
+          {#if railMode === 'accounts'}
+            <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
+              {#each structure.byAccount as item}
+                <div
+                  style={`width:${Math.max(2, item.share)}%; background:${item.color}`}
+                  title={`${item.label}: ${formatMoney(item.total, currency)} (${item.share.toFixed(0)}%)`}
+                ></div>
+              {/each}
+            </div>
 
-          <div class="space-y-2 text-xs">
-            {#each structure.rails as rail}
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="w-2 h-2 rounded-full shrink-0" style={`background:${rail.color}`}></span>
-                  <span class="font-medium truncate">{rail.label}</span>
+            <div class="space-y-2 text-xs">
+              {#each structure.byAccount as item}
+                <button
+                  type="button"
+                  class="w-full flex items-center justify-between gap-2 text-left hover:opacity-80 transition-opacity"
+                  onclick={() => {
+                    if (item.accountId) vaultStore.selectedAccountId = item.accountId;
+                  }}
+                >
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2 h-2 rounded-full shrink-0" style={`background:${item.color}`}></span>
+                    <span class="font-medium truncate">{item.label}</span>
+                  </div>
+                  <div class="text-right tabular shrink-0">
+                    <span class="font-semibold">{formatMoney(item.total, currency)}</span>
+                    <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{item.share.toFixed(0)}%</span>
+                  </div>
+                </button>
+              {/each}
+            </div>
+          {:else}
+            <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
+              {#each structure.rails as rail}
+                <div
+                  style={`width:${Math.max(2, rail.share)}%; background:${rail.color}`}
+                  title={`${rail.label}: ${formatMoney(rail.total, currency)} (${rail.share.toFixed(0)}%)`}
+                ></div>
+              {/each}
+            </div>
+
+            <div class="space-y-2 text-xs">
+              {#each structure.rails as rail}
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2 h-2 rounded-full shrink-0" style={`background:${rail.color}`}></span>
+                    <span class="font-medium truncate">{rail.label}</span>
+                  </div>
+                  <div class="text-right tabular shrink-0">
+                    <span class="font-semibold">{formatMoney(rail.total, currency)}</span>
+                    <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{rail.share.toFixed(0)}%</span>
+                  </div>
                 </div>
-                <div class="text-right tabular shrink-0">
-                  <span class="font-semibold">{formatMoney(rail.total, currency)}</span>
-                  <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{rail.share.toFixed(0)}%</span>
-                </div>
-              </div>
-            {/each}
-          </div>
+              {/each}
+            </div>
+          {/if}
         </div>
 
         {#if structure.excludedTransfers > 0}
