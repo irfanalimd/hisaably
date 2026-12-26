@@ -18,32 +18,118 @@ const MONTHS: Record<string, number> = {
   dec: 12,
 };
 
-export function detectBankKind(text: string): { kind: DetectedDocumentKind; label: string } {
+const CREDIT_CARD_SIGNALS_RE =
+  /\b(credit card|minimum payment due|new balance total|total credit line|credit access line|available credit|cash advance|purchases and adjustments|payment thank you|statement closing date|billing cycle|reward points|rewards summary|customized cash rewards|unlimited cash rewards|travel rewards|sapphire|freedom unlimited|freedom flex|apple card|american express|amex|capital one|discover card|citi custom cash|citi double cash|bilt mastercard|sbi card|total amount due|minimum amount due)\b/i;
+
+const BANK_CHECKING_SIGNALS_RE =
+  /\b(advantage banking|advantage plus|advantage safebalance|checking summary|savings summary|deposits and other additions|withdrawals and other subtractions|atm and debit card subtractions|beginning balance|ending balance|daily ledger balance|txn date\s+value date|opening balance|closing balance|savings account)\b/i;
+
+export function isCreditCardStatement(text: string): boolean {
+  const hasCardSignals = CREDIT_CARD_SIGNALS_RE.test(text);
+  const hasCheckingSignals = BANK_CHECKING_SIGNALS_RE.test(text);
+  if (hasCardSignals && !hasCheckingSignals) return true;
+  // Strong card-only signals override generic "opening/closing balance" wording
+  if (
+    /\b(minimum payment due|total credit line|credit access line|purchases and adjustments|total amount due|minimum amount due|sapphire|freedom unlimited|customized cash rewards|apple card)\b/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function detectBankKind(text: string): {
+  kind: DetectedDocumentKind;
+  label: string;
+  isCard: boolean;
+} {
   const lower = text.toLowerCase();
+  const isCard = isCreditCardStatement(text);
+
   if (
     lower.includes('state bank of india') ||
+    lower.includes('sbi card') ||
     /\bsbi\b/.test(lower) ||
     lower.includes('onlinesbi') ||
     lower.includes('sbin0')
   ) {
-    return { kind: 'sbi_statement', label: 'State Bank of India Statement' };
+    return {
+      kind: 'sbi_statement',
+      label: isCard ? 'SBI Credit Card' : 'SBI Bank Statement',
+      isCard,
+    };
   }
   if (lower.includes('icici bank') || /\bicici\b/.test(lower) || lower.includes('icic0')) {
-    return { kind: 'icici_statement', label: 'ICICI Bank Statement' };
+    return {
+      kind: 'icici_statement',
+      label: isCard ? 'ICICI Credit Card' : 'ICICI Bank Statement',
+      isCard,
+    };
   }
-  if (lower.includes('bank of america') || lower.includes('bofa') || lower.includes('bankofamerica.com')) {
-    return { kind: 'bofa_statement', label: 'Bank of America Statement' };
+  if (
+    lower.includes('bank of america') ||
+    lower.includes('bofa') ||
+    lower.includes('bankofamerica.com')
+  ) {
+    return {
+      kind: 'bofa_statement',
+      label: isCard ? 'Bank of America Credit Card' : 'Bank of America Checking',
+      isCard,
+    };
   }
   if (
     lower.includes('jpmorgan chase') ||
     lower.includes('chase.com') ||
     /\bchase\b/.test(lower) ||
     lower.includes('sapphire') ||
-    lower.includes('freedom unlimited')
+    lower.includes('freedom unlimited') ||
+    lower.includes('freedom flex')
   ) {
-    return { kind: 'chase_statement', label: 'Chase Bank Statement' };
+    return {
+      kind: 'chase_statement',
+      label: isCard ? 'Chase Credit Card' : 'Chase Bank Statement',
+      isCard,
+    };
   }
-  return { kind: 'generic_bank_statement', label: 'Bank / Card Statement' };
+
+  // Named fallback issuers (Amex, Apple Card, Capital One, Citi, Discover, HDFC, Axis)
+  if (lower.includes('american express') || /\bamex\b/.test(lower)) {
+    return { kind: 'generic_bank_statement', label: 'Amex Credit Card', isCard: true };
+  }
+  if (lower.includes('apple card') || lower.includes('goldman sachs bank usa')) {
+    return { kind: 'generic_bank_statement', label: 'Apple Card Statement', isCard: true };
+  }
+  if (lower.includes('capital one')) {
+    return {
+      kind: 'generic_bank_statement',
+      label: isCard ? 'Capital One Credit Card' : 'Capital One Bank',
+      isCard,
+    };
+  }
+  if (lower.includes('citibank') || lower.includes('citi.com')) {
+    return {
+      kind: 'generic_bank_statement',
+      label: isCard ? 'Citi Credit Card' : 'Citi Bank Statement',
+      isCard,
+    };
+  }
+  if (lower.includes('discover.com') || lower.includes('discover card')) {
+    return { kind: 'generic_bank_statement', label: 'Discover Credit Card', isCard: true };
+  }
+  if (lower.includes('hdfc bank')) {
+    return {
+      kind: 'generic_bank_statement',
+      label: isCard ? 'HDFC Credit Card' : 'HDFC Bank Statement',
+      isCard,
+    };
+  }
+
+  return {
+    kind: 'generic_bank_statement',
+    label: isCard ? 'Credit Card Statement' : 'Bank Statement',
+    isCard,
+  };
 }
 
 function inferStatementYear(text: string): number {
@@ -123,7 +209,10 @@ function parseAmount(token: string): number {
 }
 
 const SKIP_LINE_RE =
-  /\b(opening balance|closing balance|brought forward|carried forward|statement summary|total debits|total credits|page \d+ of \d+|account summary|previous balance|new balance|minimum payment due|available credit|date\s+description|txn date\s+value date)\b/i;
+  /\b(opening balance|closing balance|beginning balance|ending balance|brought forward|carried forward|statement summary|total debits|total credits|total purchases|total payments|total deposits|total withdrawals|total fees|total interest|page \d+ of \d+|account summary|previous balance|new balance|minimum payment due|available credit|credit line|date\s+description|txn date\s+value date|transaction date\s+posting date|totals year-to-date)\b/i;
+
+const CARD_BILL_PAYMENT_RE =
+  /\b(credit crd epay|credit card bill payment|card payment|payment thank you|autopay payment|online payment.*thank you|ba electronic payment)\b/i;
 
 function makeDraft(
   date: string,
@@ -137,33 +226,35 @@ function makeDraft(
 ): ParsedTransactionDraft {
   const merchant = cleanMerchantName(rawDesc);
   const { bucketId, isSubscription } = classifyMerchant(merchant, rawDesc, customRules);
+  // Auto-uncheck credits AND credit card bill payoffs from checking to avoid double-counting card spend
+  const isCardPayoff = CARD_BILL_PAYMENT_RE.test(rawDesc);
   return {
     date,
     merchant,
     amount: Math.round(Math.abs(amount) * 100) / 100,
     currency,
     direction,
-    bucketId,
+    bucketId: isCardPayoff ? 'transfers' : bucketId,
     isSubscription,
     source,
     note: rawDesc.trim().slice(0, 140),
     confidence,
     importedHash: buildImportHash(date, Math.abs(amount), currency, merchant),
-    selected: direction === 'debit',
+    selected: direction === 'debit' && !isCardPayoff,
   };
 }
 
 /**
- * State Bank of India (SBI) PDF statement parser
- * Handles typical columns: Txn Date | Value Date | Description | Ref No | Debit | Credit | Balance
+ * State Bank of India (SBI Savings & SBI Credit Card) PDF parser
  */
-function parseSBI(text: string, customRules: MerchantRule[]): ParsedTransactionDraft[] {
+function parseSBI(text: string, isCard: boolean, customRules: MerchantRule[]): ParsedTransactionDraft[] {
   const year = inferStatementYear(text);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
   let prevBalance: number | null = null;
 
-  const dateStartRe = /^(\d{1,2}[\s\-/](?:[A-Za-z]{3}|\d{2})[\s\-/]\d{2,4})\s+(?:(\d{1,2}[\s\-/](?:[A-Za-z]{3}|\d{2})[\s\-/]\d{2,4})\s+)?(.+)$/;
+  const dateStartRe =
+    /^(\d{1,2}[\s\-/](?:[A-Za-z]{3}|\d{2})[\s\-/]\d{2,4})\s+(?:(\d{1,2}[\s\-/](?:[A-Za-z]{3}|\d{2})[\s\-/]\d{2,4})\s+)?(.+)$/;
 
   for (const line of lines) {
     if (SKIP_LINE_RE.test(line)) {
@@ -180,17 +271,23 @@ function parseSBI(text: string, customRules: MerchantRule[]): ParsedTransactionD
     if (!date) continue;
 
     const rest = m[3];
-    const amounts = [...rest.matchAll(/(?:₹\s*)?(\d{1,3}(?:,\d{2,3})*\.\d{2}|\d+\.\d{2})/g)];
+    const amounts = [...rest.matchAll(/(?:₹\s*|INR\s*)?(\d{1,3}(?:,\d{2,3})*\.\d{2}|\d+\.\d{2})(?:\s*(CR|DR|C|D))?/gi)];
     if (amounts.length === 0) continue;
 
     let amount = NaN;
-    let balance: number | null = null;
     let direction: 'debit' | 'credit' = 'debit';
 
-    if (amounts.length >= 2) {
-      balance = parseAmount(amounts[amounts.length - 1][1]);
+    if (isCard) {
+      const last = amounts[amounts.length - 1];
+      amount = parseAmount(last[1]);
+      const flag = (last[2] || '').toUpperCase();
+      if (flag === 'CR' || flag === 'C' || /\b(PAYMENT RECEIVED|REFUND|CASHBACK)\b/i.test(rest)) {
+        direction = 'credit';
+      }
+    } else if (amounts.length >= 2) {
+      const balance = parseAmount(amounts[amounts.length - 1][1]);
       amount = parseAmount(amounts[amounts.length - 2][1]);
-      if (prevBalance !== null && balance !== null && !Number.isNaN(balance)) {
+      if (prevBalance !== null && !Number.isNaN(balance)) {
         direction = balance > prevBalance ? 'credit' : 'debit';
       } else if (/\b(BY TRANSFER|CREDIT|UPI\/CR|SALARY|REFUND|INTEREST)\b/i.test(rest)) {
         direction = 'credit';
@@ -206,22 +303,23 @@ function parseSBI(text: string, customRules: MerchantRule[]): ParsedTransactionD
     const desc = (firstAmtIdx > 0 ? rest.slice(0, firstAmtIdx) : rest).trim();
     if (!desc) continue;
 
-    drafts.push(makeDraft(date, desc, amount, 'INR', direction, 'SBI PDF', customRules, 0.9));
+    drafts.push(
+      makeDraft(date, desc, amount, 'INR', direction, isCard ? 'SBI Card PDF' : 'SBI PDF', customRules, 0.9),
+    );
   }
 
   return drafts;
 }
 
 /**
- * ICICI Bank (Savings & Credit Card) PDF statement parser
+ * ICICI Bank (Savings & Credit Card) PDF parser
  */
-function parseICICI(text: string, customRules: MerchantRule[]): ParsedTransactionDraft[] {
+function parseICICI(text: string, isCard: boolean, customRules: MerchantRule[]): ParsedTransactionDraft[] {
   const year = inferStatementYear(text);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
   let prevBalance: number | null = null;
 
-  const isCreditCard = /credit card|reward points|statement period|total amount due/i.test(text);
   const lineRe = /^(?:\d+\s+)?(\d{1,2}[\/\-](?:\d{1,2}|[A-Za-z]{3})[\/\-]\d{2,4})\s+(.+)$/;
 
   for (const line of lines) {
@@ -238,7 +336,7 @@ function parseICICI(text: string, customRules: MerchantRule[]): ParsedTransactio
     let amount = NaN;
     let direction: 'debit' | 'credit' = 'debit';
 
-    if (isCreditCard) {
+    if (isCard) {
       const last = amounts[amounts.length - 1];
       amount = parseAmount(last[1]);
       if ((last[2] && last[2].toUpperCase() === 'CR') || /\b(PAYMENT RECEIVED|REFUND|CASHBACK)\b/i.test(rest)) {
@@ -270,7 +368,7 @@ function parseICICI(text: string, customRules: MerchantRule[]): ParsedTransactio
         amount,
         'INR',
         direction,
-        isCreditCard ? 'ICICI Card PDF' : 'ICICI PDF',
+        isCard ? 'ICICI Card PDF' : 'ICICI PDF',
         customRules,
         0.9,
       ),
@@ -281,14 +379,17 @@ function parseICICI(text: string, customRules: MerchantRule[]): ParsedTransactio
 }
 
 /**
- * Bank of America (Checking & Credit Card) PDF statement parser (USD)
+ * Bank of America (Checking/Savings AND Credit Card) PDF statement parser (USD)
+ * Handles BofA Card rows: MM/DD  MM/DD  MERCHANT  REF4  ACCT4  16.45
+ * Handles BofA Checking rows: MM/DD/YY  DESCRIPTION  -42.18
  */
-function parseBofA(text: string, customRules: MerchantRule[]): ParsedTransactionDraft[] {
+function parseBofA(text: string, isCard: boolean, customRules: MerchantRule[]): ParsedTransactionDraft[] {
   const year = inferStatementYear(text);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
 
-  const lineRe = /^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+(?:\d{1,2}\/\d{1,2}\s+)?(.+?)\s+(-?\$?\d{1,3}(?:,\d{3})*\.\d{2})(?:\s+-?\$?\d{1,3}(?:,\d{3})*\.\d{2})?$/;
+  const lineRe =
+    /^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+(?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s+)?(.+?)\s+(-?\$?\d{1,3}(?:,\d{3})*\.\d{2})(?:\s+-?\$?\d{1,3}(?:,\d{3})*\.\d{2})?$/;
 
   let sectionDir: 'debit' | 'credit' = 'debit';
   for (const line of lines) {
@@ -296,7 +397,7 @@ function parseBofA(text: string, customRules: MerchantRule[]): ParsedTransaction
       sectionDir = 'credit';
       continue;
     }
-    if (/withdrawals and other subtractions|purchases and adjustments|atm and debit card/i.test(line)) {
+    if (/withdrawals and other subtractions|purchases and adjustments|atm and debit card|other subtractions|fees|interest charged/i.test(line)) {
       sectionDir = 'debit';
       continue;
     }
@@ -307,40 +408,64 @@ function parseBofA(text: string, customRules: MerchantRule[]): ParsedTransaction
     const date = normalizeDateString(m[1], year, true);
     if (!date) continue;
 
-    const desc = m[2].trim();
+    // Strip BofA Credit Card trailing 4-digit Reference Number & 4-digit Account Number columns
+    let desc = m[2].trim();
+    if (isCard) {
+      desc = desc.replace(/\s+\d{4}\s+\d{4}\s*$/, '').replace(/\s+\d{4}\s*$/, '').trim();
+    }
+
     const rawAmt = parseAmount(m[3]);
     if (!Number.isFinite(rawAmt) || rawAmt === 0) continue;
 
-    // On BofA checking, withdrawals are negative (-42.18); on BofA credit cards, purchases are positive & payments are negative.
-    const isCard = /bank of america.*card|cash rewards|travel rewards|credit line/i.test(text);
     let direction: 'debit' | 'credit';
     if (isCard) {
-      direction = rawAmt < 0 ? 'credit' : 'debit';
+      direction = rawAmt < 0 || sectionDir === 'credit' ? 'credit' : 'debit';
     } else if (rawAmt < 0) {
       direction = 'debit';
     } else {
       direction = sectionDir;
     }
 
-    drafts.push(makeDraft(date, desc, Math.abs(rawAmt), 'USD', direction, 'BofA PDF', customRules, 0.9));
+    drafts.push(
+      makeDraft(
+        date,
+        desc,
+        Math.abs(rawAmt),
+        'USD',
+        direction,
+        isCard ? 'BofA Card PDF' : 'BofA Checking PDF',
+        customRules,
+        0.92,
+      ),
+    );
   }
 
   return drafts;
 }
 
 /**
- * Chase Bank (Checking & Sapphire/Freedom Credit Cards) PDF statement parser (USD)
+ * Chase Bank (Checking AND Sapphire/Freedom Credit Cards) PDF statement parser (USD)
  */
-function parseChase(text: string, customRules: MerchantRule[]): ParsedTransactionDraft[] {
+function parseChase(text: string, isCard: boolean, customRules: MerchantRule[]): ParsedTransactionDraft[] {
   const year = inferStatementYear(text);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
 
-  const isCard = /sapphire|freedom|account activity|purchase|new balance|credit access line/i.test(text);
-  const lineRe = /^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+(.+?)\s+(-?\$?\d{1,3}(?:,\d{3})*\.\d{2})(?:\s+-?\$?\d{1,3}(?:,\d{3})*\.\d{2})?$/;
+  const lineRe =
+    /^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+(?:\d{1,2}\/\d{1,2}\s+)?(.+?)\s+(-?\$?\d{1,3}(?:,\d{3})*\.\d{2})(?:\s+-?\$?\d{1,3}(?:,\d{3})*\.\d{2})?$/;
 
+  let sectionDir: 'debit' | 'credit' = 'debit';
   for (const line of lines) {
+    if (/payments and other credits|deposits and additions/i.test(line)) {
+      sectionDir = 'credit';
+      continue;
+    }
+    if (/^\s*(purchase|purchases|atm & debit card withdrawals|electronic withdrawals|other withdrawals|fees charged)\b/i.test(line)) {
+      sectionDir = 'debit';
+      continue;
+    }
     if (SKIP_LINE_RE.test(line)) continue;
+
     const m = line.match(lineRe);
     if (!m) continue;
 
@@ -353,9 +478,12 @@ function parseChase(text: string, customRules: MerchantRule[]): ParsedTransactio
 
     let direction: 'debit' | 'credit';
     if (isCard) {
-      direction = rawAmt < 0 || /\bPAYMENT THANK YOU\b/i.test(desc) ? 'credit' : 'debit';
+      direction =
+        rawAmt < 0 || sectionDir === 'credit' || /\bPAYMENT THANK YOU\b/i.test(desc)
+          ? 'credit'
+          : 'debit';
     } else {
-      direction = rawAmt < 0 ? 'debit' : 'credit';
+      direction = rawAmt < 0 ? 'debit' : sectionDir;
     }
 
     drafts.push(
@@ -365,9 +493,9 @@ function parseChase(text: string, customRules: MerchantRule[]): ParsedTransactio
         Math.abs(rawAmt),
         'USD',
         direction,
-        isCard ? 'Chase Card PDF' : 'Chase PDF',
+        isCard ? 'Chase Card PDF' : 'Chase Checking PDF',
         customRules,
-        0.9,
+        0.92,
       ),
     );
   }
@@ -376,33 +504,66 @@ function parseChase(text: string, customRules: MerchantRule[]): ParsedTransactio
 }
 
 /**
- * Generic fallback parser for any tabular bank/credit card statement
+ * Generic fallback parser for any Credit Card (Amex, Apple Card, Citi, Capital One, Discover, HDFC) or Bank statement
  */
-function parseGenericStatement(text: string, customRules: MerchantRule[]): ParsedTransactionDraft[] {
+function parseGenericStatement(
+  text: string,
+  isCard: boolean,
+  sourceLabel: string,
+  customRules: MerchantRule[],
+): ParsedTransactionDraft[] {
   const year = inferStatementYear(text);
   const isINR = /₹|\binr\b|\brs\.?\b|ifsc|upi/i.test(text);
   const currency: Currency = isINR ? 'INR' : 'USD';
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
 
-  const lineRe = /^(\d{1,2}[\/\-](?:\d{1,2}|[A-Za-z]{3})[\/\-]?\d{0,4}|\d{4}-\d{2}-\d{2})\s+(.+?)\s+([-+]?[₹$]?\d{1,3}(?:,\d{2,3})*\.\d{2})(?:\s*(CR|DR))?/i;
+  const lineRe =
+    /^(\d{1,2}[\/\-](?:\d{1,2}|[A-Za-z]{3})[\/\-]?\d{0,4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3}\s+\d{1,2}(?:,?\s+\d{2,4})?)\s+(?:\d{1,2}[\/\-]\d{1,2}(?:[\/\-]\d{2,4})?\s+)?(.+?)\s+([-+]?[₹$]?\d{1,3}(?:,\d{2,3})*\.\d{2})(?:\s*(CR|DR))?(?:\s+[-+]?[₹$]?\d{1,3}(?:,\d{2,3})*\.\d{2})?$/i;
 
+  let sectionDir: 'debit' | 'credit' = 'debit';
   for (const line of lines) {
+    if (/payments and (other )?credits|deposits and (other )?additions/i.test(line)) {
+      sectionDir = 'credit';
+      continue;
+    }
+    if (/purchases|withdrawals|charges|new charges|transactions/i.test(line)) {
+      sectionDir = 'debit';
+      continue;
+    }
     if (SKIP_LINE_RE.test(line)) continue;
+
     const m = line.match(lineRe);
     if (!m) continue;
     const date = normalizeDateString(m[1], year, currency === 'USD');
     if (!date) continue;
-    const amount = parseAmount(m[3]);
-    if (!Number.isFinite(amount) || amount === 0) continue;
+
+    const rawAmt = parseAmount(m[3]);
+    if (!Number.isFinite(rawAmt) || rawAmt === 0) continue;
 
     const suffix = (m[4] || '').toUpperCase();
-    const direction: 'debit' | 'credit' =
-      suffix === 'CR' || (amount > 0 && /\b(deposit|refund|salary|credit)\b/i.test(m[2]))
-        ? 'credit'
-        : 'debit';
+    let direction: 'debit' | 'credit';
+    if (suffix === 'CR') {
+      direction = 'credit';
+    } else if (suffix === 'DR') {
+      direction = 'debit';
+    } else if (isCard) {
+      direction =
+        rawAmt < 0 || sectionDir === 'credit' || /\b(payment thank you|autopay payment|credit adjustment|refund)\b/i.test(m[2])
+          ? 'credit'
+          : 'debit';
+    } else {
+      direction =
+        rawAmt < 0
+          ? 'debit'
+          : sectionDir === 'credit' || /\b(deposit|refund|salary|payroll|credit)\b/i.test(m[2])
+            ? 'credit'
+            : 'debit';
+    }
 
-    drafts.push(makeDraft(date, m[2], Math.abs(amount), currency, direction, 'Statement PDF', customRules, 0.72));
+    drafts.push(
+      makeDraft(date, m[2], Math.abs(rawAmt), currency, direction, sourceLabel, customRules, 0.8),
+    );
   }
   return drafts;
 }
@@ -411,33 +572,30 @@ export function parseBankStatementText(
   text: string,
   customRules: MerchantRule[] = [],
 ): { kind: DetectedDocumentKind; kindLabel: string; transactions: ParsedTransactionDraft[] } {
-  const { kind, label } = detectBankKind(text);
+  const { kind, label, isCard } = detectBankKind(text);
   let transactions: ParsedTransactionDraft[] = [];
 
   switch (kind) {
     case 'sbi_statement':
-      transactions = parseSBI(text, customRules);
+      transactions = parseSBI(text, isCard, customRules);
       break;
     case 'icici_statement':
-      transactions = parseICICI(text, customRules);
+      transactions = parseICICI(text, isCard, customRules);
       break;
     case 'bofa_statement':
-      transactions = parseBofA(text, customRules);
+      transactions = parseBofA(text, isCard, customRules);
       break;
     case 'chase_statement':
-      transactions = parseChase(text, customRules);
+      transactions = parseChase(text, isCard, customRules);
       break;
     default:
-      transactions = parseGenericStatement(text, customRules);
+      transactions = parseGenericStatement(text, isCard, label, customRules);
       break;
   }
 
   // Fallback to generic line extractor if bank-specific parser found 0 rows
   if (transactions.length === 0 && kind !== 'generic_bank_statement') {
-    transactions = parseGenericStatement(text, customRules).map((t) => ({
-      ...t,
-      source: label.replace(' Statement', ' PDF'),
-    }));
+    transactions = parseGenericStatement(text, isCard, label, customRules);
   }
 
   return { kind, kindLabel: label, transactions };
