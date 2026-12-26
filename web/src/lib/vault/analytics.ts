@@ -454,7 +454,7 @@ export interface SpendStructureSummary {
   excludedTransfers: number;
 }
 
-const FIXED_ROOT_IDS = new Set(['housing', 'utilities', 'subscriptions']);
+const FIXED_ROOT_IDS = new Set(['housing', 'loans', 'utilities', 'subscriptions']);
 
 export function detectPaymentRail(tx: Transaction): PaymentRailId {
   const src = (tx.source || '').toLowerCase();

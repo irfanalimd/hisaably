@@ -55,90 +55,92 @@
   }
 }
 
-/* Custom hairline inputs & tactile surfaces */
-.surface {
-  background-color: var(--bg-elevated);
-  border: 1px solid var(--border);
-}
+@layer components {
+  /* Custom hairline inputs & tactile surfaces */
+  .surface {
+    background-color: var(--bg-elevated);
+    border: 1px solid var(--border);
+  }
 
-.surface-subtle {
-  background-color: var(--bg-subtle);
-  border: 1px solid var(--border);
-}
+  .surface-subtle {
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border);
+  }
 
-.hairline-b {
-  border-bottom: 1px solid var(--border);
-}
+  .hairline-b {
+    border-bottom: 1px solid var(--border);
+  }
 
-.hairline-t {
-  border-top: 1px solid var(--border);
-}
+  .hairline-t {
+    border-top: 1px solid var(--border);
+  }
 
-.hairline-r {
-  border-right: 1px solid var(--border);
-}
+  .hairline-r {
+    border-right: 1px solid var(--border);
+  }
 
-.input-clean {
-  background-color: var(--bg);
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: 10px;
-  padding: 0.625rem 0.875rem;
-  font-size: 0.9rem;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
-}
+  .input-clean {
+    background-color: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 0.625rem 0.875rem;
+    font-size: 0.9rem;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+  }
 
-.input-clean:focus {
-  outline: none;
-  border-color: var(--text);
-}
+  .input-clean:focus {
+    outline: none;
+    border-color: var(--text);
+  }
 
-.btn-primary {
-  background-color: var(--text);
-  color: var(--bg);
-  font-weight: 600;
-  border-radius: 9999px;
-  transition: opacity 120ms ease, transform 120ms ease;
-}
+  .btn-primary {
+    background-color: var(--text);
+    color: var(--bg);
+    font-weight: 600;
+    border-radius: 9999px;
+    transition: opacity 120ms ease, transform 120ms ease;
+  }
 
-.btn-primary:hover:not(:disabled) {
-  opacity: 0.88;
-}
+  .btn-primary:hover:not(:disabled) {
+    opacity: 0.88;
+  }
 
-.btn-primary:active:not(:disabled) {
-  transform: scale(0.985);
-}
+  .btn-primary:active:not(:disabled) {
+    transform: scale(0.985);
+  }
 
-.btn-primary:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
+  .btn-primary:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
 
-.btn-accent {
-  background-color: var(--accent);
-  color: #051107;
-  font-weight: 600;
-  border-radius: 9999px;
-  transition: opacity 120ms ease, transform 120ms ease;
-}
+  .btn-accent {
+    background-color: var(--accent);
+    color: #051107;
+    font-weight: 600;
+    border-radius: 9999px;
+    transition: opacity 120ms ease, transform 120ms ease;
+  }
 
-.btn-accent:hover:not(:disabled) {
-  opacity: 0.9;
-}
+  .btn-accent:hover:not(:disabled) {
+    opacity: 0.9;
+  }
 
-.btn-ghost {
-  color: var(--text-muted);
-  border-radius: 9999px;
-  transition: background-color 120ms ease, color 120ms ease;
-}
+  .btn-ghost {
+    color: var(--text-muted);
+    border-radius: 9999px;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
 
-.btn-ghost:hover {
-  background-color: var(--bg-subtle);
-  color: var(--text);
-}
+  .btn-ghost:hover {
+    background-color: var(--bg-subtle);
+    color: var(--text);
+  }
 
-.safe-bottom {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  .safe-bottom {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
 }
 
 .no-scrollbar::-webkit-scrollbar {

@@ -11,6 +11,7 @@ export const DEFAULT_BUCKETS: Bucket[] = [
   { id: 'groceries', name: 'Groceries', color: '#10B981', icon: 'shopping-bag', kind: 'expense' },
   { id: 'transport', name: 'Transport', color: '#3B82F6', icon: 'car', kind: 'expense' },
   { id: 'housing', name: 'Housing', color: '#6366F1', icon: 'home', kind: 'expense' },
+  { id: 'loans', name: 'Loans & EMIs', color: '#4F46E5', icon: 'landmark', kind: 'expense' },
   { id: 'utilities', name: 'Utilities', color: '#14B8A6', icon: 'zap', kind: 'expense' },
   { id: 'shopping', name: 'Shopping', color: '#F43F5E', icon: 'tag', kind: 'expense' },
   { id: 'health', name: 'Health', color: '#EF4444', icon: 'heart', kind: 'expense' },
@@ -24,6 +25,9 @@ export const DEFAULT_BUCKETS: Bucket[] = [
   { id: 'food-delivery', name: 'Delivery', color: '#EA580C', icon: 'utensils', kind: 'expense', parentId: 'food' },
   { id: 'beverages-coffee', name: 'Coffee', color: '#38BDF8', icon: 'coffee', kind: 'expense', parentId: 'beverages' },
   { id: 'beverages-drinks', name: 'Drinks & Bars', color: '#0284C7', icon: 'coffee', kind: 'expense', parentId: 'beverages' },
+  { id: 'loans-auto', name: 'Auto / Car EMI', color: '#6366F1', icon: 'car', kind: 'expense', parentId: 'loans' },
+  { id: 'loans-mortgage', name: 'Mortgage', color: '#4338CA', icon: 'home', kind: 'expense', parentId: 'loans' },
+  { id: 'loans-other', name: 'Student & Personal EMI', color: '#818CF8', icon: 'landmark', kind: 'expense', parentId: 'loans' },
 ];
 
 export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
@@ -301,6 +305,31 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'booking.com', bucketId: 'travel' },
   { pattern: 'makemytrip', bucketId: 'travel' },
   { pattern: 'irctc', bucketId: 'travel' },
+
+  // Loans & Monthly EMIs (Auto, Mortgage, Student, Personal)
+  { pattern: 'honda finance', bucketId: 'loans-auto' },
+  { pattern: 'american honda', bucketId: 'loans-auto' },
+  { pattern: 'honda fin', bucketId: 'loans-auto' },
+  { pattern: 'toyota financial', bucketId: 'loans-auto' },
+  { pattern: 'chase auto', bucketId: 'loans-auto' },
+  { pattern: 'capital one auto', bucketId: 'loans-auto' },
+  { pattern: 'ally auto', bucketId: 'loans-auto' },
+  { pattern: 'ford credit', bucketId: 'loans-auto' },
+  { pattern: 'tesla finance', bucketId: 'loans-auto' },
+  { pattern: 'car loan', bucketId: 'loans-auto' },
+  { pattern: 'auto loan', bucketId: 'loans-auto' },
+  { pattern: 'auto finance', bucketId: 'loans-auto' },
+  { pattern: 'rocket mortgage', bucketId: 'loans-mortgage' },
+  { pattern: 'mr cooper', bucketId: 'loans-mortgage' },
+  { pattern: 'pennymac', bucketId: 'loans-mortgage' },
+  { pattern: 'loancare', bucketId: 'loans-mortgage' },
+  { pattern: 'home loan', bucketId: 'loans-mortgage' },
+  { pattern: 'mortgage', bucketId: 'loans-mortgage' },
+  { pattern: 'nelnet', bucketId: 'loans-other' },
+  { pattern: 'mohela', bucketId: 'loans-other' },
+  { pattern: 'navient', bucketId: 'loans-other' },
+  { pattern: 'sallie mae', bucketId: 'loans-other' },
+  { pattern: 'sofi loan', bucketId: 'loans-other' },
 
   // Housing
   { pattern: 'bilt', bucketId: 'housing' },

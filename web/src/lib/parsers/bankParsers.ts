@@ -440,7 +440,11 @@ function parseICICI(text: string, isCard: boolean, customRules: MerchantRule[]):
  */
 function parseBofA(text: string, isCard: boolean, customRules: MerchantRule[]): ParsedTransactionDraft[] {
   const period = inferStatementPeriod(text);
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  // Collapse multi-space PDF.js gaps on every line so section headers ("Deposits  and  other  additions") always match!
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
 
   const lineRe =
@@ -448,11 +452,11 @@ function parseBofA(text: string, isCard: boolean, customRules: MerchantRule[]): 
 
   let sectionDir: 'debit' | 'credit' = 'debit';
   for (const line of lines) {
-    if (/deposits and other additions|payments and other credits/i.test(line)) {
+    if (/deposits and other additions|payments and other credits|other additions/i.test(line)) {
       sectionDir = 'credit';
       continue;
     }
-    if (/withdrawals and other subtractions|purchases and adjustments|atm and debit card|other subtractions|fees|interest charged/i.test(line)) {
+    if (/withdrawals and other subtractions|purchases and adjustments|atm and debit card|other subtractions|service fees|fees charged|interest charged/i.test(line)) {
       sectionDir = 'debit';
       continue;
     }
@@ -477,6 +481,11 @@ function parseBofA(text: string, isCard: boolean, customRules: MerchantRule[]): 
       direction = rawAmt < 0 || sectionDir === 'credit' ? 'credit' : 'debit';
     } else if (rawAmt < 0) {
       direction = 'debit';
+    } else if (
+      /\b(des:payroll|direct deposit|des:expense|irs treas|tax ref|zelle payment from)\b/i.test(desc)
+    ) {
+      // Positive checking amounts with unmistakable deposit/payroll descriptors are ALWAYS credits
+      direction = 'credit';
     } else {
       direction = sectionDir;
     }
@@ -504,7 +513,10 @@ function parseBofA(text: string, isCard: boolean, customRules: MerchantRule[]): 
  */
 function parseChase(text: string, isCard: boolean, customRules: MerchantRule[]): ParsedTransactionDraft[] {
   const period = inferStatementPeriod(text);
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
 
   const lineRe =
@@ -572,7 +584,10 @@ function parseGenericStatement(
   const period = inferStatementPeriod(text);
   const isINR = /₹|\binr\b|\brs\.?\b|ifsc|upi/i.test(text);
   const currency: Currency = isINR ? 'INR' : 'USD';
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
   const drafts: ParsedTransactionDraft[] = [];
 
   const lineRe =
