@@ -1,18 +1,25 @@
 import type { Bucket, MerchantRule, VaultData } from '../types';
 
 export const DEFAULT_BUCKETS: Bucket[] = [
+  // Core Top-Level Categories
   { id: 'food', name: 'Food', color: '#F97316', icon: 'utensils', kind: 'expense' },
   { id: 'beverages', name: 'Beverages', color: '#0EA5E9', icon: 'coffee', kind: 'expense' },
+  { id: 'entertainment', name: 'Entertainment', color: '#EC4899', icon: 'sparkles', kind: 'expense' },
   { id: 'subscriptions', name: 'Subscriptions', color: '#8B5CF6', icon: 'repeat', kind: 'subscription' },
   { id: 'groceries', name: 'Groceries', color: '#10B981', icon: 'shopping-bag', kind: 'expense' },
   { id: 'transport', name: 'Transport', color: '#3B82F6', icon: 'car', kind: 'expense' },
   { id: 'housing', name: 'Housing', color: '#6366F1', icon: 'home', kind: 'expense' },
   { id: 'utilities', name: 'Utilities', color: '#14B8A6', icon: 'zap', kind: 'expense' },
-  { id: 'shopping', name: 'Shopping', color: '#EC4899', icon: 'tag', kind: 'expense' },
+  { id: 'shopping', name: 'Shopping', color: '#F43F5E', icon: 'tag', kind: 'expense' },
   { id: 'health', name: 'Health', color: '#EF4444', icon: 'heart', kind: 'expense' },
   { id: 'travel', name: 'Travel', color: '#F59E0B', icon: 'plane', kind: 'expense' },
   { id: 'transfers', name: 'Transfers', color: '#64748B', icon: 'arrow-left-right', kind: 'transfer' },
   { id: 'other', name: 'Other', color: '#71717A', icon: 'circle-dot', kind: 'expense' },
+  // Starter Subcategories (nested cleanly under parents; users can add/edit/delete freely)
+  { id: 'food-dining', name: 'Dining Out', color: '#FB923C', icon: 'utensils', kind: 'expense', parentId: 'food' },
+  { id: 'food-delivery', name: 'Delivery', color: '#EA580C', icon: 'utensils', kind: 'expense', parentId: 'food' },
+  { id: 'beverages-coffee', name: 'Coffee', color: '#38BDF8', icon: 'coffee', kind: 'expense', parentId: 'beverages' },
+  { id: 'beverages-drinks', name: 'Drinks & Bars', color: '#0284C7', icon: 'coffee', kind: 'expense', parentId: 'beverages' },
 ];
 
 export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [

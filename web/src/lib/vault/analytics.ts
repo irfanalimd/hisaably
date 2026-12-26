@@ -196,40 +196,175 @@ export interface BucketBreakdownItem {
   bucket: Bucket;
   total: number;
   count: number;
-  share: number; // 0..100
+  share: number; // 0..100 — sums to 100% strictly across primary categories (zero overlap)
+  plannedBudget?: number;
+  subcategories: {
+    bucket: Bucket;
+    total: number;
+    count: number;
+    shareOfParent: number;
+  }[];
+  crossTaggedCount: number; // Informational only — NEVER added into total or share
 }
 
+export function resolveRootBucketId(bucketId: string, bucketMap: Map<string, Bucket>): string {
+  const b = bucketMap.get(bucketId);
+  if (b?.parentId && bucketMap.has(b.parentId)) {
+    return b.parentId;
+  }
+  return bucketId;
+}
+
+export function isTransferBucket(bucketId: string, bucketMap: Map<string, Bucket>): boolean {
+  const rootId = resolveRootBucketId(bucketId, bucketMap);
+  const root = bucketMap.get(rootId);
+  return rootId === 'transfers' || root?.kind === 'transfer';
+}
+
+export function getBucketDisplayPath(bucketId: string, bucketMap: Map<string, Bucket>): string {
+  const b = bucketMap.get(bucketId);
+  if (!b) return bucketId;
+  if (b.parentId) {
+    const parent = bucketMap.get(b.parentId);
+    if (parent) return `${parent.name} / ${b.name}`;
+  }
+  return b.name;
+}
+
+/**
+ * Checks if a transaction matches a selected category or subcategory filter.
+ * - Matches primary bucketId OR any child subcategory when filtering by a parent category.
+ * - Also matches extraBucketIds (cross-category tags) and flags whether it was a secondary match.
+ */
+export function matchTransactionBucket(
+  tx: Transaction,
+  filterBucketId: string,
+  bucketMap: Map<string, Bucket>,
+): { matched: boolean; isSecondary: boolean } {
+  if (filterBucketId === 'all') return { matched: true, isSecondary: false };
+
+  const primaryRoot = resolveRootBucketId(tx.bucketId, bucketMap);
+  if (tx.bucketId === filterBucketId || primaryRoot === filterBucketId) {
+    return { matched: true, isSecondary: false };
+  }
+
+  for (const extraId of tx.extraBucketIds ?? []) {
+    const extraRoot = resolveRootBucketId(extraId, bucketMap);
+    if (extraId === filterBucketId || extraRoot === filterBucketId) {
+      return { matched: true, isSecondary: true };
+    }
+  }
+
+  return { matched: false, isSecondary: false };
+}
+
+/**
+ * Builds a STRICTLY NON-OVERLAPPING hierarchical category breakdown.
+ * Every debit transaction is counted EXACTLY ONCE under its authoritative Primary Category
+ * (rolling subcategories cleanly into their parent). Secondary/cross-category tags (`extraBucketIds`)
+ * are NEVER added into chart totals so plots and percentages always sum cleanly to 100%.
+ */
 export function buildBucketBreakdown(
   transactions: Transaction[],
   buckets: Bucket[],
   prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
 ): BucketBreakdownItem[] {
   const bucketMap = new Map(buckets.map((b) => [b.id, b]));
-  const totals = new Map<string, { total: number; count: number }>();
+  const rootTotals = new Map<
+    string,
+    {
+      total: number;
+      count: number;
+      subs: Map<string, { total: number; count: number }>;
+      crossTaggedCount: number;
+    }
+  >();
+
   let grandTotal = 0;
 
   for (const t of transactions) {
-    if (t.direction !== 'debit' || t.bucketId === 'transfers') continue;
+    if (t.direction !== 'debit' || isTransferBucket(t.bucketId, bucketMap)) continue;
     const val = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
     grandTotal += val;
-    const prev = totals.get(t.bucketId) ?? { total: 0, count: 0 };
-    totals.set(t.bucketId, { total: prev.total + val, count: prev.count + 1 });
+
+    const rootId = resolveRootBucketId(t.bucketId, bucketMap);
+    let agg = rootTotals.get(rootId);
+    if (!agg) {
+      agg = { total: 0, count: 0, subs: new Map(), crossTaggedCount: 0 };
+      rootTotals.set(rootId, agg);
+    }
+    agg.total += val;
+    agg.count += 1;
+
+    if (t.bucketId !== rootId) {
+      const subPrev = agg.subs.get(t.bucketId) ?? { total: 0, count: 0 };
+      agg.subs.set(t.bucketId, { total: subPrev.total + val, count: subPrev.count + 1 });
+    }
+
+    // Track informational cross-tag counts without ever inflating totals
+    const seenExtraRoots = new Set<string>();
+    for (const extraId of t.extraBucketIds ?? []) {
+      const extraRoot = resolveRootBucketId(extraId, bucketMap);
+      if (extraRoot !== rootId && !seenExtraRoots.has(extraRoot)) {
+        seenExtraRoots.add(extraRoot);
+        let extraAgg = rootTotals.get(extraRoot);
+        if (!extraAgg) {
+          extraAgg = { total: 0, count: 0, subs: new Map(), crossTaggedCount: 0 };
+          rootTotals.set(extraRoot, extraAgg);
+        }
+        extraAgg.crossTaggedCount += 1;
+      }
+    }
   }
 
   const items: BucketBreakdownItem[] = [];
-  for (const [bucketId, agg] of totals.entries()) {
-    const bucket = bucketMap.get(bucketId) ?? {
-      id: bucketId,
-      name: bucketId,
+  for (const [rootId, agg] of rootTotals.entries()) {
+    if (agg.total <= 0) continue; // Only include buckets with primary spend in non-overlapping chart
+    const bucket = bucketMap.get(rootId) ?? {
+      id: rootId,
+      name: rootId,
       color: '#71717A',
       icon: 'circle-dot',
       kind: 'expense',
     };
+
+    const subcategories = Array.from(agg.subs.entries())
+      .map(([subId, subAgg]) => {
+        const subBucket = bucketMap.get(subId) ?? {
+          id: subId,
+          name: subId,
+          color: bucket.color,
+          icon: bucket.icon,
+          kind: bucket.kind,
+          parentId: rootId,
+        };
+        return {
+          bucket: subBucket,
+          total: subAgg.total,
+          count: subAgg.count,
+          shareOfParent: agg.total > 0 ? (subAgg.total / agg.total) * 100 : 0,
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+
+    const plannedBudget =
+      bucket.monthlyBudget && bucket.monthlyBudget > 0
+        ? convertCurrency(
+            bucket.monthlyBudget,
+            bucket.budgetCurrency ?? prefs.displayCurrency,
+            prefs.displayCurrency,
+            prefs.usdToInrRate,
+          )
+        : undefined;
+
     items.push({
       bucket,
       total: agg.total,
       count: agg.count,
       share: grandTotal > 0 ? (agg.total / grandTotal) * 100 : 0,
+      plannedBudget,
+      subcategories,
+      crossTaggedCount: agg.crossTaggedCount,
     });
   }
 

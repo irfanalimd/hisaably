@@ -436,12 +436,36 @@ class VaultStore {
     return added;
   }
 
-  updateTransactionBucket(txId: string, bucketId: string, learnMerchantRule = true) {
+  /**
+   * Moves a transaction's authoritative primary category or subcategory.
+   * Returns the number of OTHER transactions sharing the same normalized merchant name
+   * so the UI can offer a 1-click "Also move N other expenses from <merchant>?" toast.
+   */
+  updateTransactionBucket(txId: string, bucketId: string, learnMerchantRule = true): {
+    merchant: string;
+    otherMatches: number;
+  } {
+    let merchant = '';
+    let otherMatches = 0;
+
     this.mutate((v) => {
       const tx = v.transactions.find((t) => t.id === txId);
       if (!tx) return;
+      merchant = tx.merchant;
       tx.bucketId = bucketId;
       tx.isSubscription = bucketId === 'subscriptions';
+      // Remove from secondary cross-tags if it just became the primary bucket
+      if (tx.extraBucketIds?.length) {
+        tx.extraBucketIds = tx.extraBucketIds.filter((id) => id !== bucketId);
+      }
+
+      const normMerchant = tx.merchant.trim().toLowerCase();
+      otherMatches = v.transactions.filter(
+        (other) =>
+          other.id !== txId &&
+          other.merchant.trim().toLowerCase() === normMerchant &&
+          other.bucketId !== bucketId,
+      ).length;
 
       if (learnMerchantRule && tx.merchant.trim().length >= 3) {
         const pattern = tx.merchant
@@ -466,6 +490,81 @@ class VaultStore {
         }
       }
     });
+
+    return { merchant, otherMatches };
+  }
+
+  applyBucketToMerchant(merchant: string, bucketId: string): number {
+    const norm = merchant.trim().toLowerCase();
+    let count = 0;
+    this.mutate((v) => {
+      for (const tx of v.transactions) {
+        if (tx.merchant.trim().toLowerCase() === norm && tx.bucketId !== bucketId) {
+          tx.bucketId = bucketId;
+          tx.isSubscription = bucketId === 'subscriptions';
+          if (tx.extraBucketIds?.length) {
+            tx.extraBucketIds = tx.extraBucketIds.filter((id) => id !== bucketId);
+          }
+          count++;
+        }
+      }
+    });
+    return count;
+  }
+
+  toggleTransactionExtraBucket(txId: string, extraBucketId: string) {
+    this.mutate((v) => {
+      const tx = v.transactions.find((t) => t.id === txId);
+      if (!tx || tx.bucketId === extraBucketId) return;
+      const list = new Set(tx.extraBucketIds ?? []);
+      if (list.has(extraBucketId)) {
+        list.delete(extraBucketId);
+      } else {
+        list.add(extraBucketId);
+      }
+      tx.extraBucketIds = list.size > 0 ? Array.from(list) : undefined;
+    });
+  }
+
+  bulkMoveTransactions(txIds: string[], targetBucketId: string): number {
+    const idSet = new Set(txIds);
+    let moved = 0;
+    this.mutate((v) => {
+      for (const tx of v.transactions) {
+        if (!idSet.has(tx.id)) continue;
+        tx.bucketId = targetBucketId;
+        tx.isSubscription = targetBucketId === 'subscriptions';
+        if (tx.extraBucketIds?.length) {
+          tx.extraBucketIds = tx.extraBucketIds.filter((id) => id !== targetBucketId);
+        }
+        moved++;
+      }
+    });
+    return moved;
+  }
+
+  bulkAddExtraBucket(txIds: string[], extraBucketId: string): number {
+    const idSet = new Set(txIds);
+    let tagged = 0;
+    this.mutate((v) => {
+      for (const tx of v.transactions) {
+        if (!idSet.has(tx.id) || tx.bucketId === extraBucketId) continue;
+        const list = new Set(tx.extraBucketIds ?? []);
+        if (!list.has(extraBucketId)) {
+          list.add(extraBucketId);
+          tx.extraBucketIds = Array.from(list);
+          tagged++;
+        }
+      }
+    });
+    return tagged;
+  }
+
+  bulkDeleteTransactions(txIds: string[]) {
+    const idSet = new Set(txIds);
+    this.mutate((v) => {
+      v.transactions = v.transactions.filter((t) => !idSet.has(t.id));
+    });
   }
 
   deleteTransaction(txId: string) {
@@ -474,15 +573,72 @@ class VaultStore {
     });
   }
 
-  addBucket(bucket: Omit<Bucket, 'id'>) {
-    const id = bucket.name
+  addBucket(bucket: Omit<Bucket, 'id'>): string | null {
+    const slug = bucket.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
-    if (!id) return;
+    if (!slug) return null;
+    const baseId = bucket.parentId ? `${bucket.parentId}-${slug}` : slug;
+    let finalId = baseId;
+
     this.mutate((v) => {
-      if (v.buckets.some((b) => b.id === id)) return;
-      v.buckets.push({ ...bucket, id });
+      let suffix = 2;
+      while (v.buckets.some((b) => b.id === finalId)) {
+        finalId = `${baseId}-${suffix++}`;
+      }
+      v.buckets.push({ ...bucket, id: finalId });
+    });
+    return finalId;
+  }
+
+  updateBucket(id: string, patch: Partial<Omit<Bucket, 'id'>>) {
+    this.mutate((v) => {
+      const b = v.buckets.find((item) => item.id === id);
+      if (!b) return;
+      Object.assign(b, patch);
+    });
+  }
+
+  moveAllInBucket(fromBucketId: string, toBucketId: string): number {
+    if (fromBucketId === toBucketId) return 0;
+    let moved = 0;
+    this.mutate((v) => {
+      for (const tx of v.transactions) {
+        if (tx.bucketId === fromBucketId) {
+          tx.bucketId = toBucketId;
+          tx.isSubscription = toBucketId === 'subscriptions';
+          if (tx.extraBucketIds?.length) {
+            tx.extraBucketIds = tx.extraBucketIds.filter((id) => id !== toBucketId);
+          }
+          moved++;
+        }
+        if (tx.extraBucketIds?.includes(fromBucketId)) {
+          const next = new Set(tx.extraBucketIds.filter((id) => id !== fromBucketId));
+          if (tx.bucketId !== toBucketId) next.add(toBucketId);
+          tx.extraBucketIds = next.size > 0 ? Array.from(next) : undefined;
+        }
+      }
+    });
+    return moved;
+  }
+
+  deleteBucket(id: string, fallbackBucketId = 'other') {
+    if (id === 'other') return;
+    const target = fallbackBucketId === id ? 'other' : fallbackBucketId;
+    this.mutate((v) => {
+      // Reassign any direct transactions or child subcategory transactions safely
+      const childIds = new Set(v.buckets.filter((b) => b.parentId === id).map((b) => b.id));
+      for (const tx of v.transactions) {
+        if (tx.bucketId === id || childIds.has(tx.bucketId)) {
+          tx.bucketId = target;
+        }
+        if (tx.extraBucketIds?.length) {
+          tx.extraBucketIds = tx.extraBucketIds.filter((e) => e !== id && !childIds.has(e));
+          if (tx.extraBucketIds.length === 0) tx.extraBucketIds = undefined;
+        }
+      }
+      v.buckets = v.buckets.filter((b) => b.id !== id && b.parentId !== id);
     });
   }
 

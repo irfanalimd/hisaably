@@ -17,6 +17,7 @@ export interface Bucket {
   color: string;
   icon: string;
   kind: 'expense' | 'subscription' | 'transfer';
+  parentId?: string; // undefined => top-level Category; set => Subcategory
   monthlyBudget?: number;
   budgetCurrency?: Currency;
 }
@@ -28,7 +29,8 @@ export interface Transaction {
   amount: number; // positive number
   currency: Currency;
   direction: 'debit' | 'credit';
-  bucketId: string;
+  bucketId: string; // Authoritative primary Category or Subcategory (used exclusively in charts)
+  extraBucketIds?: string[]; // Optional cross-category tags (shown in filters, never double-counted in charts)
   source: string; // e.g., "GPay", "Apple Pay", "SBI PDF", "Chase PDF", "Manual"
   account?: string;
   note?: string;
