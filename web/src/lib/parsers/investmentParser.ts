@@ -1,23 +1,39 @@
 import type { AssetClass, Currency } from '../types';
 import type { ParsedHoldingDraft } from './types';
 
-const INVESTMENT_SIGNAL_PATTERNS = [
-  /consolidated account statement|cams|kfintech|folio no/i,
-  /zerodha|kite|coin by zerodha|cdsl|nsdl|demat holding/i,
-  /groww|kuvera|upstox|angel one|icici direct|hdfc securities/i,
-  /robinhood|fidelity|charles schwab|vanguard|interactive brokers|etrade|e\*trade/i,
-  /\b(isin|nav|units|closing unit balance|cost basis|market value|unrealized|equity holdings|mutual fund|portfolio valuation|brokerage statement)\b/i,
-];
+const BANK_STATEMENT_STRUCTURAL_RE =
+  /\b(withdrawals and other subtractions|deposits and other additions|atm and debit card subtractions|beginning balance|ending balance|checking summary|savings summary|bank of america advantage|minimum payment due|payment thank you|opening balance|closing balance|txn date\s+value date)\b/i;
+
+const HOLDINGS_TABLE_HEADER_RE =
+  /\b(closing unit balance|cost basis|portfolio valuation|equity holdings|demat holding|isin\s*[:\-]?\s*in[ef][a-z0-9]{9})\b/i;
+
+const INVESTMENT_HEADER_BROKERS_RE =
+  /\b(consolidated account statement|cams|kfintech|zerodha|coin by zerodha|cdsl|nsdl|groww|kuvera|upstox|robinhood securities|fidelity investments|charles schwab|vanguard brokerage|interactive brokers|e\*trade)\b/i;
 
 export function isLikelyInvestmentStatement(text: string): boolean {
-  let score = 0;
-  for (const re of INVESTMENT_SIGNAL_PATTERNS) {
-    if (re.test(text)) score++;
+  const head = text.slice(0, 1200);
+  const hasBankStructure = BANK_STATEMENT_STRUCTURAL_RE.test(text);
+  const hasExplicitHoldings = HOLDINGS_TABLE_HEADER_RE.test(text);
+
+  // Never hijack a real bank/checking/card statement just because a transaction mentions Robinhood/Fidelity
+  // or a footer disclaimer mentions brokerage/mutual funds.
+  if (hasBankStructure && !hasExplicitHoldings) {
+    return false;
   }
-  // Needs at least 2 distinct investment signals (or explicit CAS/brokerage + holdings terms)
-  if (score >= 2) return true;
-  if (/\b(isin\s*[:\-]?\s*in[ef][a-z0-9]{9})\b/i.test(text)) return true;
-  if (/\b(market value|cost basis)\b/i.test(text) && /\b(shares|quantity|ticker|symbol)\b/i.test(text)) {
+
+  if (/\b(isin\s*[:\-]?\s*in[ef][a-z0-9]{9})\b/i.test(text)) {
+    return true;
+  }
+
+  const hasBrokerInHeader = INVESTMENT_HEADER_BROKERS_RE.test(head);
+  const hasMarketAndQty =
+    /\b(market value|present value|current value)\b/i.test(text) &&
+    /\b(shares|quantity|qty|units|nav|ticker|symbol)\b/i.test(text);
+
+  if (hasBrokerInHeader && (hasExplicitHoldings || hasMarketAndQty)) {
+    return true;
+  }
+  if (hasExplicitHoldings && hasMarketAndQty) {
     return true;
   }
   return false;

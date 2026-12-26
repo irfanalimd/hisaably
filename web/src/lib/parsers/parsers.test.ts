@@ -67,6 +67,29 @@ describe('Bank Statement PDF Parsers (SBI, ICICI, BofA, Chase)', () => {
     expect(res.transactions[2].direction).toBe('credit');
   });
 
+  it('does not misclassify BofA statements mentioning Robinhood transfers and brokerage disclaimers as investment PDFs', () => {
+    const bofaWithRh = `
+      Bank of America Advantage Banking
+      Statement Period 05/10/2026 to 06/09/2026
+      Beginning balance: $4,200.00
+      Deposits and other additions
+      05/18/26  Zelle payment from SYED AHMED  50.00
+      05/22/26  Berkshire Grey I Des:Payroll  1,931.65
+      Withdrawals and other subtractions
+      05/12/26  Pmnt Sent 0511 Robinhood Brokerage  -500.00
+      05/15/26  STARBUCKS STORE 1234  -6.25
+      Ending balance: $5,675.40
+      Investment products provided by Merrill Lynch brokerage and mutual fund units are not FDIC insured.
+    `;
+    const res = parseExtractedText('eStmt_2026-06-09.pdf', bofaWithRh, false, 'local:pdf.js');
+    expect(res.kind).toBe('bofa_statement');
+    expect(res.warnings).toHaveLength(0);
+    expect(res.transactions).toHaveLength(4);
+    expect(res.transactions[0].bucketId).toBe('transfers');
+    expect(res.transactions[2].amount).toBe(500);
+    expect(res.transactions[3].bucketId).toBe('beverages');
+  });
+
   it('parses Chase Sapphire card statements', () => {
     const chaseText = `
       JPMorgan Chase Bank — Sapphire Preferred

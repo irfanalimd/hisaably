@@ -33,9 +33,38 @@ export function parseExtractedText(
     };
   }
 
-  // Auto-detect Investment PDFs without asking the user!
+  // Auto-detect Investment PDFs without asking the user; if 0 holdings extract,
+  // fall through cleanly to bank statement parsing so bank statements mentioning
+  // brokerages (e.g. BofA transfers to Robinhood) are never dropped.
   if (isLikelyInvestmentStatement(rawText)) {
     const invRes = parseInvestmentStatementText(rawText);
+    if (invRes.holdings.length > 0) {
+      return {
+        filename,
+        kind: 'investment_statement',
+        kindLabel: `${invRes.broker} Investment Statement`,
+        engine,
+        rawText,
+        transactions: [],
+        holdings: invRes.holdings,
+        warnings: invRes.warnings,
+      };
+    }
+
+    const fallbackBank = parseBankStatementText(rawText, customRules);
+    if (fallbackBank.transactions.length > 0) {
+      return {
+        filename,
+        kind: fallbackBank.kind,
+        kindLabel: fallbackBank.kindLabel,
+        engine,
+        rawText,
+        transactions: fallbackBank.transactions,
+        holdings: [],
+        warnings: [],
+      };
+    }
+
     return {
       filename,
       kind: 'investment_statement',
@@ -43,8 +72,8 @@ export function parseExtractedText(
       engine,
       rawText,
       transactions: [],
-      holdings: invRes.holdings,
-      warnings: invRes.warnings,
+      holdings: [],
+      warnings: invRes.warnings.map((w) => `[${filename}] ${w}`),
     };
   }
 
@@ -53,7 +82,7 @@ export function parseExtractedText(
   const warnings: string[] = [];
   if (bankRes.transactions.length === 0) {
     warnings.push(
-      'No tabular transactions matched automatically. Check raw text preview or click "Enhance with OpenAI" if configured.',
+      `[${filename}] No tabular transactions matched automatically. Check raw text preview or click "Enhance with OpenAI" if configured.`,
     );
   }
   return {
