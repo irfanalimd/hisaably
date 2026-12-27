@@ -70,7 +70,7 @@
       return {
         label: 'All Credit Cards',
         sublabel: `${cardCount} cards`,
-        color: '#3B82F6',
+        color: 'var(--info)',
         isFiltered: true,
       };
     }
@@ -78,7 +78,7 @@
       return {
         label: 'All Bank Accounts',
         sublabel: `${bankCount} accounts`,
-        color: '#10B981',
+        color: 'var(--accent)',
         isFiltered: true,
       };
     }
@@ -144,7 +144,7 @@
   <div class="relative inline-flex items-center gap-1.5" bind:this={containerEl}>
     <button
       type="button"
-      class="surface hover:border-[var(--border-strong)] rounded-full pl-3 pr-2.5 py-1.5 text-xs font-medium inline-flex items-center gap-2 transition-colors"
+      class="surface hover:border-[var(--border-strong)] rounded-full pl-3 pr-2.5 py-1.5 text-xs font-medium inline-flex items-center gap-2 transition-[border-color,background-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.98]"
       aria-haspopup="listbox"
       aria-expanded={open}
       onclick={() => (open = !open)}
@@ -175,7 +175,7 @@
 
     {#if open}
       <div
-        class="absolute left-0 top-full mt-2 z-40 w-[300px] sm:w-[330px] max-h-[70dvh] overflow-y-auto surface rounded-2xl shadow-xl animate-modal py-1.5"
+        class="absolute left-0 top-full mt-2 z-40 w-[300px] sm:w-[330px] max-h-[70dvh] overflow-y-auto surface rounded-2xl animate-popover origin-top-left py-1.5"
         role="listbox"
         aria-label="Select bank account or credit card"
       >
@@ -183,9 +183,9 @@
         <div class="px-1.5 pb-1.5 hairline-b space-y-0.5">
           <button
             type="button"
-            class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors {vaultStore.selectedAccountId === 'all'
+            class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {vaultStore.selectedAccountId === 'all'
               ? 'bg-[var(--bg-subtle)] font-semibold text-[var(--text)]'
-              : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text)]'}"
+              : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text)]'}"
             onclick={() => select('all')}
           >
             <span class="inline-flex items-center gap-2">
@@ -203,13 +203,13 @@
           {#if cardCount > 0 && accounts.length > 1}
             <button
               type="button"
-              class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors {vaultStore.selectedAccountId === 'group:credit_card'
+              class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {vaultStore.selectedAccountId === 'group:credit_card'
                 ? 'bg-[var(--bg-subtle)] font-semibold text-[var(--text)]'
-                : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text)]'}"
+                : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text)]'}"
               onclick={() => select('group:credit_card')}
             >
               <span class="inline-flex items-center gap-2">
-                <CreditCard class="w-3.5 h-3.5 text-[#3B82F6]" />
+                <CreditCard class="w-3.5 h-3.5 text-[var(--info)]" />
                 <span>All Credit Cards</span>
               </span>
               <span class="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-faint)] tabular">
@@ -224,13 +224,13 @@
           {#if bankCount > 0 && accounts.length > 1}
             <button
               type="button"
-              class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors {vaultStore.selectedAccountId === 'group:bank'
+              class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {vaultStore.selectedAccountId === 'group:bank'
                 ? 'bg-[var(--bg-subtle)] font-semibold text-[var(--text)]'
-                : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text)]'}"
+                : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text)]'}"
               onclick={() => select('group:bank')}
             >
               <span class="inline-flex items-center gap-2">
-                <Building2 class="w-3.5 h-3.5 text-[#10B981]" />
+                <Building2 class="w-3.5 h-3.5 text-[var(--accent)]" />
                 <span>All Bank Accounts</span>
               </span>
               <span class="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-faint)] tabular">
@@ -250,9 +250,9 @@
               {#if group.accounts.length > 1}
                 <button
                   type="button"
-                  class="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-between gap-2 transition-colors {vaultStore.selectedAccountId === group.id
+                  class="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-between gap-2 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {vaultStore.selectedAccountId === group.id
                     ? 'bg-[var(--bg-subtle)] text-[var(--text)]'
-                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--text)]'}"
+                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text)]'}"
                   onclick={() => select(group.id)}
                 >
                   <span class="inline-flex items-center gap-2">
@@ -275,9 +275,9 @@
               {#each group.accounts as acc (acc.id)}
                 <button
                   type="button"
-                  class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors {vaultStore.selectedAccountId === acc.id
+                  class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {vaultStore.selectedAccountId === acc.id
                     ? 'bg-[var(--bg-subtle)] font-semibold text-[var(--text)]'
-                    : 'text-[var(--text)] hover:bg-[var(--bg-subtle)]/70'}"
+                    : 'text-[var(--text)] hover:bg-[var(--bg-subtle)]'}"
                   onclick={() => select(acc.id)}
                 >
                   <span class="inline-flex items-center gap-2 min-w-0">

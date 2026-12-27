@@ -23,7 +23,7 @@
 
   $effect(() => {
     if (open) {
-      setTimeout(() => inputEl?.focus(), 20);
+      queueMicrotask(() => inputEl?.focus());
       answer = answerVaultQueryLocal(
         query || 'Where did my money go?',
         vaultStore.vault,
@@ -48,7 +48,7 @@
 
 {#if open}
   <div
-    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-start justify-center p-3 sm:pt-20 animate-backdrop"
+    class="fixed inset-0 z-50 bg-black/40 dark:bg-black/60 backdrop-blur-[2px] flex items-start justify-center p-3 sm:pt-20"
     role="dialog"
     aria-modal="true"
   >
@@ -59,7 +59,7 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface animate-modal w-full max-w-lg rounded-2xl overflow-hidden flex flex-col max-h-[80dvh]">
+    <div class="relative z-10 surface shadow-[var(--shadow-modal)] w-full max-w-lg rounded-2xl overflow-hidden flex flex-col max-h-[80dvh]">
       <form
         onsubmit={(e) => {
           e.preventDefault();
@@ -87,7 +87,7 @@
         {#each suggestions as s}
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full surface text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] shrink-0"
+            class="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--border-strong)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] transition-[border-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] shrink-0"
             onclick={() => runQuery(s)}
           >
             {s}

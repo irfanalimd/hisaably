@@ -969,16 +969,13 @@
   });
 </script>
 
-<div class="space-y-6">
+<div class="space-y-8">
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
-      <div class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
-        <ShieldCheck class="w-3.5 h-3.5" />
-        Local-First
-      </div>
-      <h1 class="text-3xl font-semibold tracking-tight mt-1">Import</h1>
-      <p class="text-xs text-[var(--text-muted)] mt-1">
-        Auto-detects bank statements, brokerage CSVs, investment PDFs, and payment screenshots.
+      <h1 class="text-3xl font-semibold tracking-tight">Import</h1>
+      <p class="text-xs text-[var(--text-muted)] mt-1 inline-flex items-center gap-1.5">
+        <ShieldCheck class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+        <span>Parsed locally. Supports bank statements, brokerage CSVs, investment PDFs, and screenshots.</span>
       </p>
     </div>
 
@@ -1056,7 +1053,7 @@
       </div>
       <div class="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
         <div
-          class="h-full bg-[var(--accent)] rounded-full transition-all duration-200"
+          class="h-full bg-[var(--accent)] rounded-full transition-[width] duration-200 ease-[var(--ease-out)]"
           style={`width: ${Math.max(8, progressPct)}%`}
         ></div>
       </div>
@@ -1205,7 +1202,7 @@
       {/if}
 
       {#if result.warnings.length > 0}
-        <div class="px-4 py-2.5 text-xs text-amber-600 dark:text-amber-400 hairline-b bg-amber-500/5 space-y-0.5">
+        <div class="px-4 py-2.5 text-xs text-[var(--warning)] hairline-b bg-[var(--warning-soft)] space-y-0.5">
           {#each result.warnings as w}
             <p>{w}</p>
           {/each}
@@ -1316,8 +1313,8 @@
             <div class="flex flex-wrap items-center gap-1 rounded-full surface-subtle p-0.5 text-[11px] font-medium">
               <button
                 type="button"
-                class="px-2.5 py-1 rounded-full transition-colors {reviewFilter === 'selected'
-                  ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'selected'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                   : 'text-[var(--text-muted)]'}"
                 onclick={() => setReviewFilter('selected')}
               >
@@ -1325,8 +1322,8 @@
               </button>
               <button
                 type="button"
-                class="px-2.5 py-1 rounded-full transition-colors {reviewFilter === 'other'
-                  ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'other'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                   : 'text-[var(--text-muted)]'}"
                 onclick={() => setReviewFilter('other')}
               >
@@ -1334,8 +1331,8 @@
               </button>
               <button
                 type="button"
-                class="px-2.5 py-1 rounded-full transition-colors {reviewFilter === 'saved'
-                  ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'saved'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                   : 'text-[var(--text-muted)]'}"
                 onclick={() => setReviewFilter('saved')}
               >
@@ -1343,8 +1340,8 @@
               </button>
               <button
                 type="button"
-                class="px-2.5 py-1 rounded-full transition-colors {reviewFilter === 'all'
-                  ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'all'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                   : 'text-[var(--text-muted)]'}"
                 onclick={() => setReviewFilter('all')}
               >
@@ -1416,7 +1413,7 @@
                     Updates pending
                   </span>
                 {:else if tx.status === 'pending'}
-                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] shrink-0">
                     Pending
                   </span>
                 {/if}
@@ -1557,8 +1554,8 @@
               <div class="flex items-center gap-1 rounded-full surface-subtle p-0.5 text-[11px] font-medium">
                 <button
                   type="button"
-                  class="px-2.5 py-1 rounded-full transition-colors {activityFilter === 'selected'
-                    ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                  class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {activityFilter === 'selected'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                     : 'text-[var(--text-muted)]'}"
                   onclick={() => {
                     activityFilter = 'selected';
@@ -1569,8 +1566,8 @@
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 rounded-full transition-colors {activityFilter === 'saved'
-                    ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                  class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {activityFilter === 'saved'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                     : 'text-[var(--text-muted)]'}"
                   onclick={() => {
                     activityFilter = 'saved';
@@ -1581,8 +1578,8 @@
                 </button>
                 <button
                   type="button"
-                  class="px-2.5 py-1 rounded-full transition-colors {activityFilter === 'all'
-                    ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                  class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {activityFilter === 'all'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                     : 'text-[var(--text-muted)]'}"
                   onclick={() => {
                     activityFilter = 'all';
@@ -1644,13 +1641,13 @@
                   <span class="tabular text-[var(--text-muted)] w-[84px] shrink-0">{act.date}</span>
                   <span
                     class="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full shrink-0 {act.kind === 'buy'
-                      ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400'
+                      ? 'bg-[var(--info-soft)] text-[var(--info)]'
                       : act.kind === 'sell'
-                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                        ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
                         : act.kind === 'dividend'
                           ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                           : act.kind === 'deposit'
-                            ? 'bg-teal-500/12 text-teal-600 dark:text-teal-400'
+                            ? 'bg-[var(--fixed-soft)] text-[var(--fixed)]'
                             : act.kind === 'fee' || act.kind === 'divtax'
                               ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
                               : 'surface-subtle text-[var(--text-muted)]'}"

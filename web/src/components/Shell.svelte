@@ -190,14 +190,14 @@
 
 <div class="min-h-dvh flex flex-col md:flex-row">
   <!-- Desktop Hairline Sidebar -->
-  <aside class="hidden md:flex md:w-[232px] md:shrink-0 md:flex-col hairline-r sticky top-0 h-dvh px-3.5 py-5 justify-between">
+  <aside class="hidden md:flex md:w-[236px] md:shrink-0 md:flex-col bg-[var(--bg-rail)] hairline-r sticky top-0 h-dvh px-3.5 py-5 justify-between">
     <div class="space-y-6">
       <div class="flex items-center justify-between px-2">
-        <span class="font-semibold tracking-tight text-[16px]">Hisaably</span>
+        <span class="font-semibold tracking-[-0.025em] text-[19px] text-[var(--text)]">Hisaably</span>
 
         <button
           type="button"
-          class="text-[11px] font-semibold px-2 py-0.5 rounded-full surface-subtle hover:border-[var(--text)] tabular"
+          class="text-[11px] font-semibold px-2 py-0.5 rounded-full surface-subtle hover:border-[var(--border-strong)] transition-[border-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] tabular"
           title="Toggle INR / USD"
           onclick={toggleCurrency}
         >
@@ -207,23 +207,23 @@
 
       <button
         type="button"
-        class="w-full px-2.5 py-2 rounded-xl surface-subtle hover:border-[var(--border-strong)] flex items-center justify-between text-xs text-[var(--text-muted)] transition-colors"
+        class="w-full px-2.5 py-2 rounded-xl surface-subtle hover:border-[var(--border-strong)] flex items-center justify-between text-xs text-[var(--text-muted)] transition-[border-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
         onclick={() => (askOpen = true)}
       >
         <span class="inline-flex items-center gap-2">
           <Search class="w-3.5 h-3.5" />
           Ask vault...
         </span>
-        <kbd class="text-[10px] font-mono px-1.5 py-0.5 rounded surface">⌘K</kbd>
+        <kbd class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border)]">⌘K</kbd>
       </button>
 
       <nav class="space-y-0.5">
         {#each navItems as mod (mod.id)}
           <button
             type="button"
-            class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] font-medium transition-colors {isActive(mod)
-              ? 'bg-[var(--bg-subtle)] text-[var(--text)] font-semibold'
-              : 'text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg-subtle)]/60'}"
+            class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] transition-[background-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985] {isActive(mod)
+              ? 'bg-[var(--bg-active)] text-[var(--text)] font-semibold'
+              : 'text-[var(--text-muted)] font-medium hover:text-[var(--text)] hover:bg-[var(--bg-subtle)]'}"
             onclick={() => (vaultStore.activeModule = mod.id)}
           >
             <mod.Icon class="w-4 h-4 {isActive(mod) ? 'text-[var(--accent)]' : ''}" />
@@ -249,7 +249,7 @@
             class="w-1.5 h-1.5 rounded-full {vaultStore.syncState === 'error'
               ? 'bg-[var(--danger)]'
               : vaultStore.syncState === 'syncing'
-                ? 'bg-amber-400 animate-pulse'
+                ? 'bg-[var(--warning)] animate-pulse'
                 : 'bg-[var(--accent)]'}"
           ></span>
           {vaultStore.syncState === 'syncing'
@@ -300,7 +300,7 @@
 
   <!-- Mobile iOS Sticky Top Header -->
   <header class="md:hidden sticky top-0 z-30 backdrop-blur-md bg-[var(--bg)]/85 hairline-b px-4 py-2.5 flex items-center justify-between">
-    <span class="font-semibold text-[15px] tracking-tight">Hisaably</span>
+    <span class="font-semibold text-[16px] tracking-[-0.02em] text-[var(--text)]">Hisaably</span>
 
     <div class="flex items-center gap-1.5">
       <NotificationBell compact />
@@ -326,7 +326,7 @@
       </button>
       <button
         type="button"
-        class="text-[11px] font-semibold px-2.5 py-1 rounded-full surface-subtle tabular"
+        class="text-[11px] font-semibold px-2.5 py-1 rounded-full surface-subtle transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] tabular"
         onclick={toggleCurrency}
       >
         {vaultStore.vault.preferences.displayCurrency === 'INR' ? '₹ INR' : '$ USD'}
@@ -346,7 +346,7 @@
   <main class="flex-1 min-w-0 px-4 sm:px-8 lg:px-10 py-6 sm:py-8 pb-24 md:pb-12 max-w-5xl w-full mx-auto">
     <!-- One-Time Recovery Key Reveal Banner -->
     {#if vaultStore.pendingRecoveryKey}
-      <div class="mb-6 surface rounded-2xl p-4 sm:p-5 border-[var(--accent)]/50 bg-[var(--accent-soft)] space-y-3">
+      <div class="mb-6 rounded-2xl p-4 sm:p-5 border border-[var(--accent)]/35 bg-[var(--accent-soft)] space-y-3">
         <div class="flex items-start justify-between gap-3">
           <div class="flex items-center gap-2 text-sm font-semibold">
             <ShieldAlert class="w-4 h-4 text-[var(--accent)] shrink-0" />
@@ -422,7 +422,7 @@
       {#each mobileTabs as mod (mod.id)}
         <button
           type="button"
-          class="flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium {isActive(mod)
+          class="flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium transition-[color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.96] {isActive(mod)
             ? 'text-[var(--accent)]'
             : 'text-[var(--text-muted)]'}"
           onclick={() => (vaultStore.activeModule = mod.id)}

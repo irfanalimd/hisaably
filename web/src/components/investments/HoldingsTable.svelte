@@ -3,7 +3,7 @@
   import type { Currency } from '../../lib/types';
   import { formatMoney } from '../../lib/vault/analytics';
   import type { AnalyzedHolding } from '../../lib/vault/portfolioAnalytics';
-  import { fmtPct, fmtSignedMoney, fmtSignedPct } from './palette';
+  import { fmtPct, fmtSignedMoney, fmtSignedPct, OTHER_COLOR } from './palette';
 
   type SortKey =
     | 'ticker'
@@ -70,7 +70,7 @@
 
     return list.map((h) => ({
       h,
-      badgeColor: colorMap.get(h.ticker) ?? '#8C95A6',
+      badgeColor: colorMap.get(h.ticker) ?? OTHER_COLOR,
       sp: sparkPolyline(h.spark),
     }));
   });
@@ -132,7 +132,7 @@
 
 <div class="surface rounded-2xl overflow-hidden">
   <!-- Filter toolbar -->
-  <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)]/50 flex flex-wrap items-center justify-between gap-2.5">
+  <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)]/40 flex flex-wrap items-center justify-between gap-2.5">
     <div class="relative flex-1 min-w-[180px] max-w-xs">
       <Search class="w-3.5 h-3.5 text-[var(--text-faint)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
       <input
@@ -155,7 +155,7 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-[11px] font-medium">
-      <div class="inline-flex rounded-full surface-subtle p-0.5">
+      <div class="inline-flex rounded-full bg-[var(--bg-subtle)] p-0.5">
         {#each [
           ['all', 'All'],
           ['open', 'Open'],
@@ -163,9 +163,9 @@
         ] as [k, lbl] (k)}
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full transition-colors {statusFilter === k
-              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
-              : 'text-[var(--text-muted)]'}"
+            class="px-2.5 py-1 rounded-full transition-colors duration-120 {statusFilter === k
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (statusFilter = k as typeof statusFilter)}
           >
             {lbl}
@@ -173,13 +173,13 @@
         {/each}
       </div>
 
-      <div class="inline-flex rounded-full surface-subtle p-0.5">
+      <div class="inline-flex rounded-full bg-[var(--bg-subtle)] p-0.5">
         {#each ['all', 'Stock', 'ETF', 'Crypto'] as t (t)}
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full transition-colors {typeFilter === t
-              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
-              : 'text-[var(--text-muted)]'}"
+            class="px-2.5 py-1 rounded-full transition-colors duration-120 {typeFilter === t
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (typeFilter = t as typeof typeFilter)}
           >
             {t === 'all' ? 'All types' : t + 's'}
@@ -193,10 +193,10 @@
   <div class="overflow-x-auto">
     <table class="w-full border-collapse text-xs">
       <thead>
-        <tr class="hairline-b text-[11px] text-[var(--text-muted)]">
+        <tr class="bg-[var(--bg-subtle)]/70 hairline-b text-[11px] text-[var(--text-muted)]">
           {#each COLUMNS as col (col.key)}
             <th
-              class="py-2.5 px-3 font-medium whitespace-nowrap select-none cursor-pointer hover:text-[var(--text)] {col.align === 'left'
+              class="py-2.5 px-3 font-medium whitespace-nowrap select-none cursor-pointer transition-colors duration-120 hover:text-[var(--text)] {col.align === 'left'
                 ? 'text-left pl-4'
                 : 'text-right'}"
               onclick={() => toggleSort(col.key)}
@@ -214,30 +214,28 @@
       </thead>
       <tbody class="divide-y divide-[var(--border)] tabular">
         {#each filteredRows as { h, badgeColor, sp } (h.ticker)}
-          <tr class="hover:bg-[var(--bg-subtle)]/50 transition-colors {h.open ? '' : 'opacity-60'}">
+          <tr class="hover:bg-[var(--bg-subtle)]/50 transition-colors duration-120 {h.open ? '' : 'opacity-60'}">
             <td class="py-3 px-3 pl-4 whitespace-nowrap">
               <div class="flex items-center gap-2.5">
-                <div
-                  class="w-8 h-8 rounded-lg flex items-center justify-center text-[10px] font-bold text-white shrink-0"
+                <span
+                  class="w-2.5 h-2.5 rounded-full shrink-0"
                   style={`background:${badgeColor}`}
-                >
-                  {h.ticker.slice(0, 4)}
-                </div>
+                ></span>
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5">
-                    <span class="font-semibold text-[var(--text)]">{h.ticker}</span>
+                    <span class="font-semibold text-[var(--text)] tracking-[-0.01em]">{h.ticker}</span>
                     {#if h.typeLabel !== 'Stock'}
-                      <span class="text-[10px] font-semibold px-1.5 py-0.2 rounded surface-subtle text-[var(--text-muted)]">
+                      <span class="text-[10px] font-medium px-1.5 py-px rounded bg-[var(--bg-subtle)] text-[var(--text-muted)]">
                         {h.typeLabel}
                       </span>
                     {/if}
                     {#if !h.open}
-                      <span class="text-[10px] px-1.5 py-0.2 rounded surface-subtle text-[var(--text-faint)]">
+                      <span class="text-[10px] px-1.5 py-px rounded bg-[var(--bg-subtle)] text-[var(--text-faint)]">
                         Closed
                       </span>
                     {/if}
                   </div>
-                  <div class="text-[11px] text-[var(--text-muted)] truncate max-w-[180px]" title={h.name}>
+                  <div class="text-[11px] text-[var(--text-muted)] truncate max-w-[190px]" title={h.name}>
                     {h.name}
                   </div>
                 </div>
@@ -276,11 +274,13 @@
                 </div>
               {:else}
                 <div class="inline-flex items-center gap-1 group">
-                  <span>{h.price !== null ? formatMoney(h.price, currency) : '—'}</span>
+                  <span class={h.open && onUpdatePrice ? 'group-hover:underline decoration-[var(--border-strong)] underline-offset-2' : ''}>
+                    {h.price !== null ? formatMoney(h.price, currency) : '—'}
+                  </span>
                   {#if h.open && onUpdatePrice}
                     <button
                       type="button"
-                      class="opacity-0 group-hover:opacity-100 focus:opacity-100 btn-ghost p-0.5 text-[var(--text-faint)] hover:text-[var(--text)] transition-opacity"
+                      class="opacity-35 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 btn-ghost p-0.5 text-[var(--text-faint)] hover:text-[var(--text)] transition-opacity duration-120"
                       title="Update local mark price"
                       aria-label={`Update price for ${h.ticker}`}
                       onclick={() => startEditPrice(h)}
@@ -350,7 +350,8 @@
                   <polyline
                     points={sp.points}
                     fill="none"
-                    stroke="var(--border-strong)"
+                    stroke={sp.up ? 'var(--accent)' : 'var(--danger)'}
+                    stroke-opacity="0.82"
                     stroke-width="1.5"
                     stroke-linecap="round"
                     stroke-linejoin="round"
@@ -358,7 +359,7 @@
                   <circle
                     cx={sp.ex}
                     cy={sp.ey}
-                    r="2.8"
+                    r="2.4"
                     fill={sp.up ? 'var(--accent)' : 'var(--danger)'}
                   />
                 </svg>

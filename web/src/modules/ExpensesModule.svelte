@@ -334,11 +334,11 @@
   }
 
   function bucketColor(bucketId: string): string {
-    return bucketMap.get(bucketId)?.color ?? '#71717A';
+    return bucketMap.get(bucketId)?.color ?? 'var(--text-faint)';
   }
 </script>
 
-<div class="space-y-5">
+<div class="space-y-6">
   <AccountSwitcher />
 
   <div class="flex flex-wrap items-end justify-between gap-4">
@@ -448,8 +448,8 @@
         <div class="flex rounded-full surface-subtle p-0.5 text-xs font-medium">
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full transition-colors {directionFilter === 'all'
-              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+            class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {directionFilter === 'all'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (directionFilter = 'all')}
           >
@@ -457,8 +457,8 @@
           </button>
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full transition-colors {directionFilter === 'debit'
-              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+            class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {directionFilter === 'debit'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (directionFilter = 'debit')}
           >
@@ -466,8 +466,8 @@
           </button>
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full transition-colors {directionFilter === 'credit'
-              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+            class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {directionFilter === 'credit'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (directionFilter = 'credit')}
           >
@@ -495,12 +495,12 @@
         {#if uncategorizedIds.length > 0}
           <button
             type="button"
-            class="surface-subtle hover:border-[var(--text)] rounded-full px-3 py-1 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+            class="surface-subtle hover:border-[var(--border-strong)] rounded-full px-3 py-1 text-xs font-medium inline-flex items-center gap-1.5 transition-[border-color,color] duration-[120ms] ease-[var(--ease-out)]"
             onclick={() => (triageOpen = true)}
           >
             <ListChecks class="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>Triage Other</span>
-            <span class="text-[10px] font-semibold tabular px-1.5 py-0.2 rounded-full bg-[var(--bg)] text-[var(--text)]">
+            <span class="text-[10px] font-semibold tabular px-1.5 py-0.2 rounded-full bg-[var(--bg-elevated)] text-[var(--text)]">
               {uncategorizedIds.length}
             </span>
           </button>
@@ -610,8 +610,8 @@
       <div class="divide-y divide-[var(--border)]">
         {#each filteredRows as row, idx (row.tx.id)}
           <div
-            class="px-4 py-3 flex items-center justify-between gap-3 group transition-colors hover:bg-[var(--bg-subtle)]/50 {selectedIdSet.has(row.tx.id)
-              ? 'bg-[var(--accent-soft)]/50'
+            class="px-4 py-3 flex items-center justify-between gap-3 group transition-[background-color] duration-[120ms] ease-[var(--ease-out)] hover:bg-[var(--bg-subtle)] {selectedIdSet.has(row.tx.id)
+              ? 'bg-[var(--accent-soft)]'
               : ''}"
           >
             <div class="flex items-center gap-3 min-w-0 flex-1">
@@ -671,7 +671,7 @@
               <!-- Swift 1-click Category / Subcategory / Cross-Tag Pill -->
               <button
                 type="button"
-                class="text-[11px] font-medium rounded-full px-2.5 py-1 surface-subtle hover:border-[var(--text)] inline-flex items-center gap-1.5 max-w-[165px] transition-colors"
+                class="text-[11px] font-medium rounded-full px-2.5 py-1 surface-subtle hover:border-[var(--border-strong)] inline-flex items-center gap-1.5 max-w-[165px] transition-[border-color,color] duration-[120ms] ease-[var(--ease-out)]"
                 onclick={() => openRowPicker(row.tx)}
                 title="Click to move category, pick subcategory, or cross-tag"
               >
@@ -708,7 +708,7 @@
 <!-- Floating Bulk Action Bar -->
 {#if selectedIds.length > 0}
   <div class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 w-full max-w-lg">
-    <div class="bg-[var(--text)] text-[var(--bg)] rounded-full px-4 py-2.5 shadow-2xl flex items-center justify-between gap-2 text-xs">
+    <div class="bg-[var(--text)] text-[var(--bg)] rounded-full px-4 py-2.5 shadow-[var(--shadow-modal)] flex items-center justify-between gap-2 text-xs">
       <div class="flex items-center gap-2 font-semibold pl-1">
         <span class="tabular">{selectedIds.length} selected</span>
         <button
@@ -724,7 +724,7 @@
       <div class="flex items-center gap-1.5">
         <button
           type="button"
-          class="px-3 py-1.5 rounded-full bg-[var(--accent)] text-[#051107] font-semibold inline-flex items-center gap-1"
+          class="px-3 py-1.5 rounded-full bg-[var(--accent)] text-[#FCFBF8] dark:text-[#0B1611] font-semibold inline-flex items-center gap-1 transition-[opacity,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97]"
           onclick={() => openBulkPicker('bulk-primary')}
         >
           <ArrowRightLeft class="w-3.5 h-3.5" />
@@ -732,7 +732,7 @@
         </button>
         <button
           type="button"
-          class="px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 font-medium inline-flex items-center gap-1"
+          class="px-3 py-1.5 rounded-full bg-[var(--bg)]/12 hover:bg-[var(--bg)]/20 font-medium inline-flex items-center gap-1 transition-[background-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97]"
           onclick={() => openBulkPicker('bulk-cross')}
         >
           <Tag class="w-3.5 h-3.5" />
@@ -740,7 +740,7 @@
         </button>
         <button
           type="button"
-          class="p-1.5 rounded-full hover:bg-white/15 text-red-400"
+          class="p-1.5 rounded-full hover:bg-[var(--bg)]/15 text-[var(--danger)] transition-[background-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97]"
           onclick={bulkDelete}
           aria-label="Delete selected"
         >
@@ -754,7 +754,7 @@
 <!-- Smart 1-Click Merchant Bulk-Apply Toast -->
 {#if merchantPrompt && selectedIds.length === 0}
   <div class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 w-full max-w-md">
-    <div class="surface rounded-2xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-xs">
+    <div class="surface rounded-2xl px-4 py-3 shadow-[var(--shadow-modal)] flex items-center justify-between gap-3 text-xs">
       <span class="min-w-0 truncate">
         Apply <strong>{merchantPrompt.bucketLabel}</strong> to {merchantPrompt.otherMatches} other "{merchantPrompt.merchant}"?
       </span>

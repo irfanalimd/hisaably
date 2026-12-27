@@ -30,7 +30,7 @@
   const values = $derived(monthly.map((m) => (flowKind === 'deposits' ? m.deposits : m.dividends)));
   const total = $derived(values.reduce((s, v) => s + v, 0));
   const activeMonths = $derived(values.filter((v) => Math.abs(v) > 0.005).length);
-  const barColor = $derived(flowKind === 'deposits' ? '#2A78D6' : '#10B981');
+  const barColor = $derived(flowKind === 'deposits' ? 'var(--info)' : 'var(--accent)');
 
   const layout = $derived.by(() => {
     const n = monthly.length;
@@ -39,7 +39,16 @@
         zeroY: padTop + innerH,
         yTicks: [] as { y: number; label: string }[],
         xTicks: [] as { x: number; label: string }[],
-        bars: [] as { x: number; y: number; w: number; h: number; value: number; month: string }[],
+        bars: [] as {
+          x: number;
+          slotX: number;
+          slotW: number;
+          y: number;
+          w: number;
+          h: number;
+          value: number;
+          month: string;
+        }[],
       };
     }
 
@@ -69,12 +78,13 @@
 
     const bars = monthly.map((m, i) => {
       const v = values[i];
-      const cx = padLeft + i * slotW + slotW / 2;
+      const slotX = padLeft + i * slotW;
+      const cx = slotX + slotW / 2;
       const x = cx - barW / 2;
       const vy = yOf(v);
       const y = v >= 0 ? vy : zeroY;
       const h = Math.abs(v) > 0.001 ? Math.max(2, Math.abs(vy - zeroY)) : 0;
-      return { x, y, w: barW, h, value: v, month: m.month };
+      return { x, slotX, slotW, y, w: barW, h, value: v, month: m.month };
     });
 
     const maxTicks = width < 440 ? 4 : 6;
@@ -157,11 +167,11 @@
       </p>
     </div>
 
-    <div class="inline-flex rounded-full surface-subtle p-0.5 text-[11px] font-medium">
+    <div class="inline-flex rounded-full bg-[var(--bg-subtle)] p-0.5 text-[11px] font-medium">
       <button
         type="button"
         class="px-2.5 py-1 rounded-full transition-colors {flowKind === 'deposits'
-          ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+          ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
           : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
         onclick={() => (flowKind = 'deposits')}
       >
@@ -170,7 +180,7 @@
       <button
         type="button"
         class="px-2.5 py-1 rounded-full transition-colors {flowKind === 'dividends'
-          ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+          ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
           : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
         onclick={() => (flowKind = 'dividends')}
       >
@@ -200,6 +210,7 @@
           y2={tick.y}
           stroke="var(--border)"
           stroke-width="1"
+          stroke-dasharray="2 4"
           vector-effect="non-scaling-stroke"
         />
         <text
@@ -209,9 +220,24 @@
           fill="var(--text-faint)"
           font-size="10.5"
           font-family="inherit"
+          style="font-variant-numeric: tabular-nums"
         >
           {tick.label}
         </text>
+      {/each}
+
+      {#each layout.bars as b, i (b.month)}
+        {#if hoverIdx === i}
+          <rect
+            x={b.slotX + 1}
+            y={padTop}
+            width={Math.max(4, b.slotW - 2)}
+            height={innerH}
+            rx="4"
+            fill="var(--bg-subtle)"
+            fill-opacity="0.7"
+          />
+        {/if}
       {/each}
 
       <line
@@ -231,9 +257,10 @@
             y={b.y}
             width={b.w}
             height={b.h}
-            rx="3"
+            rx="3.5"
             fill={b.value < 0 ? 'var(--danger)' : barColor}
-            opacity={hoverIdx === null || hoverIdx === i ? 0.9 : 0.3}
+            opacity={hoverIdx === null || hoverIdx === i ? 0.9 : 0.28}
+            style="transition: opacity 120ms ease"
           />
         {/if}
       {/each}
@@ -246,6 +273,7 @@
           fill="var(--text-faint)"
           font-size="10.5"
           font-family="inherit"
+          style="font-variant-numeric: tabular-nums"
         >
           {tick.label}
         </text>

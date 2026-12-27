@@ -102,4 +102,10 @@ Light and Dark themes are composed explicitly — never mechanically inverted.
 
 ## 7. Experiment & Visual Audit Log
 
-- *Pending Phase 1 experiment render inspection and Phase 3 Before/After Light & Dark screenshot audit.*
+- **Direction Experiment (`scratch/design-experiments.png`):** Compared Warm Editorial Paper (A), Swiss Crisp Slate (B), and Botanical Wealth Journal (C) in Light & Dark. Selected **A** for seamless continuity with the approved `AuthGate.svelte` sign-in world.
+- **Visual Audit Pass 1 (`scratch/after/` — 11 Light & Dark Retina captures):**
+  - *Fixed P0:* `AllocationDonut.svelte` side-by-side grid squished ticker labels inside the half-width card. Refactored to a centered `180px` donut stacked cleanly above a full-width ranked breakdown with ticker, muted subtitle, bar gauge, dollar value, and percentage — zero truncation.
+  - *Fixed P1:* Removed duplicate `"Monthly"` granularity text beside the `[Chart | Monthly]` toggle in `OverviewModule.svelte`.
+  - *Fixed P1:* Upgraded Ecosystem card grid to `sm:grid-cols-2 lg:grid-cols-4` when 4 institutions exist so `Chase` never sits orphaned on row 2.
+  - *Fixed P2:* Removed the standalone `Local-First` kicker above `Import` in `IngestModule.svelte` and integrated local-parsing confirmation cleanly into the subtitle line.
+- **Verified Craft Check:** Warm paper (`#F5F3EE`) & obsidian (`#131312`) depth reads consistently across all 7 tabs, zero neon remnants, crisp dashed gridlines & tabular axis ticks on every SVG chart, instant `⌘K` Ask Drawer, 1:1 pointer hit-testing preserved.

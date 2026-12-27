@@ -110,9 +110,9 @@
     const total = Math.max(cashflow.earned, fixedAmt + varAmt + invAmt + savedAmt);
     if (total <= 0) return [];
     return [
-      { id: 'fixed', label: 'Fixed', amount: fixedAmt, pct: (fixedAmt / total) * 100, color: '#6366F1' },
-      { id: 'variable', label: 'Variable', amount: varAmt, pct: (varAmt / total) * 100, color: '#F97316' },
-      { id: 'invested', label: 'Invested', amount: invAmt, pct: (invAmt / total) * 100, color: '#14B8A6' },
+      { id: 'fixed', label: 'Fixed', amount: fixedAmt, pct: (fixedAmt / total) * 100, color: 'var(--fixed)' },
+      { id: 'variable', label: 'Variable', amount: varAmt, pct: (varAmt / total) * 100, color: 'var(--danger)' },
+      { id: 'invested', label: 'Invested', amount: invAmt, pct: (invAmt / total) * 100, color: 'var(--info)' },
       { id: 'saved', label: 'Saved', amount: savedAmt, pct: (savedAmt / total) * 100, color: 'var(--accent)' },
     ].filter((s) => s.amount > 0);
   });
@@ -162,16 +162,33 @@
     quickPickerTxId ? vaultStore.vault.transactions.find((t) => t.id === quickPickerTxId) ?? null : null,
   );
 
-  const windowPills = $derived<{ id: WindowMode; label: string }[]>([
-    { id: '7d', label: '7D' },
-    { id: '14d', label: '14D' },
-    { id: '30d', label: '30D' },
-    { id: '90d', label: '90D' },
-    { id: 'custom_days', label: `${prefs.customRollingDays}D` },
-    { id: 'cycle', label: 'Cycle' },
-    { id: 'ytd', label: 'YTD' },
-    { id: 'fy', label: 'FY' },
-  ]);
+  const STANDARD_ROLLING_DAYS = [7, 14, 30, 90];
+  const windowPills = $derived.by<{ id: WindowMode; label: string }[]>(() => {
+    const pills: { id: WindowMode; label: string }[] = [
+      { id: '7d', label: '7D' },
+      { id: '14d', label: '14D' },
+      { id: '30d', label: '30D' },
+      { id: '90d', label: '90D' },
+    ];
+    if (!STANDARD_ROLLING_DAYS.includes(prefs.customRollingDays)) {
+      pills.push({ id: 'custom_days', label: `${prefs.customRollingDays}D` });
+    }
+    pills.push(
+      { id: 'cycle', label: 'Cycle' },
+      { id: 'ytd', label: 'YTD' },
+      { id: 'fy', label: 'FY' },
+    );
+    return pills;
+  });
+
+  function isWindowActive(id: WindowMode): boolean {
+    if (vaultStore.windowMode === id) return true;
+    if (vaultStore.windowMode === 'custom_days') {
+      const alias: Record<number, WindowMode> = { 7: '7d', 14: '14d', 30: '30d', 90: '90d' };
+      return alias[prefs.customRollingDays] === id;
+    }
+    return false;
+  }
 
   function selectWindow(mode: WindowMode) {
     vaultStore.windowMode = mode;
@@ -193,7 +210,7 @@
   }
 </script>
 
-<div class="space-y-7">
+<div class="space-y-8">
   <div class="flex items-center justify-between gap-3">
     <div class="min-w-0">
       <AccountSwitcher />
@@ -204,7 +221,7 @@
   </div>
 
   <!-- Hero Cashflow Header + Single Diverging Cashflow Plot -->
-  <section>
+  <section class="surface rounded-2xl p-5 sm:p-6">
     <div class="flex items-start justify-between gap-4">
       <div>
         <div class="text-xs font-medium text-[var(--text-muted)] tracking-tight flex flex-wrap items-center gap-2">
@@ -265,7 +282,7 @@
       <div class="flex items-center gap-2 shrink-0">
         <button
           type="button"
-          class="btn-ghost px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 surface"
+          class="btn-ghost px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 border border-[var(--border)] hover:border-[var(--border-strong)]"
           onclick={() => (vaultStore.activeModule = 'ingest')}
         >
           <ScanLine class="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -327,7 +344,7 @@
       {#if cashflow.invested > 0}
         <div>
           <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-            <span class="w-1.5 h-1.5 rounded-full bg-[#14B8A6]"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-[var(--info)]"></span>
             Invested
           </div>
           <div class="text-base sm:text-lg font-semibold tabular mt-0.5">
@@ -362,18 +379,18 @@
     <!-- Single Cashflow Plot OR Razor-Clean Monthly Cashflow Table -->
     <div class="mt-4">
       {#if cashflowView === 'chart'}
-        <CashflowChart points={series.points} height={196} onHover={(pt) => (hovered = pt)} />
+        <CashflowChart points={series.points} height={212} {currency} onHover={(pt) => (hovered = pt)} />
       {:else if monthlyTable.rows.length === 0}
-        <div class="surface-subtle rounded-2xl p-8 text-center text-xs text-[var(--text-muted)]">
+        <div class="py-10 text-center text-xs text-[var(--text-muted)]">
           No monthly cashflow activity yet for this account scope.
         </div>
       {:else}
-        <div class="surface rounded-2xl overflow-hidden">
+        <div class="overflow-hidden rounded-xl">
           <div class="overflow-x-auto">
             <div class="min-w-[540px]">
               <!-- Table Header -->
               <div
-                class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 px-4 py-2.5 hairline-b bg-[var(--bg-subtle)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 px-3 py-2.5 hairline-b bg-[var(--bg-subtle)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
               >
                 <div>Month</div>
                 <div class="text-right">Earned</div>
@@ -505,13 +522,13 @@
         {#each windowPills as pill}
           <button
             type="button"
-            class="px-2.5 py-1.5 text-xs font-semibold tracking-tight transition-colors relative shrink-0 {vaultStore.windowMode === pill.id
+            class="px-2.5 py-1.5 text-xs font-semibold tracking-tight transition-[color] duration-[120ms] ease-[var(--ease-out)] relative shrink-0 {isWindowActive(pill.id)
               ? 'text-[var(--accent)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => selectWindow(pill.id)}
           >
             {pill.label}
-            {#if vaultStore.windowMode === pill.id}
+            {#if isWindowActive(pill.id)}
               <span class="absolute left-2 right-2 bottom-0 h-[2px] rounded-full bg-[var(--accent)]"></span>
             {/if}
           </button>
@@ -519,14 +536,14 @@
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        {#if cashflowView === 'chart'}
+        {#if cashflowView === 'chart' && series.granularity.toLowerCase() !== 'monthly'}
           <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline">{series.granularity}</span>
         {/if}
         <div class="flex rounded-full surface-subtle p-0.5 text-[10px] font-medium">
           <button
             type="button"
-            class="px-2 py-0.5 rounded-full transition-colors {cashflowView === 'chart'
-              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+            class="px-2 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {cashflowView === 'chart'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (cashflowView = 'chart')}
           >
@@ -534,8 +551,8 @@
           </button>
           <button
             type="button"
-            class="px-2 py-0.5 rounded-full transition-colors {cashflowView === 'monthly'
-              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+            class="px-2 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {cashflowView === 'monthly'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => {
               cashflowView = 'monthly';
@@ -557,7 +574,7 @@
     </div>
 
     {#if showWindowTuner}
-      <div class="mt-3 p-3.5 rounded-xl surface-subtle grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+      <div class="mt-3 pt-3.5 hairline-t grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
         <label class="flex items-center justify-between gap-3">
           <span class="text-[var(--text-muted)]">Rolling window (days)</span>
           <input
@@ -591,7 +608,7 @@
 
     <!-- Income Flow Ribbon -->
     {#if incomeFlowSegments.length > 1}
-      <div class="mt-4 surface rounded-2xl px-4 py-3 space-y-2">
+      <div class="mt-4 pt-4 hairline-t space-y-2">
         <div class="flex items-center justify-between text-[11px]">
           <span class="font-semibold tracking-tight">Income Flow</span>
           <span class="text-[var(--text-faint)] tabular">{formatMoney(cashflow.earned, currency)} earned</span>
@@ -632,11 +649,11 @@
         </button>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div class="grid grid-cols-1 {ecosystem.length === 4 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'} gap-3">
         {#each ecosystem as inst (inst.id)}
           <button
             type="button"
-            class="surface rounded-2xl p-3.5 text-left hover:border-[var(--text)] transition-colors space-y-3"
+            class="surface rounded-2xl p-4 text-left hover:border-[var(--border-strong)] transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.99] space-y-3"
             onclick={() => {
               if (inst.accounts.length === 0 && inst.investmentsValue > 0) {
                 vaultStore.activeModule = 'investments';
@@ -665,7 +682,7 @@
               <div>
                 {#if inst.accounts.length === 0 && inst.investmentsValue > 0}
                   <div class="text-[10px] text-[var(--text-faint)]">Portfolio</div>
-                  <div class="font-semibold text-[#3B82F6]">{formatMoney(inst.investmentsValue, currency)}</div>
+                  <div class="font-semibold text-[var(--info)]">{formatMoney(inst.investmentsValue, currency)}</div>
                 {:else}
                   <div class="text-[10px] text-[var(--text-faint)]">Spent ({range.label.split(' ')[0]})</div>
                   <div class="font-semibold">{formatMoney(inst.windowSpent, currency)}</div>
@@ -704,7 +721,7 @@
 
         <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
           {#if structure.fixed > 0}
-            <div style={`width:${Math.max(2, structure.fixedPct)}%; background:#6366F1`}></div>
+            <div style={`width:${Math.max(2, structure.fixedPct)}%; background:var(--fixed)`}></div>
           {/if}
           {#if structure.variable > 0}
             <div style={`width:${Math.max(2, structure.variablePct)}%; background:var(--text); opacity:0.72`}></div>
@@ -715,7 +732,7 @@
           <div class="flex items-center justify-between gap-2">
             <div class="min-w-0">
               <div class="flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full bg-[#6366F1] shrink-0"></span>
+                <span class="w-2 h-2 rounded-full bg-[var(--fixed)] shrink-0"></span>
                 <span class="font-medium">Fixed</span>
               </div>
               {#if structure.fixedDrivers.length > 0}
@@ -753,14 +770,14 @@
             <div class="flex rounded-full surface-subtle p-0.5 text-[10px] font-medium">
               <button
                 type="button"
-                class="px-2 py-0.5 rounded-full {railMode === 'accounts' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+                class="px-2 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {railMode === 'accounts' ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
                 onclick={() => (railMode = 'accounts')}
               >
                 Accounts
               </button>
               <button
                 type="button"
-                class="px-2 py-0.5 rounded-full {railMode === 'rails' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+                class="px-2 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {railMode === 'rails' ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
                 onclick={() => (railMode = 'rails')}
               >
                 Rails
@@ -844,8 +861,8 @@
           <div class="flex rounded-full surface-subtle p-0.5 text-[11px] font-medium">
             <button
               type="button"
-              class="px-2.5 py-0.5 rounded-full {allocationMode === 'categories'
-                ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+              class="px-2.5 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {allocationMode === 'categories'
+                ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                 : 'text-[var(--text-muted)]'}"
               onclick={() => (allocationMode = 'categories')}
             >
@@ -853,8 +870,8 @@
             </button>
             <button
               type="button"
-              class="px-2.5 py-0.5 rounded-full {allocationMode === 'merchants'
-                ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+              class="px-2.5 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {allocationMode === 'merchants'
+                ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                 : 'text-[var(--text-muted)]'}"
               onclick={() => (allocationMode = 'merchants')}
             >
@@ -965,7 +982,7 @@
                     <div class="relative h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
                       <div
                         class="h-full rounded-full"
-                        style={`width:${Math.min(100, row.pace.usedPct)}%; background:${row.pace.status === 'over' ? 'var(--danger)' : row.pace.status === 'watch' ? '#F59E0B' : 'var(--accent)'}`}
+                        style={`width:${Math.min(100, row.pace.usedPct)}%; background:${row.pace.status === 'over' ? 'var(--danger)' : row.pace.status === 'watch' ? 'var(--warning)' : 'var(--accent)'}`}
                       ></div>
                       <div
                         class="absolute top-0 bottom-0 w-0.5 bg-[var(--text)]/55"
@@ -974,7 +991,7 @@
                       ></div>
                     </div>
                     <div class="flex items-center justify-between text-[10px] tabular text-[var(--text-muted)]">
-                      <span class={row.pace.status === 'over' ? 'text-[var(--danger)] font-semibold' : row.pace.status === 'watch' ? 'text-amber-500 font-medium' : 'text-[var(--accent)]'}>
+                      <span class={row.pace.status === 'over' ? 'text-[var(--danger)] font-semibold' : row.pace.status === 'watch' ? 'text-[var(--warning)] font-medium' : 'text-[var(--accent)]'}>
                         {row.pace.status === 'over'
                           ? `Over by ${formatMoney(Math.abs(row.pace.remaining), currency)}`
                           : `${formatMoney(row.pace.remaining, currency)} left`}
@@ -1012,8 +1029,8 @@
             {#each ['all', 'income', 'spend'] as mode}
               <button
                 type="button"
-                class="px-2.5 py-0.5 rounded-full capitalize {activityFilter === mode
-                  ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                class="px-2.5 py-0.5 rounded-full capitalize transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {activityFilter === mode
+                  ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                   : 'text-[var(--text-muted)]'}"
                 onclick={() => (activityFilter = mode as 'all' | 'income' | 'spend')}
               >
@@ -1056,7 +1073,7 @@
                   >
                     <span
                       class="w-1.5 h-1.5 rounded-full"
-                      style={`background:${bucketById.get(tx.bucketId)?.color ?? '#71717A'}`}
+                      style={`background:${bucketById.get(tx.bucketId)?.color ?? 'var(--text-faint)'}`}
                     ></span>
                     {getBucketDisplayPath(tx.bucketId, bucketById)}
                   </button>
@@ -1094,7 +1111,7 @@
       class="inline-flex items-center gap-2 text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
       onclick={() => (vaultStore.activeModule = 'subscriptions')}
     >
-      <span class="w-1.5 h-1.5 rounded-full bg-[#8B5CF6]"></span>
+      <span class="w-1.5 h-1.5 rounded-full bg-[var(--fixed)]"></span>
       <span>Subscriptions</span>
       <strong class="text-[var(--text)] tabular">{formatMoney(monthlySubBurn, currency)}/mo</strong>
       <ArrowUpRight class="w-3.5 h-3.5" />

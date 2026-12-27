@@ -2,17 +2,17 @@ import type { Currency } from '../../lib/types';
 import { formatMoney } from '../../lib/vault/analytics';
 
 export const SERIES_PALETTE = [
-  '#2A78D6', // Blue (primary portfolio)
-  '#EB6834', // Orange (benchmark / #2)
-  '#10B981', // Emerald (#3)
-  '#E59A00', // Amber (#4)
-  '#E06C9F', // Rose (#5)
-  '#14B8A6', // Teal (#6)
-  '#7C6AE6', // Indigo (#7)
+  '#2B5EA7', // Slate blue (primary portfolio)
+  '#C85A32', // Terracotta (benchmark / #2)
+  '#167954', // Forest emerald (#3)
+  '#B8821E', // Ochre amber (#4)
+  '#9B4D75', // Muted plum (#5)
+  '#1B7D7A', // Deep teal (#6)
+  '#5C549E', // Editorial indigo (#7)
 ];
 
-export const OTHER_COLOR = '#8C95A6';
-export const CASH_COLOR = '#CBD5E1';
+export const OTHER_COLOR = '#8F8A80';
+export const CASH_COLOR = '#C9C3B6';
 
 export function buildHoldingColorMap(
   holdings: { ticker: string; open: boolean; value: number }[],
