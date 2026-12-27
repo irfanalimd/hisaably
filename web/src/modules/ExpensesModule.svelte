@@ -508,62 +508,74 @@
       </div>
     </div>
 
-    <!-- Top-Level Categories -->
-    <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-      <button
-        type="button"
-        class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition-colors {selectedBucket === 'all'
-          ? 'bg-[var(--text)] text-[var(--bg)]'
-          : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
-        onclick={() => (selectedBucket = 'all')}
-      >
-        All
-      </button>
-      {#each rootBuckets as b (b.id)}
+    <!-- Top-Level Categories (2 tidy wrapped rows on desktop, swipeable with fade on mobile) -->
+    <div class="relative">
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pr-6 sm:pr-0 sm:flex-wrap sm:overflow-visible pb-0.5">
         <button
           type="button"
-          class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 inline-flex items-center gap-1.5 transition-colors {activeParentId === b.id
+          class="px-2.5 py-1 rounded-full text-xs font-medium shrink-0 transition-colors {selectedBucket === 'all'
             ? 'bg-[var(--text)] text-[var(--bg)]'
             : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
-          onclick={() => (selectedBucket = b.id)}
+          onclick={() => (selectedBucket = 'all')}
         >
-          <span class="w-2 h-2 rounded-full" style={`background:${b.color}`}></span>
-          {b.name}
+          All
         </button>
-      {/each}
-      <button
-        type="button"
-        class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 border border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)]"
-        onclick={() => (managerOpen = true)}
-      >
-        + Manage
-      </button>
+        {#each rootBuckets as b (b.id)}
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded-full text-xs font-medium shrink-0 inline-flex items-center gap-1.5 transition-colors {activeParentId === b.id
+              ? 'bg-[var(--text)] text-[var(--bg)]'
+              : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            onclick={() => (selectedBucket = b.id)}
+          >
+            <span class="w-2 h-2 rounded-full" style={`background:${b.color}`}></span>
+            {b.name}
+          </button>
+        {/each}
+        <button
+          type="button"
+          class="px-2.5 py-1 rounded-full text-xs font-medium shrink-0 border border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)]"
+          onclick={() => (managerOpen = true)}
+        >
+          + Manage
+        </button>
+      </div>
+      <div
+        class="sm:hidden pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[var(--bg)] to-transparent"
+        aria-hidden="true"
+      ></div>
     </div>
 
     <!-- Nested Subcategories for the Selected Category -->
     {#if visibleSubcategories.length > 0 && activeParentId}
-      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pl-1">
-        <button
-          type="button"
-          class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 {selectedBucket === activeParentId
-            ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
-            : 'text-[var(--text-muted)] hover:text-[var(--text)] surface-subtle'}"
-          onclick={() => (selectedBucket = activeParentId)}
-        >
-          All {bucketMap.get(activeParentId)?.name}
-        </button>
-        {#each visibleSubcategories as sub (sub.id)}
+      <div class="relative">
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pr-6 sm:pr-0 sm:flex-wrap sm:overflow-visible pl-1">
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 inline-flex items-center gap-1.5 {selectedBucket === sub.id
+            class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 {selectedBucket === activeParentId
               ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
               : 'text-[var(--text-muted)] hover:text-[var(--text)] surface-subtle'}"
-            onclick={() => (selectedBucket = sub.id)}
+            onclick={() => (selectedBucket = activeParentId)}
           >
-            <span class="w-1.5 h-1.5 rounded-full" style={`background:${sub.color}`}></span>
-            {sub.name}
+            All {bucketMap.get(activeParentId)?.name}
           </button>
-        {/each}
+          {#each visibleSubcategories as sub (sub.id)}
+            <button
+              type="button"
+              class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 inline-flex items-center gap-1.5 {selectedBucket === sub.id
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                : 'text-[var(--text-muted)] hover:text-[var(--text)] surface-subtle'}"
+              onclick={() => (selectedBucket = sub.id)}
+            >
+              <span class="w-1.5 h-1.5 rounded-full" style={`background:${sub.color}`}></span>
+              {sub.name}
+            </button>
+          {/each}
+        </div>
+        <div
+          class="sm:hidden pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[var(--bg)] to-transparent"
+          aria-hidden="true"
+        ></div>
       </div>
     {/if}
   </div>
