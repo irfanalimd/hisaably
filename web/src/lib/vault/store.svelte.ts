@@ -168,12 +168,16 @@ class VaultStore {
   selectedAccountId = $state<string>('all'); // 'all' | 'group:credit_card' | 'group:bank' | 'inst:...' | Account.id
   expenseFilterBucket = $state<string>('all');
   expenseSearchQuery = $state<string>('');
+  expenseMonthFilter = $state<string>('all'); // 'all' | 'YYYY-MM'
   quickAddOpen = $state(false);
 
-  navigateToExpenses(opts: { bucketId?: string; query?: string; accountId?: string } = {}) {
+  navigateToExpenses(
+    opts: { bucketId?: string; query?: string; accountId?: string; month?: string } = {},
+  ) {
     if (opts.bucketId !== undefined) this.expenseFilterBucket = opts.bucketId;
     if (opts.query !== undefined) this.expenseSearchQuery = opts.query;
     if (opts.accountId !== undefined) this.selectedAccountId = opts.accountId;
+    this.expenseMonthFilter = opts.month ?? 'all';
     this.activeModule = 'expenses';
   }
 

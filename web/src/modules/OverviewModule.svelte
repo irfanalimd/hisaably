@@ -27,12 +27,14 @@
     type CashflowBucketPoint,
     type SmartInsight,
   } from '../lib/vault/analytics';
+  import { buildMonthlyCashflowTable } from '../lib/vault/audit';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
   const currency = $derived(prefs.displayCurrency);
 
   let hovered = $state<CashflowBucketPoint | null>(null);
+  let cashflowView = $state<'chart' | 'monthly'>('chart');
   let showWindowTuner = $state(false);
   let expandedBuckets = $state<Record<string, boolean>>({});
   let activityFilter = $state<'all' | 'income' | 'spend'>('all');
@@ -73,6 +75,9 @@
     buildPeriodDelta(accountFilteredTxs, vaultStore.vault.buckets, range, prefs),
   );
   const series = $derived(buildCashflowSeries(accountFilteredTxs, vaultStore.vault.buckets, range, prefs));
+  const monthlyTable = $derived(
+    buildMonthlyCashflowTable(accountFilteredTxs, vaultStore.vault.buckets, prefs, 12),
+  );
   const structure = $derived(
     buildSpendStructure(rangeTxs, vaultStore.vault.buckets, prefs, vaultStore.vault.accounts),
   );
@@ -370,12 +375,147 @@
       </div>
     </div>
 
-    <!-- Single Cashflow Plot (Diverging Earned/Spent Bars + Unified Net Line) -->
+    <!-- Single Cashflow Plot OR Razor-Clean Monthly Cashflow Table -->
     <div class="mt-4">
-      <CashflowChart points={series.points} height={196} onHover={(pt) => (hovered = pt)} />
+      {#if cashflowView === 'chart'}
+        <CashflowChart points={series.points} height={196} onHover={(pt) => (hovered = pt)} />
+      {:else if monthlyTable.rows.length === 0}
+        <div class="surface-subtle rounded-2xl p-8 text-center text-xs text-[var(--text-muted)]">
+          No monthly cashflow activity yet for this account scope.
+        </div>
+      {:else}
+        <div class="surface rounded-2xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <div class="min-w-[540px]">
+              <!-- Table Header -->
+              <div
+                class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 px-4 py-2.5 hairline-b bg-[var(--bg-subtle)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+              >
+                <div>Month</div>
+                <div class="text-right">Earned</div>
+                <div class="text-right">Spent</div>
+                <div class="text-right">Invested</div>
+                <div class="text-right">Net</div>
+                <div class="text-right">Rate</div>
+              </div>
+
+              <!-- Month Rows (Click to drill straight into that YYYY-MM in Expenses) -->
+              <div class="divide-y divide-[var(--border)]">
+                {#each monthlyTable.rows as row (row.monthKey)}
+                  <button
+                    type="button"
+                    class="w-full grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 px-4 py-2.5 text-xs text-left items-center hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer group"
+                    onclick={() =>
+                      vaultStore.navigateToExpenses({
+                        bucketId: 'all',
+                        query: '',
+                        month: row.monthKey,
+                      })}
+                    title={`Open ${row.label} in Expenses (${row.txCount} entries)`}
+                  >
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span class="font-medium text-[var(--text)] truncate">{row.label}</span>
+                      <ChevronRight class="w-3 h-3 text-[var(--text-faint)] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                    </div>
+                    <div class="text-right tabular text-[var(--text)]">
+                      {row.earned > 0 ? formatMoney(row.earned, currency) : '—'}
+                    </div>
+                    <div class="text-right tabular text-[var(--text)]">
+                      {row.spent > 0 ? formatMoney(row.spent, currency) : '—'}
+                    </div>
+                    <div class="text-right tabular text-[var(--text-muted)]">
+                      {row.invested > 0 ? formatMoney(row.invested, currency) : '—'}
+                    </div>
+                    <div
+                      class="text-right tabular font-semibold {row.net > 0
+                        ? 'text-[var(--accent)]'
+                        : row.net < 0
+                          ? 'text-[var(--danger)]'
+                          : 'text-[var(--text-muted)]'}"
+                    >
+                      {formatSigned(row.net)}
+                    </div>
+                    <div
+                      class="text-right tabular font-medium {row.savingsRate !== null && row.savingsRate >= 0
+                        ? 'text-[var(--accent)]'
+                        : row.savingsRate !== null
+                          ? 'text-[var(--danger)]'
+                          : 'text-[var(--text-faint)]'}"
+                    >
+                      {row.savingsRate !== null ? `${row.savingsRate.toFixed(0)}%` : '—'}
+                    </div>
+                  </button>
+                {/each}
+              </div>
+
+              <!-- Average & Total Footer -->
+              <div class="hairline-t bg-[var(--bg-subtle)]/60 divide-y divide-[var(--border)]">
+                <div
+                  class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 px-4 py-2 text-[11px] text-[var(--text-muted)] tabular"
+                >
+                  <div class="font-medium">Monthly Avg</div>
+                  <div class="text-right">
+                    {monthlyTable.averages.earned > 0
+                      ? formatMoney(monthlyTable.averages.earned, currency)
+                      : '—'}
+                  </div>
+                  <div class="text-right">
+                    {monthlyTable.averages.spent > 0
+                      ? formatMoney(monthlyTable.averages.spent, currency)
+                      : '—'}
+                  </div>
+                  <div class="text-right">
+                    {monthlyTable.averages.invested > 0
+                      ? formatMoney(monthlyTable.averages.invested, currency)
+                      : '—'}
+                  </div>
+                  <div class="text-right font-medium text-[var(--text)]">
+                    {formatSigned(monthlyTable.averages.net)}
+                  </div>
+                  <div class="text-right text-[var(--text-faint)]">—</div>
+                </div>
+
+                <div
+                  class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 px-4 py-2.5 text-xs font-semibold tabular"
+                >
+                  <div>Total ({monthlyTable.rows.length}m)</div>
+                  <div class="text-right">{formatMoney(monthlyTable.totals.earned, currency)}</div>
+                  <div class="text-right">{formatMoney(monthlyTable.totals.spent, currency)}</div>
+                  <div class="text-right text-[var(--text-muted)]">
+                    {monthlyTable.totals.invested > 0
+                      ? formatMoney(monthlyTable.totals.invested, currency)
+                      : '—'}
+                  </div>
+                  <div
+                    class="text-right {monthlyTable.totals.net > 0
+                      ? 'text-[var(--accent)]'
+                      : monthlyTable.totals.net < 0
+                        ? 'text-[var(--danger)]'
+                        : ''}"
+                  >
+                    {formatSigned(monthlyTable.totals.net)}
+                  </div>
+                  <div
+                    class="text-right {monthlyTable.totals.savingsRate !== null &&
+                    monthlyTable.totals.savingsRate >= 0
+                      ? 'text-[var(--accent)]'
+                      : monthlyTable.totals.savingsRate !== null
+                        ? 'text-[var(--danger)]'
+                        : 'text-[var(--text-faint)]'}"
+                  >
+                    {monthlyTable.totals.savingsRate !== null
+                      ? `${monthlyTable.totals.savingsRate.toFixed(0)}%`
+                      : '—'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      {/if}
     </div>
 
-    <!-- Window Selector Bar + Granularity Tag -->
+    <!-- Window Selector Bar + Chart | Monthly Toggle + Granularity Tag -->
     <div class="mt-2 pt-2 hairline-t flex items-center justify-between gap-2">
       <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
         {#each windowPills as pill}
@@ -395,7 +535,32 @@
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline">{series.granularity}</span>
+        {#if cashflowView === 'chart'}
+          <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline">{series.granularity}</span>
+        {/if}
+        <div class="flex rounded-full surface-subtle p-0.5 text-[10px] font-medium">
+          <button
+            type="button"
+            class="px-2 py-0.5 rounded-full transition-colors {cashflowView === 'chart'
+              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            onclick={() => (cashflowView = 'chart')}
+          >
+            Chart
+          </button>
+          <button
+            type="button"
+            class="px-2 py-0.5 rounded-full transition-colors {cashflowView === 'monthly'
+              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            onclick={() => {
+              cashflowView = 'monthly';
+              hovered = null;
+            }}
+          >
+            Monthly
+          </button>
+        </div>
         <button
           type="button"
           class="btn-ghost p-1.5"

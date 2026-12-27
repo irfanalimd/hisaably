@@ -119,8 +119,15 @@
       return;
     }
 
-    // Don't fire navigation/create shortcuts while Ask or QuickAdd modal is open
-    if (askOpen || vaultStore.quickAddOpen) return;
+    // Don't fire navigation/create shortcuts while Ask, QuickAdd, or any modal dialog is open
+    if (
+      askOpen ||
+      vaultStore.quickAddOpen ||
+      (typeof document !== 'undefined' &&
+        Boolean(document.querySelector('[role="dialog"][aria-modal="true"]')))
+    ) {
+      return;
+    }
 
     const lower = e.key.toLowerCase();
     if (lower === 'n') {
