@@ -230,9 +230,10 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface animate-modal w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl overflow-hidden flex flex-col max-h-[90dvh]">
+    <div class="relative z-10 surface animate-sheet w-full sm:max-w-lg rounded-t-[20px] sm:rounded-2xl overflow-hidden flex flex-col max-h-[88dvh]">
+      <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <!-- Header -->
-      <div class="px-5 py-4 hairline-b flex items-center justify-between gap-3">
+      <div class="px-5 pt-2 pb-4 sm:py-4 hairline-b flex items-center justify-between gap-3">
         <div class="min-w-0">
           <h2 class="text-base font-semibold tracking-tight truncate">
             {isEditing ? `Edit ${account?.name}` : type === 'loan' ? 'Add Loan / Car EMI' : 'Add Account'}
@@ -245,7 +246,7 @@
         </div>
         <button
           type="button"
-          class="btn-ghost p-1.5 shrink-0"
+          class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1.5 inline-flex items-center justify-center shrink-0"
           onclick={() => (open = false)}
           aria-label="Close"
         >
@@ -254,7 +255,7 @@
       </div>
 
       <form onsubmit={handleSave} class="flex-1 flex flex-col min-h-0">
-        <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4 text-xs">
+        <div class="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-4 text-xs">
           <!-- Name & Institution -->
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label class="block space-y-1">
@@ -511,7 +512,7 @@
         </div>
 
         <!-- Footer -->
-        <div class="px-5 py-3.5 hairline-t bg-[var(--bg-subtle)] flex flex-wrap items-center justify-between gap-2">
+        <div class="px-5 py-3.5 safe-bottom sm:pb-3.5 hairline-t bg-[var(--bg-subtle)] flex flex-wrap items-center justify-between gap-2">
           {#if isEditing}
             <div class="flex items-center gap-1">
               <button

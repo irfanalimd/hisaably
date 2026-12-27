@@ -285,21 +285,22 @@
 
 {#if open && tx}
   <div
-    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex justify-end animate-backdrop"
+    class="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end animate-backdrop"
     role="dialog"
     aria-modal="true"
     aria-label="Transaction inspector"
   >
     <button
       type="button"
-      class="flex-1 cursor-default"
+      class="fixed inset-0 bg-black/45 backdrop-blur-xs cursor-default"
       aria-label="Close transaction inspector"
       onclick={closeDrawer}
     ></button>
 
-    <div class="surface hairline-l animate-drawer w-full max-w-lg h-dvh flex flex-col">
+    <div class="relative z-10 surface sm:hairline-l animate-sheet-drawer w-full sm:max-w-lg rounded-t-[20px] sm:rounded-none max-h-[88dvh] sm:max-h-none sm:h-dvh flex flex-col overflow-hidden">
+      <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <!-- Header -->
-      <div class="px-5 py-4 hairline-b space-y-3">
+      <div class="px-5 pt-2 pb-4 sm:py-4 hairline-b space-y-3">
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
             <div class="text-[11px] font-medium text-[var(--text-muted)] tabular">
@@ -320,7 +321,7 @@
             </span>
             <button
               type="button"
-              class="btn-ghost p-1.5"
+              class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1.5 inline-flex items-center justify-center"
               onclick={closeDrawer}
               aria-label="Close"
             >
@@ -355,7 +356,7 @@
 
       {#if mode === 'details'}
         <form onsubmit={handleSaveDetails} class="flex-1 flex flex-col min-h-0">
-          <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4 text-xs">
+          <div class="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-4 text-xs">
             <!-- Merchant -->
             <label class="block space-y-1">
               <span class="text-[11px] font-medium text-[var(--text-muted)]">Merchant</span>
@@ -568,7 +569,7 @@
           </div>
 
           <!-- Footer -->
-          <div class="px-5 py-3.5 hairline-t bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
+          <div class="px-5 py-3.5 safe-bottom sm:pb-3.5 hairline-t bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
             <button
               type="button"
               class="btn-ghost px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 {confirmDelete
@@ -597,7 +598,7 @@
       {:else}
         <!-- Atomic Split Transaction Mode -->
         <form onsubmit={handleSaveSplit} class="flex-1 flex flex-col min-h-0">
-          <div class="flex-1 overflow-y-auto px-5 py-4 space-y-4 text-xs">
+          <div class="flex-1 overflow-y-auto overscroll-contain px-5 py-4 space-y-4 text-xs">
             <!-- Allocation Balance Banner -->
             <div class="surface-subtle rounded-2xl p-3.5 flex items-center justify-between gap-3">
               <div>
@@ -709,7 +710,7 @@
             {/if}
           </div>
 
-          <div class="px-5 py-3.5 hairline-t bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
+          <div class="px-5 py-3.5 safe-bottom sm:pb-3.5 hairline-t bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
             <button
               type="button"
               class="btn-ghost px-3.5 py-2 text-xs font-medium"

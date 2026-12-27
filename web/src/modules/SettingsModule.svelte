@@ -543,8 +543,8 @@
         <div class="divide-y divide-[var(--border)] surface-subtle rounded-xl">
           {#each userBackups as bk (bk.id)}
             <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
-              <div>
-                <span class="font-medium">
+              <div class="min-w-0 flex-1">
+                <span class="font-medium block truncate sm:inline">
                   {bk.kind === 'live' ? 'Latest Live Encrypted Snapshot' : `Nightly Backup · ${bk.id}`}
                 </span>
                 <span class="text-[11px] text-[var(--text-faint)] font-mono ml-2 hidden sm:inline">
@@ -554,7 +554,7 @@
               <button
                 type="button"
                 disabled={backupBusy}
-                class="btn-ghost px-2.5 py-1 text-[11px] surface"
+                class="btn-ghost px-2.5 py-1 text-[11px] surface shrink-0"
                 onclick={() => restoreBackup(bk.id)}
               >
                 {backupBusy ? 'Restoring...' : 'Restore'}
@@ -768,16 +768,16 @@
           <div class="divide-y divide-[var(--border)] surface-subtle rounded-xl">
             {#each invites as inv}
               <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs {inv.revoked ? 'opacity-45' : ''}">
-                <div>
-                  <span class="font-mono font-semibold tracking-wider">{inv.code}</span>
+                <div class="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span class="font-mono font-semibold tracking-wider truncate max-w-full">{inv.code}</span>
                   {#if inv.note}
-                    <span class="text-[var(--text-muted)] ml-2">{inv.note}</span>
+                    <span class="text-[var(--text-muted)] truncate max-w-full">{inv.note}</span>
                   {/if}
-                  <span class="text-[var(--text-faint)] ml-2 tabular">
+                  <span class="text-[var(--text-faint)] tabular shrink-0">
                     ({inv.uses}/{inv.maxUses} used)
                   </span>
                 </div>
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     class="btn-ghost px-2 py-1 text-[11px] inline-flex items-center gap-1"
@@ -818,14 +818,16 @@
         <div class="divide-y divide-[var(--border)] text-xs">
           {#each adminUsers as u}
             <div class="py-2.5 flex items-center justify-between gap-2">
-              <div>
-                <span class="font-medium">{u.displayName}</span>
-                <span class="text-[var(--text-muted)] ml-1.5">{u.email}</span>
-                {#if u.role === 'admin'}
-                  <span class="ml-1.5 text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">Admin</span>
-                {/if}
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+                  <span class="font-medium truncate max-w-full">{u.displayName}</span>
+                  {#if u.role === 'admin'}
+                    <span class="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">Admin</span>
+                  {/if}
+                </div>
+                <div class="text-[var(--text-muted)] truncate text-[11px]">{u.email}</div>
               </div>
-              <div class="text-[var(--text-faint)] tabular">
+              <div class="text-[var(--text-faint)] tabular shrink-0">
                 v{u.vaultVersion}
               </div>
             </div>

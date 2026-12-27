@@ -155,9 +155,10 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface animate-modal w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl overflow-hidden flex flex-col max-h-[82dvh]">
+    <div class="relative z-10 surface animate-sheet w-full sm:max-w-md rounded-t-[20px] sm:rounded-2xl overflow-hidden flex flex-col max-h-[88dvh]">
+      <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <!-- Header -->
-      <div class="px-4 pt-4 pb-3 hairline-b space-y-3">
+      <div class="px-4 pt-2 sm:pt-4 pb-3 hairline-b space-y-3">
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
             <h2 class="text-sm font-semibold tracking-tight truncate">{title}</h2>
@@ -165,7 +166,7 @@
               <p class="text-[11px] text-[var(--text-muted)] truncate mt-0.5">{subtitle}</p>
             {/if}
           </div>
-          <button type="button" class="btn-ghost p-1" onclick={() => (open = false)} aria-label="Close">
+          <button type="button" class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1 inline-flex items-center justify-center shrink-0" onclick={() => (open = false)} aria-label="Close">
             <X class="w-4 h-4" />
           </button>
         </div>
@@ -213,7 +214,7 @@
       </div>
 
       <!-- Hierarchical List -->
-      <div class="flex-1 overflow-y-auto py-1.5 px-2 space-y-0.5">
+      <div class="flex-1 overflow-y-auto overscroll-contain py-1.5 px-2 space-y-0.5">
         {#each flattenedMatches as item (item.bucket.id)}
           <button
             type="button"
@@ -261,7 +262,7 @@
       </div>
 
       <!-- Inline Quick-Create Footer -->
-      <div class="p-3 hairline-t bg-[var(--bg-subtle)]">
+      <div class="p-3 hairline-t bg-[var(--bg-subtle)] safe-bottom sm:pb-3">
         {#if showCreate}
           <form onsubmit={handleCreate} class="space-y-2.5">
             <div class="flex items-center gap-2">

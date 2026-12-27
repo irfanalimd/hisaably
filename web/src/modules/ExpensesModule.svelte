@@ -415,7 +415,7 @@
       <input
         type="search"
         class="input-clean w-full pl-10 text-sm"
-        placeholder="Search merchants, categories, or banks..."
+        placeholder="Search merchants, categories..."
         bind:value={query}
       />
     </div>
@@ -626,34 +626,45 @@
                 aria-label={`Select ${row.tx.merchant}`}
               />
 
-              <button
-                type="button"
-                class="min-w-0 flex-1 text-left cursor-pointer"
-                onclick={() => openInspector(row.tx)}
-                title="Inspect, edit, or split transaction"
-              >
-                <div class="flex items-center gap-2">
-                  <span class="text-sm font-medium truncate group-hover:text-[var(--text)]">
-                    {row.tx.merchant}
-                  </span>
-                  {#if row.isSecondary}
-                    <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
-                      Also in
+              <div class="min-w-0 flex-1">
+                <button
+                  type="button"
+                  class="w-full min-w-0 text-left cursor-pointer"
+                  onclick={() => openInspector(row.tx)}
+                  title="Inspect, edit, or split transaction"
+                >
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-sm font-medium truncate group-hover:text-[var(--text)]">
+                      {row.tx.merchant}
                     </span>
-                  {/if}
-                  {#if row.tx.importedHash?.includes('|split-')}
-                    <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
-                      Split
-                    </span>
-                  {/if}
-                </div>
+                    {#if row.isSecondary}
+                      <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                        Also in
+                      </span>
+                    {/if}
+                    {#if row.tx.importedHash?.includes('|split-')}
+                      <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                        Split
+                      </span>
+                    {/if}
+                  </div>
+                </button>
                 <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] mt-0.5 tabular">
+                  <button
+                    type="button"
+                    class="sm:hidden text-[10px] font-medium rounded-full px-2 py-0.5 surface-subtle inline-flex items-center gap-1 max-w-[160px] text-[var(--text)]"
+                    onclick={() => openRowPicker(row.tx)}
+                    aria-label={`Change category for ${row.tx.merchant}`}
+                  >
+                    <span class="w-1.5 h-1.5 rounded-full shrink-0" style={`background:${bucketColor(row.tx.bucketId)}`}></span>
+                    <span class="truncate">{getBucketDisplayPath(row.tx.bucketId, bucketMap)}</span>
+                  </button>
                   <span>{row.tx.date}</span>
-                  <span>·</span>
-                  <span>{row.tx.source}</span>
+                  <span class="hidden sm:inline">·</span>
+                  <span class="truncate max-w-[140px] sm:max-w-none">{row.tx.source}</span>
                   {#if row.tx.note}
-                    <span>·</span>
-                    <span class="truncate max-w-[180px] text-[var(--text-faint)]">{row.tx.note}</span>
+                    <span class="hidden sm:inline">·</span>
+                    <span class="hidden sm:inline truncate max-w-[180px] text-[var(--text-faint)]">{row.tx.note}</span>
                   {/if}
                   {#if row.tx.extraBucketIds?.length}
                     {#each row.tx.extraBucketIds as extraId}
@@ -664,14 +675,14 @@
                     {/each}
                   {/if}
                 </div>
-              </button>
+              </div>
             </div>
 
-            <div class="flex items-center gap-2.5 shrink-0">
-              <!-- Swift 1-click Category / Subcategory / Cross-Tag Pill -->
+            <div class="flex items-center gap-2.5 shrink-0 self-start sm:self-center">
+              <!-- Swift 1-click Category / Subcategory / Cross-Tag Pill (desktop; mobile uses line 2 pill) -->
               <button
                 type="button"
-                class="text-[11px] font-medium rounded-full px-2.5 py-1 surface-subtle hover:border-[var(--border-strong)] inline-flex items-center gap-1.5 max-w-[165px] transition-[border-color,color] duration-[120ms] ease-[var(--ease-out)]"
+                class="hidden sm:inline-flex text-[11px] font-medium rounded-full px-2.5 py-1 surface-subtle hover:border-[var(--border-strong)] items-center gap-1.5 max-w-[165px] transition-[border-color,color] duration-[120ms] ease-[var(--ease-out)]"
                 onclick={() => openRowPicker(row.tx)}
                 title="Click to move category, pick subcategory, or cross-tag"
               >
@@ -681,7 +692,7 @@
 
               <button
                 type="button"
-                class="text-right min-w-[82px] tabular cursor-pointer"
+                class="text-right min-w-[70px] sm:min-w-[82px] tabular cursor-pointer"
                 onclick={() => openInspector(row.tx)}
               >
                 <div class="text-sm font-semibold {row.tx.direction === 'credit' ? 'text-[var(--accent)]' : ''}">
@@ -691,7 +702,7 @@
 
               <button
                 type="button"
-                class="btn-ghost p-1.5 opacity-60 sm:opacity-0 group-hover:opacity-100 hover:text-[var(--danger)]"
+                class="hidden sm:inline-flex btn-ghost p-1.5 opacity-0 group-hover:opacity-100 hover:text-[var(--danger)]"
                 onclick={() => vaultStore.deleteTransaction(row.tx.id)}
                 aria-label="Delete transaction"
               >
@@ -707,7 +718,7 @@
 
 <!-- Floating Bulk Action Bar -->
 {#if selectedIds.length > 0}
-  <div class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 w-full max-w-lg">
+  <div class="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 w-full max-w-lg">
     <div class="bg-[var(--text)] text-[var(--bg)] rounded-full px-4 py-2.5 shadow-[var(--shadow-modal)] flex items-center justify-between gap-2 text-xs">
       <div class="flex items-center gap-2 font-semibold pl-1">
         <span class="tabular">{selectedIds.length} selected</span>
@@ -753,7 +764,7 @@
 
 <!-- Smart 1-Click Merchant Bulk-Apply Toast -->
 {#if merchantPrompt && selectedIds.length === 0}
-  <div class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 w-full max-w-md">
+  <div class="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 w-full max-w-md">
     <div class="surface rounded-2xl px-4 py-3 shadow-[var(--shadow-modal)] flex items-center justify-between gap-3 text-xs">
       <span class="min-w-0 truncate">
         Apply <strong>{merchantPrompt.bucketLabel}</strong> to {merchantPrompt.otherMatches} other "{merchantPrompt.merchant}"?

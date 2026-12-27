@@ -106,16 +106,17 @@
 </script>
 
 {#if open}
-  <div class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex justify-end animate-backdrop" role="dialog" aria-modal="true">
+  <div class="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end animate-backdrop" role="dialog" aria-modal="true" aria-label="Categories and subcategories">
     <button
       type="button"
-      class="flex-1 cursor-default"
+      class="fixed inset-0 bg-black/45 backdrop-blur-xs cursor-default"
       aria-label="Close category manager"
       onclick={() => (open = false)}
     ></button>
 
-    <div class="surface hairline-l animate-drawer w-full max-w-lg h-dvh flex flex-col">
-      <div class="px-5 py-4 hairline-b flex items-center justify-between gap-2">
+    <div class="relative z-10 surface sm:hairline-l animate-sheet-drawer w-full sm:max-w-lg rounded-t-[20px] sm:rounded-none max-h-[88dvh] sm:max-h-none sm:h-dvh flex flex-col overflow-hidden safe-bottom sm:pb-0">
+      <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
+      <div class="px-5 pt-2 pb-4 sm:py-4 hairline-b flex items-center justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold tracking-tight">Categories & Subcategories</h2>
           <p class="text-xs text-[var(--text-muted)] mt-0.5">
@@ -133,7 +134,7 @@
           >
             Re-classify Other
           </button>
-          <button type="button" class="btn-ghost p-1.5" onclick={() => (open = false)} aria-label="Close">
+          <button type="button" class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1.5 inline-flex items-center justify-center" onclick={() => (open = false)} aria-label="Close">
             <X class="w-4 h-4" />
           </button>
         </div>
@@ -196,7 +197,7 @@
       {/if}
 
       <!-- Tree List -->
-      <div class="flex-1 overflow-y-auto divide-y divide-[var(--border)]">
+      <div class="flex-1 overflow-y-auto overscroll-contain divide-y divide-[var(--border)]">
         {#each rootRows as row (row.root.id)}
           <div class="px-5 py-3.5 space-y-2">
             <div class="flex items-center justify-between gap-2">

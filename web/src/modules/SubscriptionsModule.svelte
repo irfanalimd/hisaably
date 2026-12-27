@@ -786,7 +786,7 @@
             </form>
           {:else}
             <div
-              class="px-4 py-3.5 flex items-center justify-between gap-3 group hover:bg-[var(--bg-subtle)]/40 transition-colors {sub.active
+              class="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 group hover:bg-[var(--bg-subtle)]/40 transition-colors {sub.active
                 ? ''
                 : 'opacity-50'}"
             >
@@ -817,8 +817,8 @@
                 </div>
               </button>
 
-              <div class="flex items-center gap-2.5 shrink-0">
-                <div class="text-right tabular">
+              <div class="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pt-2 hairline-t sm:pt-0 sm:border-t-0">
+                <div class="text-left sm:text-right tabular">
                   <div class="text-sm font-semibold">{formatMoney(sub.amount, sub.currency)}</div>
                   {#if sub.currency !== currency}
                     <div class="text-[10px] text-[var(--text-faint)]">
@@ -827,32 +827,34 @@
                   {/if}
                 </div>
 
-                <button
-                  type="button"
-                  class="btn-ghost p-1.5"
-                  onclick={() => startEdit(sub)}
-                  aria-label={`Edit ${sub.name}`}
-                  title="Edit"
-                >
-                  <Pencil class="w-3.5 h-3.5" />
-                </button>
+                <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                  <button
+                    type="button"
+                    class="btn-ghost p-2 sm:p-1.5"
+                    onclick={() => startEdit(sub)}
+                    aria-label={`Edit ${sub.name}`}
+                    title="Edit"
+                  >
+                    <Pencil class="w-3.5 h-3.5" />
+                  </button>
 
-                <button
-                  type="button"
-                  class="text-[11px] font-medium px-2.5 py-1 rounded-full surface-subtle hover:text-[var(--text)]"
-                  onclick={() => toggleActive(sub)}
-                >
-                  {sub.active ? 'Pause' : 'Resume'}
-                </button>
+                  <button
+                    type="button"
+                    class="text-[11px] font-medium px-2.5 py-1.5 sm:py-1 rounded-full surface-subtle hover:text-[var(--text)]"
+                    onclick={() => toggleActive(sub)}
+                  >
+                    {sub.active ? 'Pause' : 'Resume'}
+                  </button>
 
-                <button
-                  type="button"
-                  class="btn-ghost p-1.5 hover:text-[var(--danger)]"
-                  onclick={() => vaultStore.deleteSubscription(sub.id)}
-                  aria-label="Delete subscription"
-                >
-                  <Trash2 class="w-3.5 h-3.5" />
-                </button>
+                  <button
+                    type="button"
+                    class="btn-ghost p-2 sm:p-1.5 hover:text-[var(--danger)]"
+                    onclick={() => vaultStore.deleteSubscription(sub.id)}
+                    aria-label="Delete subscription"
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
           {/if}
@@ -872,9 +874,9 @@
 
       <div class="surface rounded-2xl divide-y divide-[var(--border)]">
         {#each detectedFromStatements as item (item.key)}
-          <div class="px-4 py-3 flex items-center justify-between gap-3">
+          <div class="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
             <div class="min-w-0">
-              <div class="flex items-center gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 <span class="text-sm font-medium truncate">{item.merchant}</span>
                 <span class="text-[10px] px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)] shrink-0">
                   {item.bucketLabel}
@@ -888,8 +890,8 @@
               </div>
             </div>
 
-            <div class="flex items-center gap-3 shrink-0">
-              <div class="text-right tabular">
+            <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+              <div class="text-left sm:text-right tabular">
                 <div class="text-sm font-semibold">{formatMoney(item.amount, item.currency)}</div>
               </div>
               <button

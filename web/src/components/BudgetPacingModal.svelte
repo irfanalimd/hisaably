@@ -43,16 +43,17 @@
 </script>
 
 {#if open}
-  <div class="fixed inset-0 z-50 flex justify-end animate-backdrop">
+  <div class="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end animate-backdrop" role="dialog" aria-modal="true" aria-label="Monthly budget targets">
     <button
       type="button"
-      class="flex-1 bg-black/35 backdrop-blur-[2px]"
+      class="fixed inset-0 bg-black/35 backdrop-blur-[2px] cursor-default"
       aria-label="Close budget planner"
       onclick={() => (open = false)}
     ></button>
 
-    <div class="w-full max-w-md bg-[var(--bg)] hairline-l animate-drawer h-dvh flex flex-col">
-      <div class="px-5 py-4 hairline-b flex items-center justify-between gap-3">
+    <div class="relative z-10 w-full sm:max-w-md bg-[var(--bg)] sm:hairline-l rounded-t-[20px] sm:rounded-none animate-sheet-drawer max-h-[88dvh] sm:max-h-none sm:h-dvh flex flex-col overflow-hidden">
+      <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
+      <div class="px-5 pt-2 pb-4 sm:py-4 hairline-b flex items-center justify-between gap-3">
         <div>
           <div class="text-sm font-semibold flex items-center gap-2">
             <Target class="w-4 h-4 text-[var(--accent)]" />
@@ -62,7 +63,7 @@
             Set targets per top-level category · pace markers update live in Overview
           </p>
         </div>
-        <button type="button" class="btn-ghost p-1.5" onclick={() => (open = false)} aria-label="Close">
+        <button type="button" class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1.5 inline-flex items-center justify-center shrink-0" onclick={() => (open = false)} aria-label="Close">
           <X class="w-4 h-4" />
         </button>
       </div>
@@ -79,7 +80,7 @@
         </span>
       </div>
 
-      <div class="flex-1 overflow-y-auto divide-y divide-[var(--border)]">
+      <div class="flex-1 overflow-y-auto overscroll-contain divide-y divide-[var(--border)]">
         {#each budgetableBuckets as b (b.id)}
           <div class="px-5 py-3 flex items-center justify-between gap-3">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -105,7 +106,7 @@
         {/each}
       </div>
 
-      <div class="px-5 py-3.5 hairline-t flex items-center justify-between text-xs">
+      <div class="px-5 py-3.5 safe-bottom sm:pb-3.5 hairline-t flex items-center justify-between text-xs">
         <span class="text-[var(--text-faint)]">Encrypted & saved automatically</span>
         <button type="button" class="btn-primary px-4 py-1.5 text-xs" onclick={() => (open = false)}>
           Done

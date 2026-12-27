@@ -123,7 +123,7 @@
           <input
             id="unlock-pass"
             type={showPass ? 'text' : 'password'}
-            class="auth-input pr-8"
+            class="auth-input pr-10"
             placeholder="Password"
             bind:value={password}
             required
@@ -249,7 +249,7 @@
             <input
               id="rec-new-pass"
               type={showPass ? 'text' : 'password'}
-              class="auth-input pr-8"
+              class="auth-input pr-10"
               placeholder="New password"
               bind:value={newPassword}
               required
@@ -387,7 +387,8 @@
 
   .auth-tab {
     position: relative;
-    padding: 0 0 9px;
+    padding: 8px 0 11px;
+    min-height: 40px;
     color: var(--auth-muted);
     transition: color 0.18s ease;
     cursor: pointer;
@@ -437,11 +438,16 @@
 
   .auth-eye {
     position: absolute;
-    right: 0;
+    right: -6px;
     top: 50%;
-    transform: translateY(-35%);
+    transform: translateY(-40%);
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     color: var(--auth-muted);
-    padding: 4px;
+    padding: 8px;
     cursor: pointer;
     transition: color 0.15s ease;
   }

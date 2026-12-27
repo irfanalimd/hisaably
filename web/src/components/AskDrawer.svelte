@@ -48,7 +48,7 @@
 
 {#if open}
   <div
-    class="fixed inset-0 z-50 bg-black/40 dark:bg-black/60 backdrop-blur-[2px] flex items-start justify-center p-3 sm:pt-20"
+    class="fixed inset-0 z-50 bg-black/40 dark:bg-black/60 backdrop-blur-[2px] flex items-end sm:items-start justify-center p-0 sm:p-3 sm:pt-20"
     role="dialog"
     aria-modal="true"
   >
@@ -59,7 +59,8 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface shadow-[var(--shadow-modal)] w-full max-w-lg rounded-2xl overflow-hidden flex flex-col max-h-[80dvh]">
+    <div class="relative z-10 surface animate-sheet-instant w-full sm:max-w-lg rounded-t-[20px] sm:rounded-2xl overflow-hidden flex flex-col max-h-[88dvh] sm:max-h-[80dvh] safe-bottom sm:pb-0">
+      <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <form
         onsubmit={(e) => {
           e.preventDefault();
@@ -77,7 +78,7 @@
           oninput={() => runQuery(query)}
           onkeydown={handleKey}
         />
-        <button type="button" class="btn-ghost p-1" onclick={() => (open = false)} aria-label="Close">
+        <button type="button" class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1 inline-flex items-center justify-center shrink-0" onclick={() => (open = false)} aria-label="Close">
           <X class="w-4 h-4" />
         </button>
       </form>
@@ -97,7 +98,7 @@
 
       <!-- Instant Local Answer -->
       {#if answer}
-        <div class="p-4 sm:p-5 overflow-y-auto space-y-4">
+        <div class="p-4 sm:p-5 overflow-y-auto overscroll-contain space-y-4">
           <div class="flex items-start justify-between gap-3">
             <div>
               <div class="text-xs font-medium text-[var(--text-muted)]">{answer.headline}</div>

@@ -1394,69 +1394,75 @@
         {#if visibleDrafts.length > 0}
           <div class="divide-y divide-[var(--border)]">
             {#each visibleDrafts as tx (tx._uid)}
-              <div class="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs {tx.alreadyImported ? 'opacity-45' : ''}">
-                <input
-                  type="checkbox"
-                  bind:checked={tx.selected}
-                  disabled={tx.alreadyImported}
-                  title={tx.alreadyImported
-                    ? 'Already in your vault — skipped to prevent duplicates'
-                    : 'Include transaction'}
-                  class="accent-[var(--accent)] w-4 h-4 shrink-0"
-                />
-                {#if tx.alreadyImported}
-                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
-                    Saved
-                  </span>
-                {:else if tx._replacesPendingId}
-                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
-                    Updates pending
-                  </span>
-                {:else if tx.status === 'pending'}
-                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] shrink-0">
-                    Pending
-                  </span>
-                {/if}
-                <input
-                  type="date"
-                  bind:value={tx.date}
-                  class="input-clean py-1.5 px-2 text-xs w-[132px] shrink-0 tabular"
-                />
-                <input
-                  type="text"
-                  bind:value={tx.merchant}
-                  title={tx.note ? `${tx._accountLabel} · ${tx.note}` : tx._accountLabel}
-                  class="input-clean py-1.5 px-2.5 text-xs flex-1 min-w-[160px] font-medium"
-                />
-                <select
-                  bind:value={tx.bucketId}
-                  onchange={() => handleDraftBucketChange(tx)}
-                  class="input-clean py-1.5 px-2 text-xs w-[148px] shrink-0"
-                >
-                  {#each bucketOptions as opt (opt.id)}
-                    <option value={opt.id}>{opt.label}</option>
-                  {/each}
-                </select>
-                <select
-                  bind:value={tx.currency}
-                  class="input-clean py-1.5 px-1.5 text-xs w-[54px] shrink-0"
-                >
-                  <option value="INR">₹</option>
-                  <option value="USD">$</option>
-                </select>
-                <input
-                  type="number"
-                  step="0.01"
-                  bind:value={tx.amount}
-                  class="input-clean py-1.5 px-2.5 text-xs w-[104px] shrink-0 text-right font-semibold tabular"
-                />
-                <select
-                  bind:value={tx.direction}
-                  class="input-clean py-1.5 px-2 text-xs w-[72px] shrink-0"
-                >
-                  <option value="debit">Out</option>
-                  <option value="credit">In</option>
-                </select>
+              <div class="px-4 py-3 sm:py-2.5 grid grid-cols-12 sm:flex sm:flex-nowrap items-center gap-2 text-xs {tx.alreadyImported ? 'opacity-45' : ''}">
+                <div class="col-span-12 flex items-center gap-2 sm:contents">
+                  <input
+                    type="checkbox"
+                    bind:checked={tx.selected}
+                    disabled={tx.alreadyImported}
+                    title={tx.alreadyImported
+                      ? 'Already in your vault — skipped to prevent duplicates'
+                      : 'Include transaction'}
+                    class="accent-[var(--accent)] w-4 h-4 shrink-0"
+                  />
+                  {#if tx.alreadyImported}
+                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                      Saved
+                    </span>
+                  {:else if tx._replacesPendingId}
+                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                      Updates pending
+                    </span>
+                  {:else if tx.status === 'pending'}
+                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] shrink-0">
+                      Pending
+                    </span>
+                  {/if}
+                  <input
+                    type="text"
+                    bind:value={tx.merchant}
+                    title={tx.note ? `${tx._accountLabel} · ${tx.note}` : tx._accountLabel}
+                    class="input-clean py-1.5 px-2.5 text-xs flex-1 min-w-0 sm:min-w-[160px] font-medium sm:order-3"
+                  />
+                </div>
+                <div class="col-span-12 grid grid-cols-12 gap-2 sm:contents">
+                  <input
+                    type="date"
+                    bind:value={tx.date}
+                    class="input-clean py-1.5 px-2 text-xs col-span-5 sm:w-[132px] sm:shrink-0 tabular sm:order-2"
+                  />
+                  <select
+                    bind:value={tx.bucketId}
+                    onchange={() => handleDraftBucketChange(tx)}
+                    class="input-clean py-1.5 px-2 text-xs col-span-7 sm:w-[148px] sm:shrink-0 sm:order-4"
+                  >
+                    {#each bucketOptions as opt (opt.id)}
+                      <option value={opt.id}>{opt.label}</option>
+                    {/each}
+                  </select>
+                </div>
+                <div class="col-span-12 grid grid-cols-12 gap-2 sm:contents">
+                  <select
+                    bind:value={tx.currency}
+                    class="input-clean py-1.5 px-1.5 text-xs col-span-3 sm:w-[54px] sm:shrink-0 sm:order-5"
+                  >
+                    <option value="INR">₹</option>
+                    <option value="USD">$</option>
+                  </select>
+                  <input
+                    type="number"
+                    step="0.01"
+                    bind:value={tx.amount}
+                    class="input-clean py-1.5 px-2.5 text-xs col-span-6 sm:w-[104px] sm:shrink-0 text-right font-semibold tabular sm:order-6"
+                  />
+                  <select
+                    bind:value={tx.direction}
+                    class="input-clean py-1.5 px-2 text-xs col-span-3 sm:w-[72px] sm:shrink-0 sm:order-7"
+                  >
+                    <option value="debit">Out</option>
+                    <option value="credit">In</option>
+                  </select>
+                </div>
               </div>
             {/each}
           </div>
@@ -1623,56 +1629,71 @@
           {#if visibleActivities.length > 0}
             <div class="divide-y divide-[var(--border)]">
               {#each visibleActivities as act (act._uid)}
-                <div class="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2.5 text-xs {act.alreadyImported ? 'opacity-45' : ''}">
-                  <input
-                    type="checkbox"
-                    bind:checked={act.selected}
-                    disabled={act.alreadyImported}
-                    title={act.alreadyImported
-                      ? 'Already in your vault — skipped to prevent duplicates'
-                      : 'Include brokerage activity event'}
-                    class="accent-[var(--accent)] w-4 h-4 shrink-0"
-                  />
-                  {#if act.alreadyImported}
-                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
-                      Saved
+                <div class="px-4 py-3 sm:py-2.5 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5 text-xs {act.alreadyImported ? 'opacity-45' : ''}">
+                  <div class="flex items-center justify-between gap-2 sm:flex-1 sm:min-w-0">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        bind:checked={act.selected}
+                        disabled={act.alreadyImported}
+                        title={act.alreadyImported
+                          ? 'Already in your vault — skipped to prevent duplicates'
+                          : 'Include brokerage activity event'}
+                        class="accent-[var(--accent)] w-4 h-4 shrink-0"
+                      />
+                      {#if act.alreadyImported}
+                        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                          Saved
+                        </span>
+                      {/if}
+                      <span class="hidden sm:inline tabular text-[var(--text-muted)] w-[84px] shrink-0">{act.date}</span>
+                      <span
+                        class="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full shrink-0 {act.kind === 'buy'
+                          ? 'bg-[var(--info-soft)] text-[var(--info)]'
+                          : act.kind === 'sell'
+                            ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                            : act.kind === 'dividend'
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : act.kind === 'deposit'
+                                ? 'bg-[var(--fixed-soft)] text-[var(--fixed)]'
+                                : act.kind === 'fee' || act.kind === 'divtax'
+                                  ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                                  : 'surface-subtle text-[var(--text-muted)]'}"
+                      >
+                        {act.transCode}
+                      </span>
+                      <span class="font-semibold sm:w-[64px] shrink-0 truncate">
+                        {act.ticker || '—'}
+                      </span>
+                      <span class="text-[var(--text-muted)] flex-1 min-w-0 truncate" title={act.name}>
+                        {act.name}
+                      </span>
+                    </div>
+                    <span
+                      class="sm:hidden tabular font-semibold shrink-0 {act.amount >= 0
+                        ? 'text-[var(--accent)]'
+                        : 'text-[var(--text)]'}"
+                    >
+                      {act.amount > 0 ? '+' : ''}{formatMoney(act.amount, act.currency)}
                     </span>
-                  {/if}
-                  <span class="tabular text-[var(--text-muted)] w-[84px] shrink-0">{act.date}</span>
-                  <span
-                    class="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full shrink-0 {act.kind === 'buy'
-                      ? 'bg-[var(--info-soft)] text-[var(--info)]'
-                      : act.kind === 'sell'
-                        ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
-                        : act.kind === 'dividend'
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : act.kind === 'deposit'
-                            ? 'bg-[var(--fixed-soft)] text-[var(--fixed)]'
-                            : act.kind === 'fee' || act.kind === 'divtax'
-                              ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
-                              : 'surface-subtle text-[var(--text-muted)]'}"
-                  >
-                    {act.transCode}
-                  </span>
-                  <span class="font-semibold w-[64px] shrink-0 truncate">
-                    {act.ticker || '—'}
-                  </span>
-                  <span class="text-[var(--text-muted)] flex-1 min-w-[140px] truncate" title={act.name}>
-                    {act.name}
-                  </span>
-                  <span class="tabular text-[var(--text-muted)] w-[90px] text-right shrink-0">
-                    {act.quantity > 0 ? `${act.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 })} sh` : '—'}
-                  </span>
-                  <span class="tabular text-[var(--text-muted)] w-[76px] text-right shrink-0 hidden md:inline">
-                    {act.price !== undefined ? formatMoney(act.price, act.currency) : '—'}
-                  </span>
-                  <span
-                    class="tabular font-semibold w-[96px] text-right shrink-0 {act.amount >= 0
-                      ? 'text-[var(--accent)]'
-                      : 'text-[var(--text)]'}"
-                  >
-                    {act.amount > 0 ? '+' : ''}{formatMoney(act.amount, act.currency)}
-                  </span>
+                  </div>
+
+                  <div class="flex items-center justify-between sm:justify-end gap-2.5 pl-6 sm:pl-0 shrink-0 tabular text-[11px] sm:text-xs text-[var(--text-muted)]">
+                    <span class="sm:hidden">{act.date}</span>
+                    <span class="sm:w-[90px] sm:text-right shrink-0">
+                      {act.quantity > 0 ? `${act.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 })} sh` : '—'}
+                    </span>
+                    <span class="sm:w-[76px] sm:text-right shrink-0 hidden md:inline">
+                      {act.price !== undefined ? formatMoney(act.price, act.currency) : '—'}
+                    </span>
+                    <span
+                      class="hidden sm:inline font-semibold w-[96px] text-right shrink-0 {act.amount >= 0
+                        ? 'text-[var(--accent)]'
+                        : 'text-[var(--text)]'}"
+                    >
+                      {act.amount > 0 ? '+' : ''}{formatMoney(act.amount, act.currency)}
+                    </span>
+                  </div>
                 </div>
               {/each}
             </div>
@@ -1724,20 +1745,24 @@
         <div class="divide-y divide-[var(--border)] {drafts.length > 0 || activityDrafts.length > 0 ? 'hairline-t' : ''}">
           {#each result.holdings as h}
             <div class="px-4 py-3 grid grid-cols-12 gap-2 items-center text-xs">
-              <div class="col-span-1">
-                <input type="checkbox" bind:checked={h.selected} class="accent-[var(--accent)] w-4 h-4" />
+              <div class="col-span-12 flex items-center gap-2 sm:contents">
+                <div class="sm:col-span-1 shrink-0 flex items-center">
+                  <input type="checkbox" bind:checked={h.selected} class="accent-[var(--accent)] w-4 h-4" />
+                </div>
+                <input
+                  type="text"
+                  bind:value={h.symbol}
+                  aria-label="Symbol"
+                  class="input-clean py-1.5 sm:py-1 px-2 text-xs w-24 sm:w-auto sm:col-span-2 font-semibold uppercase"
+                />
+                <input
+                  type="text"
+                  bind:value={h.name}
+                  aria-label="Holding name"
+                  class="input-clean py-1.5 sm:py-1 px-2 text-xs flex-1 min-w-0 sm:col-span-3"
+                />
               </div>
-              <input
-                type="text"
-                bind:value={h.symbol}
-                class="input-clean py-1 px-2 text-xs col-span-4 sm:col-span-2 font-semibold uppercase"
-              />
-              <input
-                type="text"
-                bind:value={h.name}
-                class="input-clean py-1 px-2 text-xs col-span-7 sm:col-span-3"
-              />
-              <select bind:value={h.assetClass} class="input-clean py-1 px-2 text-xs col-span-4 sm:col-span-2">
+              <select bind:value={h.assetClass} aria-label="Asset class" class="input-clean py-1.5 sm:py-1 px-2 text-xs col-span-4 sm:col-span-2">
                 <option value="equity">Equity</option>
                 <option value="mutual_fund">Mutual Fund</option>
                 <option value="etf">ETF</option>
@@ -1749,13 +1774,15 @@
                 type="number"
                 step="0.0001"
                 bind:value={h.quantity}
-                class="input-clean py-1 px-2 text-xs col-span-4 sm:col-span-2 text-right tabular"
+                aria-label="Quantity"
+                class="input-clean py-1.5 sm:py-1 px-2 text-xs col-span-4 sm:col-span-2 text-right tabular"
               />
               <input
                 type="number"
                 step="0.01"
                 bind:value={h.marketValue}
-                class="input-clean py-1 px-2 text-xs col-span-4 sm:col-span-2 text-right font-semibold tabular"
+                aria-label="Market value"
+                class="input-clean py-1.5 sm:py-1 px-2 text-xs col-span-4 sm:col-span-2 text-right font-semibold tabular"
               />
             </div>
           {/each}

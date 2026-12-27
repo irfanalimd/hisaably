@@ -95,16 +95,18 @@
       aria-label="Close quick entry"
       onclick={() => (open = false)}
     ></button>
-    <div class="relative z-10 surface animate-modal w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 sm:p-6">
-      <div class="flex items-center justify-between mb-5">
-        <div>
-          <h2 class="text-base font-semibold tracking-tight">Quick Entry</h2>
-          <p class="text-xs text-[var(--text-muted)]">Appends & encrypts directly into your vault</p>
+    <div class="relative z-10 surface animate-sheet w-full sm:max-w-md rounded-t-[20px] sm:rounded-2xl max-h-[88dvh] flex flex-col overflow-hidden safe-bottom">
+      <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
+      <div class="overflow-y-auto overscroll-contain p-5 pt-2 sm:p-6">
+        <div class="flex items-center justify-between mb-5">
+          <div>
+            <h2 class="text-base font-semibold tracking-tight">Quick Entry</h2>
+            <p class="text-xs text-[var(--text-muted)]">Appends & encrypts directly into your vault</p>
+          </div>
+          <button type="button" class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1.5 inline-flex items-center justify-center" onclick={() => (open = false)} aria-label="Close">
+            <X class="w-4 h-4" />
+          </button>
         </div>
-        <button type="button" class="btn-ghost p-1.5" onclick={() => (open = false)} aria-label="Close">
-          <X class="w-4 h-4" />
-        </button>
-      </div>
 
       <form onsubmit={submit} class="space-y-4">
         <div class="flex items-center gap-2">
@@ -195,8 +197,8 @@
           <div>
             <label class="block text-xs font-medium text-[var(--text-muted)] mb-1" for="qa-dir">Type</label>
             <select id="qa-dir" class="input-clean w-full" bind:value={direction} onchange={onMerchantInput}>
-              <option value="debit">Expense (Outflow)</option>
-              <option value="credit">Income / Refund (Inflow)</option>
+              <option value="debit">Expense</option>
+              <option value="credit">Income / Refund</option>
             </select>
           </div>
         </div>
@@ -224,6 +226,7 @@
           </button>
         </div>
       </form>
+      </div>
     </div>
   </div>
 {/if}

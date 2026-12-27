@@ -129,21 +129,22 @@
 
 {#if open}
   <div
-    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex justify-end animate-backdrop"
+    class="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end animate-backdrop"
     role="dialog"
     aria-modal="true"
     aria-label="Merchant auto-rules"
   >
     <button
       type="button"
-      class="flex-1 cursor-default"
+      class="fixed inset-0 bg-black/45 backdrop-blur-xs cursor-default"
       aria-label="Close merchant rules"
       onclick={() => (open = false)}
     ></button>
 
-    <div class="surface hairline-l animate-drawer w-full max-w-lg h-dvh flex flex-col">
+    <div class="relative z-10 surface sm:hairline-l animate-sheet-drawer w-full sm:max-w-lg rounded-t-[20px] sm:rounded-none max-h-[88dvh] sm:max-h-none sm:h-dvh flex flex-col overflow-hidden safe-bottom sm:pb-0">
+      <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <!-- Header -->
-      <div class="px-5 py-4 hairline-b flex items-start justify-between gap-3">
+      <div class="px-5 pt-2 pb-4 sm:py-4 hairline-b flex items-start justify-between gap-3">
         <div>
           <h2 class="text-base font-semibold tracking-tight flex items-center gap-1.5">
             <Sparkles class="w-4 h-4 text-[var(--accent)]" />
@@ -155,7 +156,7 @@
         </div>
         <button
           type="button"
-          class="btn-ghost p-1.5 shrink-0"
+          class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1.5 inline-flex items-center justify-center shrink-0"
           onclick={() => (open = false)}
           aria-label="Close"
         >
@@ -261,7 +262,7 @@
       {/if}
 
       <!-- Rules List -->
-      <div class="flex-1 overflow-y-auto divide-y divide-[var(--border)]">
+      <div class="flex-1 overflow-y-auto overscroll-contain divide-y divide-[var(--border)]">
         {#if ruleRows.length === 0}
           <div class="px-5 py-12 text-center">
             <p class="text-sm font-medium">
