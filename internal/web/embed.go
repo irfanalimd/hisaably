@@ -39,7 +39,7 @@ func Handler() http.Handler {
 		// Fallback to index.html for client-side SPA routes
 		indexBytes, err := fs.ReadFile(sub, "index.html")
 		if err != nil {
-			http.Error(w, "Hisably frontend not built yet. Run npm run build in ./web", http.StatusServiceUnavailable)
+			http.Error(w, "Hisaably frontend not built yet. Run npm run build in ./web", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

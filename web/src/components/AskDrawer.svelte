@@ -55,7 +55,7 @@
     <button
       type="button"
       class="fixed inset-0 cursor-default"
-      aria-label="Close Ask Hisably"
+      aria-label="Close Ask Hisaably"
       onclick={() => (open = false)}
     ></button>
 

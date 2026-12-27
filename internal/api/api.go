@@ -9,17 +9,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/irfanalimd/hisably/internal/auth"
-	"github.com/irfanalimd/hisably/internal/config"
-	"github.com/irfanalimd/hisably/internal/gitsync"
-	"github.com/irfanalimd/hisably/internal/market"
-	"github.com/irfanalimd/hisably/internal/ocr"
-	"github.com/irfanalimd/hisably/internal/vault"
+	"github.com/irfanalimd/hisaably/internal/auth"
+	"github.com/irfanalimd/hisaably/internal/config"
+	"github.com/irfanalimd/hisaably/internal/gitsync"
+	"github.com/irfanalimd/hisaably/internal/market"
+	"github.com/irfanalimd/hisaably/internal/ocr"
+	"github.com/irfanalimd/hisaably/internal/vault"
 )
 
 type ctxKey string
 
-const userCtxKey ctxKey = "hisably_user"
+const userCtxKey ctxKey = "hisaably_user"
 
 type Server struct {
 	cfg     config.Config

@@ -1,6 +1,6 @@
 # Build outputs
 /bin/
-/hisably
+/hisaably
 /internal/web/dist/*
 !/internal/web/dist/.gitkeep
 

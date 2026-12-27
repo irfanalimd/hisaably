@@ -1,16 +1,16 @@
-# Hisably — Caddy Reverse Proxy Example (Automatic HTTPS via Let's Encrypt)
+# Hisaably — Caddy Reverse Proxy Example (Automatic HTTPS via Let's Encrypt)
 #
 # Quick Setup on Ubuntu VPS:
-#   1. Copy this file to /etc/caddy/Caddyfile and replace hisably.example.com with your domain.
+#   1. Copy this file to /etc/caddy/Caddyfile and replace hisaably.example.com with your domain.
 #   2. Point your domain's A/AAAA DNS record to your VPS IP and allow ports 80 & 443.
-#   3. In /opt/hisably/.env set:
+#   3. In /opt/hisaably/.env set:
 #        PORT=9480
 #        COOKIE_SECURE=true
 #   4. Reload Caddy: sudo systemctl reload caddy
 
-hisably.example.com {
+hisaably.example.com {
 	# Automatic HTTPS is enabled by default in Caddy.
-	# Hisably natively serves gzip compression (compress/gzip) and core security headers
+	# Hisaably natively serves gzip compression (compress/gzip) and core security headers
 	# (X-Content-Type-Options, X-Frame-Options, Referrer-Policy).
 
 	header {
@@ -18,7 +18,7 @@ hisably.example.com {
 	}
 
 	request_body {
-		# Matches Hisably's 25 MiB statement upload limit with headroom
+		# Matches Hisaably's 25 MiB statement upload limit with headroom
 		max_size 32MB
 	}
 

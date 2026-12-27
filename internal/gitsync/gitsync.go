@@ -92,7 +92,7 @@ func NewService(pool *pgxpool.Pool, envToken, envRepo, envBranch string) *Servic
 		envBranch = "main"
 	}
 	if envRepo == "" {
-		envRepo = "hisably-data"
+		envRepo = "hisaably-data"
 	}
 	return &Service{
 		pool:       pool,
@@ -192,7 +192,7 @@ func (s *Service) Configure(ctx context.Context, token, repo, branch string) (St
 	repo = strings.TrimSpace(repo)
 	branch = strings.TrimSpace(branch)
 	if repo == "" {
-		repo = "hisably-data"
+		repo = "hisaably-data"
 	}
 	if branch == "" {
 		branch = "main"
@@ -313,7 +313,7 @@ func (s *Service) putSnapshotAtPath(ctx context.Context, snap VaultSnapshot, fil
 		return "", errors.New("encrypted GitHub data repo is not configured")
 	}
 
-	snap.Schema = "hisably-vault-v1"
+	snap.Schema = "hisaably-vault-v1"
 	payloadBytes, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
 		return "", err
@@ -573,7 +573,7 @@ func (s *Service) ensurePrivateRepo(ctx context.Context, token, repoInput string
 		owner, name = strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 	}
 	if name == "" {
-		name = "hisably-data"
+		name = "hisaably-data"
 	}
 	if owner == "" {
 		login, err := s.getAuthenticatedLogin(ctx, token)
@@ -621,7 +621,7 @@ func (s *Service) ensurePrivateRepo(ctx context.Context, token, repoInput string
 	// Auto-create a private GitHub repository when it doesn't exist yet!
 	createBody, _ := json.Marshal(map[string]any{
 		"name":        name,
-		"description": "Hisably encrypted user vault snapshots (zero-knowledge ciphertext)",
+		"description": "Hisaably encrypted user vault snapshots (zero-knowledge ciphertext)",
 		"private":     true,
 		"auto_init":   true,
 	})
@@ -707,7 +707,7 @@ func (s *Service) doGitHubRequest(ctx context.Context, method, url, token string
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	req.Header.Set("User-Agent", "Hisably-VaultSync/0.2")
+	req.Header.Set("User-Agent", "Hisaably-VaultSync/0.2")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

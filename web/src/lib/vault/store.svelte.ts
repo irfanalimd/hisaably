@@ -64,7 +64,7 @@ import {
 } from './ledger';
 import { findMatchingAccountInList, normalizeVaultData } from './normalize';
 
-const IDB_NAME = 'hisably_vault_cache';
+const IDB_NAME = 'hisaably_vault_cache';
 const IDB_STORE = 'encrypted_vaults';
 const IDB_KEY_STORE = 'session_keys';
 
@@ -650,7 +650,7 @@ class VaultStore {
     const snapshot = $state.snapshot(this.vault) as VaultData;
     const enc = await encryptVault(this.dek, snapshot);
     const payload = {
-      schema: 'hisably-vault-v1',
+      schema: 'hisaably-vault-v1',
       userId: this.user.id,
       version: this.vaultVersion,
       updatedAt: new Date().toISOString(),

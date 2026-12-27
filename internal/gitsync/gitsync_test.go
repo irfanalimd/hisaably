@@ -20,14 +20,14 @@ func TestAutoCreatePrivateRepoAndPushVault(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/user":
 			_ = json.NewEncoder(w).Encode(map[string]any{"login": "irfanalimd"})
-		case r.Method == http.MethodGet && r.URL.Path == "/repos/irfanalimd/hisably-data":
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/irfanalimd/hisaably-data":
 			if !repoCreated {
 				w.WriteHeader(http.StatusNotFound)
 				_ = json.NewEncoder(w).Encode(map[string]any{"message": "Not Found"})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"full_name":      "irfanalimd/hisably-data",
+				"full_name":      "irfanalimd/hisaably-data",
 				"private":        true,
 				"default_branch": "main",
 			})
@@ -40,13 +40,13 @@ func TestAutoCreatePrivateRepoAndPushVault(t *testing.T) {
 			repoCreated = true
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"full_name":      "irfanalimd/hisably-data",
+				"full_name":      "irfanalimd/hisaably-data",
 				"private":        true,
 				"default_branch": "main",
 			})
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/irfanalimd/hisably-data/contents/"):
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/repos/irfanalimd/hisaably-data/contents/"):
 			w.WriteHeader(http.StatusNotFound)
-		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/repos/irfanalimd/hisably-data/contents/"):
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/repos/irfanalimd/hisaably-data/contents/"):
 			pushedPath = r.URL.Path
 			var body struct {
 				Content string `json:"content"`
@@ -69,11 +69,11 @@ func TestAutoCreatePrivateRepoAndPushVault(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	svc := NewService(nil, "ghp_test_token", "hisably-data", "main")
+	svc := NewService(nil, "ghp_test_token", "hisaably-data", "main")
 	svc.apiBase = ts.URL
 
 	st := svc.Bootstrap(context.Background())
-	if !st.Configured || !st.AutoCreated || !st.IsPrivate || st.Repo != "irfanalimd/hisably-data" {
+	if !st.Configured || !st.AutoCreated || !st.IsPrivate || st.Repo != "irfanalimd/hisaably-data" {
 		t.Fatalf("unexpected bootstrap status: %+v", st)
 	}
 
@@ -91,7 +91,7 @@ func TestAutoCreatePrivateRepoAndPushVault(t *testing.T) {
 	if !strings.HasSuffix(pushedPath, "/vaults/12345678-1234-1234-1234-1234567890ab.enc.json") {
 		t.Fatalf("unexpected pushed path: %s", pushedPath)
 	}
-	if pushedSnapshot.Ciphertext != "base64ciphertext==" || pushedSnapshot.Schema != "hisably-vault-v1" {
+	if pushedSnapshot.Ciphertext != "base64ciphertext==" || pushedSnapshot.Schema != "hisaably-vault-v1" {
 		t.Fatalf("unexpected snapshot pushed: %+v", pushedSnapshot)
 	}
 }
@@ -99,6 +99,7 @@ func TestAutoCreatePrivateRepoAndPushVault(t *testing.T) {
 func TestListAndFetchUserBackup(t *testing.T) {
 	uid := "12345678-1234-1234-1234-1234567890ab"
 	snap := VaultSnapshot{
+		// Intentional backward-compat check: legacy hisably-vault-v1 snapshots must still restore cleanly.
 		Schema:     "hisably-vault-v1",
 		UserID:     uid,
 		Version:    7,
@@ -119,15 +120,15 @@ func TestListAndFetchUserBackup(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/repos/irfanalimd/hisably-data":
+		case "/repos/irfanalimd/hisaably-data":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"full_name": "irfanalimd/hisably-data", "private": true, "default_branch": "main",
+				"full_name": "irfanalimd/hisaably-data", "private": true, "default_branch": "main",
 			})
-		case "/repos/irfanalimd/hisably-data/contents/vaults/" + uid + ".enc.json":
+		case "/repos/irfanalimd/hisaably-data/contents/vaults/" + uid + ".enc.json":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "sha1", "content": encoded, "encoding": "base64"})
-		case "/repos/irfanalimd/hisably-data/contents/backups/nightly":
+		case "/repos/irfanalimd/hisaably-data/contents/backups/nightly":
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"name": "2026-12-26", "type": "dir"}})
-		case "/repos/irfanalimd/hisably-data/contents/backups/nightly/2026-12-26/" + uid + ".enc.json":
+		case "/repos/irfanalimd/hisaably-data/contents/backups/nightly/2026-12-26/" + uid + ".enc.json":
 			_ = json.NewEncoder(w).Encode(map[string]any{"sha": "sha2", "content": encoded, "encoding": "base64"})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -135,7 +136,7 @@ func TestListAndFetchUserBackup(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	svc := NewService(nil, "ghp_test", "irfanalimd/hisably-data", "main")
+	svc := NewService(nil, "ghp_test", "irfanalimd/hisaably-data", "main")
 	svc.apiBase = ts.URL
 	svc.Bootstrap(context.Background())
 
@@ -147,7 +148,7 @@ func TestListAndFetchUserBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetch backup failed: %v", err)
 	}
-	if fetched.Version != 7 || fetched.KeyEnvelope == nil || fetched.KeyEnvelope.RecoverySalt != "recsalt1" {
+	if fetched.Version != 7 || fetched.Schema != "hisably-vault-v1" || fetched.KeyEnvelope == nil || fetched.KeyEnvelope.RecoverySalt != "recsalt1" {
 		t.Fatalf("unexpected fetched backup: %+v", fetched)
 	}
 }

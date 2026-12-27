@@ -1,8 +1,8 @@
-# Hisably
+# Hisaably
 
 A self-hosted, end-to-end encrypted personal finance ledger built to run inside a single Go binary, a PostgreSQL database, and a 2 GB VPS.
 
-Most finance apps want your bank logins, ship your financial history to third-party aggregators, and charge a subscription to show you pie charts that double-count your credit card payments. Hisably goes the other direction: you drop in your bank PDFs, brokerage CSVs, or payment screenshots, the browser parses and encrypts everything locally, and the server only ever sees opaque ciphertext.
+Most finance apps want your bank logins, ship your financial history to third-party aggregators, and charge a subscription to show you pie charts that double-count your credit card payments. Hisaably goes the other direction: you drop in your bank PDFs, brokerage CSVs, or payment screenshots, the browser parses and encrypts everything locally, and the server only ever sees opaque ciphertext.
 
 No Plaid. No mandatory cloud APIs. No telemetry.
 
@@ -18,22 +18,22 @@ No Plaid. No mandatory cloud APIs. No telemetry.
 ### Cashflow Overview
 Diverging monthly earnings vs. spending, fixed/variable allocation, institution net positions, and a single account/institution switcher.
 
-![Hisably Overview](docs/screenshots/overview.png)
+![Hisaably Overview](docs/screenshots/overview.png)
 
 ### Investments & Live Market Tracking
 Import a brokerage activity CSV once; open holdings stay in your encrypted vault and refresh live prices daily (only public ticker symbols leave the browser) for real-time portfolio value, XIRR, TWR, drawdown, S&P 500 (`SPY`) comparison, and holdings breakdowns.
 
-![Hisably Investments](docs/screenshots/investments.png)
+![Hisaably Investments](docs/screenshots/investments.png)
 
 ### Ledger & Categorization
 Instant search, period/direction/sort controls, one-click category moves, nested subcategories, split transactions, and automatic deduplication on re-upload.
 
-![Hisably Expenses](docs/screenshots/expenses.png)
+![Hisaably Expenses](docs/screenshots/expenses.png)
 
 ### Net Worth & Liabilities
 Combines checking/savings balances, live investment holdings + uninvested brokerage cash, credit cards, and amortizing car/personal loans into one reconciled number.
 
-![Hisably Net Worth](docs/screenshots/net-worth.png)
+![Hisaably Net Worth](docs/screenshots/net-worth.png)
 
 ---
 
@@ -94,8 +94,8 @@ Use tabular numerals (`tabular`) for every monetary figure, keep charts minimal 
 ### Option A: Docker Compose (Recommended)
 
 ```bash
-git clone https://github.com/irfanalimd/hisably.git
-cd hisably
+git clone https://github.com/irfanalimd/hisaably.git
+cd hisaably
 cp .env.example .env
 # Edit .env: set POSTGRES_PASSWORD, SESSION_SECRET, and optionally GITHUB_SYNC_TOKEN
 docker compose up -d --build
@@ -110,18 +110,18 @@ Open `http://<your-host>:8080`:
 Generate an invite code from the CLI at any time:
 
 ```bash
-docker compose exec hisably /app/hisably invite --note "Partner" --uses 1 --days 7
+docker compose exec hisaably /app/hisaably invite --note "Partner" --uses 1 --days 7
 ```
 
 ### Option B: Single Binary + systemd
 
 ```bash
 cd web && npm ci && npm run build && cd ..
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/hisably ./cmd/hisably
-DATABASE_URL="postgres://hisably:pass@127.0.0.1:5432/hisably?sslmode=disable" PORT=9480 ./bin/hisably
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/hisaably ./cmd/hisaably
+DATABASE_URL="postgres://hisaably:pass@127.0.0.1:5432/hisaably?sslmode=disable" PORT=9480 ./bin/hisaably
 ```
 
-Production unit and reverse proxy templates live in [`deploy/hisably.service`](./deploy/hisably.service) and [`deploy/Caddyfile.example`](./deploy/Caddyfile.example).
+Production unit and reverse proxy templates live in [`deploy/hisaably.service`](./deploy/hisaably.service) and [`deploy/Caddyfile.example`](./deploy/Caddyfile.example).
 
 ---
 
@@ -135,13 +135,13 @@ Production unit and reverse proxy templates live in [`deploy/hisably.service`](.
 ### Clone, Run, and Iterate
 
 ```bash
-git clone https://github.com/irfanalimd/hisably.git
-cd hisably
+git clone https://github.com/irfanalimd/hisaably.git
+cd hisaably
 cp .env.example .env          # configure DATABASE_URL, PORT, SESSION_SECRET
 
 # Terminal 1 — Go API server
 set -a && source .env && set +a
-go run ./cmd/hisably
+go run ./cmd/hisaably
 
 # Terminal 2 — Svelte 5 / Vite dev server (proxies /api/* to Go)
 cd web
@@ -152,7 +152,7 @@ npm run dev
 ### Codebase Map
 
 ```text
-cmd/hisably/main.go               CLI entry point (server + `invite` subcommand)
+cmd/hisaably/main.go               CLI entry point (server + `invite` subcommand)
 internal/
   api/                            HTTP handlers, auth cookies, gzip middleware, tests
   auth/                           Session tokens & bcrypt verifier checks
@@ -209,7 +209,7 @@ npm run build && cd ..
 
 # 4. Go backend tests & static binary compile
 go test -count=1 ./...
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/hisably ./cmd/hisably
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/hisaably ./cmd/hisaably
 ```
 
 Standard PR flow:

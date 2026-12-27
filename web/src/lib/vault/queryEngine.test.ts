@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createEmptyVault } from './defaults';
 import { answerVaultQueryLocal } from './queryEngine';
 
-describe('Local-First Ask Hisably Query Engine', () => {
+describe('Local-First Ask Hisaably Query Engine', () => {
   const vault = createEmptyVault();
   vault.transactions = [
     {

@@ -1,4 +1,4 @@
-module github.com/irfanalimd/hisably
+module github.com/irfanalimd/hisaably
 
 go 1.24.0
 

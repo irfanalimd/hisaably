@@ -1,16 +1,16 @@
 [Unit]
-Description=Hisably Personal Finance Hub
-Documentation=https://github.com/irfanalimd/hisably
+Description=Hisaably Personal Finance Hub
+Documentation=https://github.com/irfanalimd/hisaably
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=hisably
-Group=hisably
-WorkingDirectory=/opt/hisably
-EnvironmentFile=/opt/hisably/.env
-ExecStart=/opt/hisably/hisably
+User=hisaably
+Group=hisaably
+WorkingDirectory=/opt/hisaably
+EnvironmentFile=/opt/hisaably/.env
+ExecStart=/opt/hisaably/hisaably
 Restart=on-failure
 RestartSec=3
 
@@ -25,7 +25,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/opt/hisably
+ReadWritePaths=/opt/hisaably
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

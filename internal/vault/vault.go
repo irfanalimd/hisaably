@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/irfanalimd/hisably/internal/gitsync"
+	"github.com/irfanalimd/hisaably/internal/gitsync"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )

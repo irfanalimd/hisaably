@@ -24,7 +24,7 @@ const (
 	maxWorkers           = 6
 	maxCacheEntries      = 500
 	maxResponseBytes     = 4 << 20 // 4 MiB safety cap per Yahoo chart response
-	defaultUserAgent     = "Mozilla/5.0 (compatible; Hisably/1.0)"
+	defaultUserAgent     = "Mozilla/5.0 (compatible; Hisaably/1.0)"
 )
 
 var (

@@ -328,7 +328,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `hisably-ledger-${toISODate(new Date())}.csv`;
+    a.download = `hisaably-ledger-${toISODate(new Date())}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }

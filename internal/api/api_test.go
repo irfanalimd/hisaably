@@ -9,15 +9,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/irfanalimd/hisably/internal/config"
-	"github.com/irfanalimd/hisably/internal/market"
+	"github.com/irfanalimd/hisaably/internal/config"
+	"github.com/irfanalimd/hisaably/internal/market"
 )
 
 func newTestHandler() http.Handler {
 	spa := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/assets/app.js":
-			body := strings.Repeat("export const hisably = 'zero-knowledge-finance';\n", 40)
+			body := strings.Repeat("export const hisaably = 'zero-knowledge-finance';\n", 40)
 			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 			w.Header().Set("Content-Length", "1960")
 			_, _ = w.Write([]byte(body))
@@ -32,10 +32,10 @@ func newTestHandler() http.Handler {
 			_, _ = w.Write([]byte("\x00asm\x01\x00\x00\x00"))
 		case "/manifest.webmanifest":
 			w.Header().Set("Content-Type", "application/manifest+json")
-			_, _ = w.Write([]byte(`{"name":"Hisably","short_name":"Hisably","display":"standalone"}`))
+			_, _ = w.Write([]byte(`{"name":"Hisaably","short_name":"Hisaably","display":"standalone"}`))
 		default:
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte("<!doctype html><html><body>Hisably</body></html>"))
+			_, _ = w.Write([]byte("<!doctype html><html><body>Hisaably</body></html>"))
 		}
 	})
 

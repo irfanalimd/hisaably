@@ -1,6 +1,6 @@
 {
-  "name": "Hisably",
-  "short_name": "Hisably",
+  "name": "Hisaably",
+  "short_name": "Hisaably",
   "description": "End-to-end encrypted personal finance hub for expenses, subscriptions, investments, and net worth.",
   "start_url": "/",
   "display": "standalone",

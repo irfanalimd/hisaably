@@ -14,7 +14,7 @@
     compact?: boolean;
   } = $props();
 
-  const STORAGE_KEY = 'hisably_dismissed_alerts_v1';
+  const STORAGE_KEY = 'hisaably_dismissed_alerts_v1';
 
   function loadDismissed(): string[] {
     if (typeof sessionStorage === 'undefined') return [];
