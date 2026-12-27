@@ -543,6 +543,9 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'marshalls', bucketId: 'shopping' },
   { pattern: 'ebay', bucketId: 'shopping' },
   { pattern: 'etsy', bucketId: 'shopping' },
+
+  // Appended SaaS / regional merchants
+  { pattern: 'fastspring', bucketId: 'subscriptions', isSubscription: true },
 ];
 
 export function createEmptyVault(): VaultData {

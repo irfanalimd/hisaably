@@ -7,6 +7,7 @@ import {
   cleanMerchantName,
   INTERNAL_TRANSFER_RE,
 } from '../categorizer';
+import { assessCategoryConfidence } from '../categoryConfidence';
 import type { DetectedAccountHint, DetectedDocumentKind, ParsedTransactionDraft } from '../types';
 
 export interface BankDetectionMeta {
@@ -67,7 +68,7 @@ const STRONG_CARD_SIGNALS_RE =
   /\b(new balance total|total credit line|credit access line|minimum payment due|purchases and adjustments|cash credit line|total amount due|minimum amount due|sapphire preferred|sapphire reserve|freedom unlimited|freedom flex|robinhood gold card|customized cash rewards|unlimited cash rewards|travel rewards|apple card)\b/i;
 
 const STRONG_BANK_HEADER_RE =
-  /\b(adv safebalance|safebalance banking|advantage banking|advantage plus|advantage savings|checking summary|savings summary|deposits and other additions|withdrawals and other subtractions|atm and debit card subtractions|daily ledger balance|txn date\s+value date)\b/i;
+  /\b(adv safebalance|safebalance banking|advantage banking|advantage plus|advantage savings|checking summary|savings summary|deposits and other additions|withdrawals and other subtractions|atm and debit card subtractions|daily ledger balance|txn date\s+value date|transaction remarks|withdrawal amount\s*\(inr\)|deposit amount\s*\(inr\)|balance\s*\(inr\))\b/i;
 
 export function isCreditCardStatement(text: string): boolean {
   const head = text.slice(0, 1800);
@@ -160,6 +161,28 @@ export function inferStatementPeriod(text: string): StatementPeriodHint {
     const y = rangeEnd[3].length === 2 ? 2000 + Number(rangeEnd[3]) : Number(rangeEnd[3]);
     if (m >= 1 && m <= 12 && y >= 2000 && y <= 2100) {
       return { year: y, closingMonth: m, closingDay: d, closingDate: formatYMD(y, m, d) ?? undefined };
+    }
+  }
+
+  // 6. Lowest-priority dot-separated date fallback (e.g. ICICI "01.11.2026 - 30.11.2026" or "27.11.2026")
+  const dotRange = norm.match(
+    /\b\d{1,2}\.\d{1,2}\.\d{2,4}\s*(?:-|to|through)\s*(\d{1,2})\.(\d{1,2})\.(\d{2,4})\b/i,
+  );
+  if (dotRange) {
+    const d = Number(dotRange[1]);
+    const mo = Number(dotRange[2]);
+    const y = dotRange[3].length === 2 ? 2000 + Number(dotRange[3]) : Number(dotRange[3]);
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && y >= 2000 && y <= 2100) {
+      return { year: y, closingMonth: mo, closingDay: d, closingDate: formatYMD(y, mo, d) ?? undefined };
+    }
+  }
+  const dotSingle = norm.match(/\b(\d{1,2})\.(\d{1,2})\.(20\d{2})\b/);
+  if (dotSingle) {
+    const d = Number(dotSingle[1]);
+    const mo = Number(dotSingle[2]);
+    const y = Number(dotSingle[3]);
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return { year: y, closingMonth: mo, closingDay: d, closingDate: formatYMD(y, mo, d) ?? undefined };
     }
   }
 
@@ -279,6 +302,25 @@ export function normalizeDateString(
     return formatYMD(year, month, day);
   }
 
+  m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    let month: number;
+    let day: number;
+    if (preferMDY) {
+      month = a;
+      day = b;
+      if (month > 12 && day <= 12) [month, day] = [day, month];
+    } else {
+      day = a;
+      month = b;
+      if (month > 12 && day <= 12) [month, day] = [day, month];
+    }
+    return formatYMD(year, month, day);
+  }
+
   m = s.match(/^(\d{1,2})\/(\d{1,2})$/);
   if (m) {
     const month = Number(m[1]);
@@ -333,6 +375,18 @@ export function makeDraft(
     }
   }
 
+  const roundedAmount = Math.round(Math.abs(amount) * 100) / 100;
+  const confMeta = assessCategoryConfidence({
+    merchant,
+    rawDesc,
+    bucketId: finalBucket,
+    direction,
+    amount: roundedAmount,
+    currency,
+    customRules,
+    parseOpts,
+  });
+
   // Occurrence-aware deterministic hash: allows 2 legitimate $500 deposits on the same day
   // while still 100% deduplicating if the user re-uploads the exact same PDF!
   const baseKey = buildImportHash(date, Math.abs(amount), currency, merchant, direction, 1);
@@ -343,7 +397,7 @@ export function makeDraft(
   return {
     date,
     merchant,
-    amount: Math.round(Math.abs(amount) * 100) / 100,
+    amount: roundedAmount,
     currency,
     direction,
     bucketId: finalBucket,
@@ -351,6 +405,7 @@ export function makeDraft(
     source,
     note: rawDesc.trim().slice(0, 140),
     confidence,
+    ...confMeta,
     importedHash,
     selected,
   };

@@ -27,6 +27,50 @@ export function detectIndianPrimaryBankKind(
     };
   }
 
+  const hasIciciDetailedTable =
+    /transaction\s+remarks/i.test(headLower) &&
+    (/withdrawal\s+amount\s*\(\s*inr\s*\)/i.test(headLower) ||
+      /deposit\s+amount\s*\(\s*inr\s*\)/i.test(headLower) ||
+      (/withdrawal\s+amount/i.test(headLower) &&
+        /deposit\s+amount/i.test(headLower) &&
+        /balance\s*\(\s*inr\s*\)/i.test(headLower)));
+
+  const hasIciciSerialRemarks =
+    /\b(?:s|sl)\.?\s*no\.?\b/i.test(headLower) &&
+    /\btransaction\s+date\b/i.test(headLower) &&
+    /\btransaction\s+remarks\b/i.test(headLower) &&
+    (/\/ici[0-9a-f]{8,}/i.test(text) || /\binr\b|₹/i.test(text));
+
+  if (hasIciciDetailedTable || hasIciciSerialRemarks) {
+    return {
+      kind: 'icici_statement',
+      label: 'ICICI Bank Account',
+      institution: 'ICICI Bank',
+      accountType: 'savings',
+      isCard: false,
+    };
+  }
+
+  const hasIciciCardHeader =
+    headLower.includes('amazon pay icici') ||
+    ((/\b(?:coral|rubyx|sapphiro)\b/i.test(headLower) || /\bicici\b/i.test(headLower)) &&
+      /\binr\b|₹/i.test(text) &&
+      isCard) ||
+    (/\bserno\.?\b/i.test(headLower) &&
+      /\btransaction\s+details\b/i.test(headLower) &&
+      /\breward\s+points?\b/i.test(headLower) &&
+      /\binr\b|₹/i.test(text));
+
+  if (hasIciciCardHeader) {
+    return {
+      kind: 'icici_statement',
+      label: 'ICICI Credit Card',
+      institution: 'ICICI Bank',
+      accountType: 'credit_card',
+      isCard: true,
+    };
+  }
+
   if (
     headLower.includes('icici bank') ||
     headLower.includes('icic0') ||

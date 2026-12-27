@@ -47,6 +47,11 @@ export interface ParsedTransactionDraft {
   note?: string;
   status?: 'posted' | 'pending';
   confidence: number; // 0..1
+  categoryConfidence?: 'high' | 'medium' | 'low';
+  needsCategoryReview?: boolean;
+  suggestedBucketId?: string;
+  suggestedAlternatives?: string[];
+  suggestionReason?: string;
   importedHash: string;
   selected: boolean;
   alreadyImported?: boolean;

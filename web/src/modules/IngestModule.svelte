@@ -98,7 +98,7 @@
   let activityVisibleCount = $state(PAGE_SIZE);
   let fileBadges = $state<FileBadge[]>([]);
   let sourceFilter = $state<string>('all');
-  let reviewFilter = $state<'selected' | 'other' | 'saved' | 'all'>('selected');
+  let reviewFilter = $state<'selected' | 'review' | 'other' | 'saved' | 'all'>('selected');
   let searchQuery = $state('');
   let visibleCount = $state(PAGE_SIZE);
   let showRawText = $state(false);
@@ -325,18 +325,23 @@
 
   const filterCounts = $derived.by(() => {
     let selected = 0;
+    let review = 0;
     let other = 0;
     let saved = 0;
     for (const tx of scopedDrafts) {
       if (tx.alreadyImported) {
         saved++;
-      } else if (tx.selected) {
-        selected++;
-        if (tx.bucketId === 'other') other++;
+      } else {
+        if (tx.needsCategoryReview) review++;
+        if (tx.selected) {
+          selected++;
+          if (tx.bucketId === 'other') other++;
+        }
       }
     }
     return {
       selected,
+      review,
       other,
       saved,
       all: scopedDrafts.length,
@@ -349,6 +354,8 @@
     for (const tx of scopedDrafts) {
       if (reviewFilter === 'selected') {
         if (!tx.selected || tx.alreadyImported) continue;
+      } else if (reviewFilter === 'review') {
+        if (tx.alreadyImported || !tx.needsCategoryReview) continue;
       } else if (reviewFilter === 'other') {
         if (!tx.selected || tx.alreadyImported || tx.bucketId !== 'other') continue;
       } else if (reviewFilter === 'saved') {
@@ -386,9 +393,54 @@
     visibleCount = PAGE_SIZE;
   }
 
-  function setReviewFilter(next: 'selected' | 'other' | 'saved' | 'all') {
+  function setReviewFilter(next: 'selected' | 'review' | 'other' | 'saved' | 'all') {
     reviewFilter = next;
     visibleCount = PAGE_SIZE;
+  }
+
+  function getShortBucketLabel(bucketId: string): string {
+    return bucketMap.get(bucketId)?.name ?? bucketId;
+  }
+
+  function getConfirmTarget(tx: DraftTx): string {
+    return tx.suggestedBucketId || tx.bucketId;
+  }
+
+  function getAltBuckets(tx: DraftTx): string[] {
+    const confirmTarget = getConfirmTarget(tx);
+    return (tx.suggestedAlternatives ?? []).filter(
+      (id) => id !== confirmTarget && id !== tx.bucketId && bucketMap.has(id),
+    );
+  }
+
+  function confirmSuggestedBucket(tx: DraftTx) {
+    const target = tx.suggestedBucketId || tx.bucketId;
+    const changed = target !== tx.bucketId;
+    tx.bucketId = target;
+    tx.isSubscription = target === 'subscriptions';
+    tx.needsCategoryReview = false;
+    if (changed) handleDraftBucketChange(tx);
+  }
+
+  function pickAlternativeBucket(tx: DraftTx, altBucketId: string) {
+    tx.bucketId = altBucketId;
+    tx.isSubscription = altBucketId === 'subscriptions';
+    tx.needsCategoryReview = false;
+    handleDraftBucketChange(tx);
+  }
+
+  function confirmAllSuggestions() {
+    for (const tx of drafts) {
+      if (tx.alreadyImported || !tx.needsCategoryReview) continue;
+      if (tx.suggestedBucketId && tx.suggestedBucketId !== tx.bucketId) {
+        tx.bucketId = tx.suggestedBucketId;
+        tx.isSubscription = tx.bucketId === 'subscriptions';
+      }
+      tx.needsCategoryReview = false;
+    }
+    if (reviewFilter === 'review') {
+      reviewFilter = 'selected';
+    }
   }
 
   function clearBatch() {
@@ -411,6 +463,7 @@
   }
 
   function handleDraftBucketChange(tx: DraftTx) {
+    tx.needsCategoryReview = false;
     tx.isSubscription = tx.bucketId === 'subscriptions';
     const norm = normalizeDraftMerchant(tx.merchant);
     if (!norm) return;
@@ -1400,7 +1453,7 @@
               <input
                 type="text"
                 aria-label="Search imported transactions"
-                placeholder="Search merchant, note, category, amount..."
+                placeholder="Search merchant, category..."
                 value={searchQuery}
                 oninput={(e) => {
                   searchQuery = e.currentTarget.value;
@@ -1423,19 +1476,31 @@
               {/if}
             </div>
 
-            <div class="flex flex-wrap items-center gap-1 rounded-full surface-subtle p-0.5 text-[11px] font-medium">
+            <div class="flex flex-nowrap sm:flex-wrap overflow-x-auto no-scrollbar sm:overflow-visible items-center gap-1 rounded-full surface-subtle p-0.5 text-[11px] font-medium max-w-full">
               <button
                 type="button"
-                class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'selected'
+                class="px-2.5 py-1 rounded-full shrink-0 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'selected'
                   ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                   : 'text-[var(--text-muted)]'}"
                 onclick={() => setReviewFilter('selected')}
               >
                 Selected ({filterCounts.selected})
               </button>
+              {#if filterCounts.review > 0}
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-full shrink-0 inline-flex items-center gap-1.5 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'review'
+                    ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
+                    : 'text-[var(--text-muted)]'}"
+                  onclick={() => setReviewFilter('review')}
+                >
+                  <span class="w-1.5 h-1.5 rounded-full bg-[var(--warning)] shrink-0"></span>
+                  <span>Review ({filterCounts.review})</span>
+                </button>
+              {/if}
               <button
                 type="button"
-                class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'other'
+                class="px-2.5 py-1 rounded-full shrink-0 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'other'
                   ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                   : 'text-[var(--text-muted)]'}"
                 onclick={() => setReviewFilter('other')}
@@ -1444,7 +1509,7 @@
               </button>
               <button
                 type="button"
-                class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'saved'
+                class="px-2.5 py-1 rounded-full shrink-0 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'saved'
                   ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                   : 'text-[var(--text-muted)]'}"
                 onclick={() => setReviewFilter('saved')}
@@ -1453,7 +1518,7 @@
               </button>
               <button
                 type="button"
-                class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'all'
+                class="px-2.5 py-1 rounded-full shrink-0 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {reviewFilter === 'all'
                   ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
                   : 'text-[var(--text-muted)]'}"
                 onclick={() => setReviewFilter('all')}
@@ -1463,6 +1528,36 @@
             </div>
           </div>
         </div>
+
+        <!-- Calm Inline Category Confirmation Strip -->
+        {#if filterCounts.review > 0}
+          <div class="px-4 py-2.5 hairline-b bg-[var(--warning-soft)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-2 h-2 rounded-full bg-[var(--warning)] shrink-0"></span>
+              <span class="text-[var(--text)]">
+                <strong class="tabular font-semibold">{filterCounts.review}</strong>
+                transaction{filterCounts.review === 1 ? '' : 's'} need a quick category check
+              </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                class="surface px-3 py-1 min-h-[32px] rounded-full text-[11px] font-medium hover:border-[var(--text)] transition-colors"
+                onclick={() => setReviewFilter('review')}
+              >
+                Review ({filterCounts.review})
+              </button>
+              <button
+                type="button"
+                class="btn-ghost px-2.5 py-1 min-h-[32px] text-[11px] font-medium"
+                onclick={confirmAllSuggestions}
+              >
+                Confirm all suggestions
+              </button>
+            </div>
+          </div>
+        {/if}
 
         <!-- 1-Click Batch Merchant Propagation Inline Strip -->
         {#if batchRulePrompt}
@@ -1507,76 +1602,104 @@
         {#if visibleDrafts.length > 0}
           <div class="divide-y divide-[var(--border)]">
             {#each visibleDrafts as tx (tx._uid)}
-              <div class="px-4 py-3 sm:py-2.5 grid grid-cols-12 sm:flex sm:flex-nowrap items-center gap-2 text-xs {tx.alreadyImported ? 'opacity-45' : ''}">
-                <div class="col-span-12 flex items-center gap-2 sm:contents">
-                  <input
-                    type="checkbox"
-                    bind:checked={tx.selected}
-                    disabled={tx.alreadyImported}
-                    title={tx.alreadyImported
-                      ? 'Already in your vault — skipped to prevent duplicates'
-                      : 'Include transaction'}
-                    class="accent-[var(--accent)] w-4 h-4 shrink-0"
-                  />
-                  {#if tx.alreadyImported}
-                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
-                      Saved
-                    </span>
-                  {:else if tx._replacesPendingId}
-                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
-                      Updates pending
-                    </span>
-                  {:else if tx.status === 'pending'}
-                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] shrink-0">
-                      Pending
-                    </span>
-                  {/if}
-                  <input
-                    type="text"
-                    bind:value={tx.merchant}
-                    title={tx.note ? `${tx._accountLabel} · ${tx.note}` : tx._accountLabel}
-                    class="input-clean py-1.5 px-2.5 text-xs flex-1 min-w-0 sm:min-w-[160px] font-medium sm:order-3"
-                  />
+              <div class="px-4 py-3 sm:py-2.5 {tx.alreadyImported ? 'opacity-45' : ''}">
+                <div class="grid grid-cols-12 sm:flex sm:flex-nowrap items-center gap-2 text-xs">
+                  <div class="col-span-12 flex items-center gap-2 sm:contents">
+                    <input
+                      type="checkbox"
+                      bind:checked={tx.selected}
+                      disabled={tx.alreadyImported}
+                      title={tx.alreadyImported
+                        ? 'Already in your vault — skipped to prevent duplicates'
+                        : 'Include transaction'}
+                      class="accent-[var(--accent)] w-4 h-4 shrink-0"
+                    />
+                    {#if tx.alreadyImported}
+                      <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                        Saved
+                      </span>
+                    {:else if tx._replacesPendingId}
+                      <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                        Updates pending
+                      </span>
+                    {:else if tx.status === 'pending'}
+                      <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] shrink-0">
+                        Pending
+                      </span>
+                    {/if}
+                    <input
+                      type="text"
+                      bind:value={tx.merchant}
+                      title={tx.note ? `${tx._accountLabel} · ${tx.note}` : tx._accountLabel}
+                      class="input-clean py-1.5 px-2.5 text-xs flex-1 min-w-0 sm:min-w-[160px] font-medium sm:order-3"
+                    />
+                  </div>
+                  <div class="col-span-12 grid grid-cols-12 gap-2 sm:contents">
+                    <input
+                      type="date"
+                      bind:value={tx.date}
+                      class="input-clean py-1.5 px-2 text-xs col-span-6 sm:w-[132px] sm:shrink-0 tabular sm:order-2"
+                    />
+                    <select
+                      bind:value={tx.bucketId}
+                      onchange={() => handleDraftBucketChange(tx)}
+                      class="input-clean py-1.5 px-2 text-xs col-span-6 sm:w-[148px] sm:shrink-0 sm:order-4"
+                    >
+                      {#each bucketOptions as opt (opt.id)}
+                        <option value={opt.id}>{opt.label}</option>
+                      {/each}
+                    </select>
+                  </div>
+                  <div class="col-span-12 grid grid-cols-12 gap-2 sm:contents">
+                    <select
+                      bind:value={tx.currency}
+                      class="input-clean py-1.5 px-1.5 text-xs col-span-3 sm:w-[54px] sm:shrink-0 sm:order-5"
+                    >
+                      <option value="INR">₹</option>
+                      <option value="USD">$</option>
+                    </select>
+                    <input
+                      type="number"
+                      inputmode="decimal"
+                      step="0.01"
+                      bind:value={tx.amount}
+                      class="input-clean py-1.5 px-2.5 text-xs col-span-6 sm:w-[104px] sm:shrink-0 text-right font-semibold tabular sm:order-6"
+                    />
+                    <select
+                      bind:value={tx.direction}
+                      class="input-clean py-1.5 px-2 text-xs col-span-3 sm:w-[72px] sm:shrink-0 sm:order-7"
+                    >
+                      <option value="debit">Out</option>
+                      <option value="credit">In</option>
+                    </select>
+                  </div>
                 </div>
-                <div class="col-span-12 grid grid-cols-12 gap-2 sm:contents">
-                  <input
-                    type="date"
-                    bind:value={tx.date}
-                    class="input-clean py-1.5 px-2 text-xs col-span-5 sm:w-[132px] sm:shrink-0 tabular sm:order-2"
-                  />
-                  <select
-                    bind:value={tx.bucketId}
-                    onchange={() => handleDraftBucketChange(tx)}
-                    class="input-clean py-1.5 px-2 text-xs col-span-7 sm:w-[148px] sm:shrink-0 sm:order-4"
-                  >
-                    {#each bucketOptions as opt (opt.id)}
-                      <option value={opt.id}>{opt.label}</option>
+
+                {#if tx.needsCategoryReview && !tx.alreadyImported}
+                  <div class="mt-2 sm:mt-1.5 sm:pl-6 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span class="inline-flex items-center gap-1.5 text-[var(--text-muted)] mr-1 max-w-full">
+                      <span class="w-1.5 h-1.5 rounded-full bg-[var(--warning)] shrink-0"></span>
+                      <span class="leading-snug">{tx.suggestionReason || 'Confirm category'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      class="min-h-[32px] px-2.5 py-1 rounded-full font-medium inline-flex items-center gap-1 bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent)]/25 hover:border-[var(--accent)] transition-colors"
+                      onclick={() => confirmSuggestedBucket(tx)}
+                    >
+                      <Check class="w-3 h-3 shrink-0" />
+                      <span>Confirm {getShortBucketLabel(getConfirmTarget(tx))}</span>
+                    </button>
+                    {#each getAltBuckets(tx) as altId (altId)}
+                      <button
+                        type="button"
+                        class="min-h-[32px] px-2.5 py-1 rounded-full font-medium surface-subtle text-[var(--text-muted)] hover:text-[var(--text)] border border-[var(--border)] transition-colors"
+                        onclick={() => pickAlternativeBucket(tx, altId)}
+                      >
+                        {getShortBucketLabel(altId)}
+                      </button>
                     {/each}
-                  </select>
-                </div>
-                <div class="col-span-12 grid grid-cols-12 gap-2 sm:contents">
-                  <select
-                    bind:value={tx.currency}
-                    class="input-clean py-1.5 px-1.5 text-xs col-span-3 sm:w-[54px] sm:shrink-0 sm:order-5"
-                  >
-                    <option value="INR">₹</option>
-                    <option value="USD">$</option>
-                  </select>
-                  <input
-                    type="number"
-                    inputmode="decimal"
-                    step="0.01"
-                    bind:value={tx.amount}
-                    class="input-clean py-1.5 px-2.5 text-xs col-span-6 sm:w-[104px] sm:shrink-0 text-right font-semibold tabular sm:order-6"
-                  />
-                  <select
-                    bind:value={tx.direction}
-                    class="input-clean py-1.5 px-2 text-xs col-span-3 sm:w-[72px] sm:shrink-0 sm:order-7"
-                  >
-                    <option value="debit">Out</option>
-                    <option value="credit">In</option>
-                  </select>
-                </div>
+                  </div>
+                {/if}
               </div>
             {/each}
           </div>
