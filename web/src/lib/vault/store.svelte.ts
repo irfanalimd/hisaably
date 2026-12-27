@@ -19,6 +19,7 @@ import type {
   GitSyncStatus,
   InvestmentActivity,
   InvestmentHolding,
+  MarketPriceSeries,
   MerchantRule,
   NetWorthAccount,
   ServerOcrCapabilities,
@@ -35,6 +36,15 @@ import type { DetectedAccountHint } from '../parsers/types';
 import { convertCurrency, summarizeNetWorth, toISODate } from './analytics';
 import { createEmptyVault } from './defaults';
 import { isDraftDuplicateOfExisting } from './dedup';
+import {
+  applyLiveMarketPricesToHoldings,
+  collectMarketRequestSymbols,
+  computeMarketStartDate,
+  mapQuotesToCanonical,
+  readLocalMarketCache,
+  resolveQuoteCurrency,
+  writeLocalMarketCache,
+} from './marketPrices';
 import { deriveHoldingsFromActivities } from './portfolioAnalytics';
 import {
   applyMerchantRulesToTransactions,
@@ -174,6 +184,15 @@ class VaultStore {
   expenseSearchQuery = $state<string>('');
   expenseMonthFilter = $state<string>('all'); // 'all' | 'YYYY-MM'
   quickAddOpen = $state(false);
+
+  // Public live market prices state (zero portfolio data ever leaves the browser)
+  marketPrices = $state<Record<string, MarketPriceSeries>>({});
+  marketRefreshState = $state<'idle' | 'loading' | 'ok' | 'error'>('idle');
+  lastMarketRefreshDate = $state<string>('');
+  lastMarketRefreshAt = $state<string>('');
+  lastMarketError = $state<string>('');
+  private cachedMarketStartDate = '';
+  private marketRefreshInFlight: Promise<void> | null = null;
 
   navigateToExpenses(
     opts: { bucketId?: string; query?: string; accountId?: string; month?: string } = {},
@@ -407,6 +426,126 @@ class VaultStore {
     this.windowMode = this.vault.preferences.defaultWindowMode || '30d';
     this.unlocked = true;
     this.applyTheme(this.vault.preferences.theme);
+    this.hydrateLocalMarketCache();
+    void this.refreshLiveMarketPrices({ force: false });
+  }
+
+  private hydrateLocalMarketCache() {
+    const cached = readLocalMarketCache();
+    if (!cached) return;
+    if (Object.keys(this.marketPrices).length === 0) {
+      this.marketPrices = cached.quotes;
+    }
+    if (!this.lastMarketRefreshDate && cached.lastMarketRefreshDate) {
+      this.lastMarketRefreshDate = cached.lastMarketRefreshDate;
+    }
+    if (!this.lastMarketRefreshAt && cached.lastMarketRefreshAt) {
+      this.lastMarketRefreshAt = cached.lastMarketRefreshAt;
+    }
+    if (!this.cachedMarketStartDate && cached.startDate) {
+      this.cachedMarketStartDate = cached.startDate;
+    }
+  }
+
+  /**
+   * Refreshes public live market prices (and SPY benchmark) once per day automatically
+   * or immediately when `force: true`. Updates open holdings' currentPrice/marketValue
+   * and records today's Net Worth snapshot client-side.
+   */
+  async refreshLiveMarketPrices(opts: { force?: boolean } = {}): Promise<void> {
+    const force = Boolean(opts.force);
+    if (!this.unlocked) return;
+
+    this.hydrateLocalMarketCache();
+
+    const plan = collectMarketRequestSymbols(
+      this.vault.holdings,
+      this.vault.investmentActivities,
+    );
+    if (plan.querySymbols.length === 0) return;
+
+    const today = toISODate(new Date());
+    const start = computeMarketStartDate(this.vault.investmentActivities, today);
+
+    const allCached =
+      this.lastMarketRefreshDate === today &&
+      (!this.cachedMarketStartDate || this.cachedMarketStartDate <= start) &&
+      plan.canonicalSymbols.every((sym) => Boolean(this.marketPrices[sym]?.series?.length));
+
+    if (!force && allCached) {
+      this.applyMarketPricesToVaultHoldings(
+        this.lastMarketRefreshAt || new Date().toISOString(),
+      );
+      if (this.marketRefreshState === 'idle') {
+        this.marketRefreshState = 'ok';
+      }
+      return;
+    }
+
+    if (this.marketRefreshInFlight && !force) {
+      return this.marketRefreshInFlight;
+    }
+
+    const run = async () => {
+      this.marketRefreshState = 'loading';
+      this.lastMarketError = '';
+
+      try {
+        const resp = await api.fetchMarketPrices(plan.querySymbols, start, force);
+        const mapped = mapQuotesToCanonical(resp.quotes ?? {}, plan.yahooToCanonical);
+        const merged: Record<string, MarketPriceSeries> = {
+          ...this.marketPrices,
+          ...mapped,
+        };
+        const fetchedAt = resp.fetchedAt || new Date().toISOString();
+
+        this.marketPrices = merged;
+        this.lastMarketRefreshDate = today;
+        this.lastMarketRefreshAt = fetchedAt;
+        this.cachedMarketStartDate =
+          this.cachedMarketStartDate && this.cachedMarketStartDate < start
+            ? this.cachedMarketStartDate
+            : start;
+        this.marketRefreshState = 'ok';
+
+        writeLocalMarketCache({
+          lastMarketRefreshDate: today,
+          lastMarketRefreshAt: fetchedAt,
+          startDate: this.cachedMarketStartDate,
+          quotes: merged,
+        });
+
+        this.applyMarketPricesToVaultHoldings(fetchedAt);
+      } catch (err) {
+        this.marketRefreshState = 'error';
+        this.lastMarketError =
+          err instanceof Error ? err.message : 'Unable to refresh live market prices';
+      } finally {
+        if (this.marketRefreshInFlight === promise) {
+          this.marketRefreshInFlight = null;
+        }
+      }
+    };
+
+    const promise = run();
+    this.marketRefreshInFlight = promise;
+    return promise;
+  }
+
+  private applyMarketPricesToVaultHoldings(nowIso: string) {
+    if (!this.unlocked || this.vault.holdings.length === 0) return;
+    const { holdings: updated, updatedCount } = applyLiveMarketPricesToHoldings(
+      this.vault.holdings,
+      this.marketPrices,
+      this.vault.preferences.usdToInrRate,
+      nowIso,
+    );
+    if (updatedCount > 0) {
+      this.mutate((v) => {
+        v.holdings = updated;
+      });
+      this.recordNetWorthSnapshot();
+    }
   }
 
   private normalizeVault(raw: Partial<VaultData>): VaultData {
@@ -435,6 +574,9 @@ class VaultStore {
     this.unlocked = false;
     this.vault = createEmptyVault();
     this.pendingRecoveryKey = null;
+    this.marketPrices = {};
+    this.marketRefreshState = 'idle';
+    this.lastMarketError = '';
     void clearDeviceDek(uid);
   }
 
@@ -1115,6 +1257,9 @@ class VaultStore {
       }
     });
     this.recordNetWorthSnapshot();
+    if (incoming.length > 0) {
+      void this.refreshLiveMarketPrices({ force: false });
+    }
   }
 
   deleteHolding(id: string) {
@@ -1150,7 +1295,7 @@ class VaultStore {
     const scopedActs = v.investmentActivities.filter((a) =>
       brokerLower.has((a.broker || 'Robinhood').toLowerCase()),
     );
-    const derived = deriveHoldingsFromActivities(scopedActs, v.holdings);
+    const derived = deriveHoldingsFromActivities(scopedActs, v.holdings, this.marketPrices);
     const derivedKeys = new Set(
       derived.map((h) => `${h.broker.toLowerCase()}::${h.symbol.toUpperCase()}`),
     );
@@ -1220,6 +1365,7 @@ class VaultStore {
 
     if (added > 0) {
       this.recordNetWorthSnapshot();
+      void this.refreshLiveMarketPrices({ force: false });
     }
     return { added, skipped };
   }
@@ -1227,17 +1373,50 @@ class VaultStore {
   updateHoldingPrice(symbol: string, broker: string, newPrice: number) {
     if (!Number.isFinite(newPrice) || newPrice <= 0) return;
     const now = new Date().toISOString();
+    const symUpper = symbol.trim().toUpperCase();
+    let holdingCurrency: 'USD' | 'INR' = this.vault.preferences.displayCurrency;
     this.mutate((v) => {
       const h = v.holdings.find(
         (ex) =>
-          ex.symbol.toUpperCase() === symbol.toUpperCase() &&
+          ex.symbol.toUpperCase() === symUpper &&
           ex.broker.toLowerCase() === broker.toLowerCase(),
       );
       if (!h) return;
+      holdingCurrency = h.currency;
       h.currentPrice = Math.round(newPrice * 100) / 100;
       h.marketValue = Math.round(h.quantity * h.currentPrice * 100) / 100;
       h.updatedAt = now;
     });
+    const existingQuote = this.marketPrices[symUpper];
+    if (existingQuote) {
+      const qCurr = resolveQuoteCurrency(existingQuote);
+      const overrideInQuoteCurr = convertCurrency(
+        newPrice,
+        holdingCurrency,
+        qCurr,
+        this.vault.preferences.usdToInrRate,
+      );
+      const rounded = Math.round(overrideInQuoteCurr * 10000) / 10000;
+      const todayIso = toISODate(new Date());
+      const nextSeries = existingQuote.series.map(
+        ([d, c]): [string, number] => [d, c],
+      );
+      const last = nextSeries[nextSeries.length - 1];
+      if (last && last[0] === todayIso) {
+        last[1] = rounded;
+      } else {
+        nextSeries.push([todayIso, rounded]);
+      }
+      this.marketPrices = {
+        ...this.marketPrices,
+        [symUpper]: {
+          ...existingQuote,
+          price: rounded,
+          asOf: todayIso,
+          series: nextSeries,
+        },
+      };
+    }
     this.recordNetWorthSnapshot();
   }
 

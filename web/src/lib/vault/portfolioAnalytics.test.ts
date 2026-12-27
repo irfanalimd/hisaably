@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { parseExtractedText } from '../parsers/pipeline';
-import type { InvestmentActivity, InvestmentHolding } from '../types';
+import type { InvestmentActivity, InvestmentHolding, MarketPriceSeries } from '../types';
+import { summarizeNetWorth } from './analytics';
+import {
+  applyLiveMarketPricesToHoldings,
+  collectMarketRequestSymbols,
+  computeMarketStartDate,
+  mapQuotesToCanonical,
+} from './marketPrices';
 import { normalizeVaultData } from './normalize';
 import {
   analyzePortfolio,
@@ -233,5 +240,315 @@ describe('Portfolio Analytics Engine (Cost Basis, TWR, XIRR, Benchmark, Drawdown
     const dates = ['2024-01-02', '2024-06-03', '2025-01-02', '2025-06-02', '2025-11-03'];
     expect(getRangeStartIndex(dates, '2025-11-03', 'ALL')).toBe(0);
     expect(getRangeStartIndex(dates, '2025-11-03', 'YTD')).toBe(1);
+  });
+});
+
+describe('Live Market Prices Integration, SPY Benchmark, Splits & Net Worth Sync', () => {
+  it('extends daily performance curve through today, uses SPY benchmark, and computes live day change', () => {
+    const drafts = parseExtractedText(
+      'rh_2025.csv',
+      SYNTHETIC_ROBINHOOD_BROKERAGE_CSV,
+      false,
+      'local:csv',
+    ).investmentActivities!;
+    const activities: InvestmentActivity[] = drafts.map((d, i) => ({
+      ...d,
+      id: `live-${i}`,
+      createdAt: '2025-06-05T00:00:00Z',
+    }));
+
+    // Live quotes extend well past last CSV trade (2025-06-02) through 2025-09-15
+    const marketPrices: Record<string, MarketPriceSeries> = {
+      VOO: {
+        symbol: 'VOO',
+        name: 'Vanguard S&P 500 ETF',
+        type: 'ETF',
+        currency: 'USD',
+        price: 600,
+        previousClose: 590,
+        asOf: '2025-09-15',
+        series: [
+          ['2025-01-03', 500],
+          ['2025-03-31', 520],
+          ['2025-06-02', 550],
+          ['2025-09-12', 590],
+          ['2025-09-15', 600],
+        ],
+        splits: [],
+      },
+      AAPL: {
+        symbol: 'AAPL',
+        name: 'Apple Inc.',
+        type: 'EQUITY',
+        currency: 'USD',
+        price: 260,
+        previousClose: 255,
+        asOf: '2025-09-15',
+        series: [
+          ['2025-01-03', 200],
+          ['2025-03-31', 215],
+          ['2025-06-02', 240],
+          ['2025-09-12', 255],
+          ['2025-09-15', 260],
+        ],
+        splits: [],
+      },
+      SPY: {
+        symbol: 'SPY',
+        name: 'SPDR S&P 500 ETF Trust',
+        type: 'ETF',
+        currency: 'USD',
+        price: 620,
+        previousClose: 615,
+        asOf: '2025-09-15',
+        series: [
+          ['2025-01-02', 580],
+          ['2025-01-03', 585],
+          ['2025-03-31', 595],
+          ['2025-06-02', 605],
+          ['2025-09-12', 615],
+          ['2025-09-15', 620],
+        ],
+        splits: [],
+      },
+    };
+
+    const analysis = analyzePortfolio(activities, {
+      displayCurrency: 'USD',
+      marketPrices,
+    })!;
+
+    // Extended through latest market date even though last CSV activity was 2025-06-02
+    expect(analysis.dataThrough).toBe('2025-06-02');
+    expect(analysis.asOf).toBe('2025-09-15');
+    expect(analysis.hasLivePrices).toBe(true);
+    expect(analysis.series.dates[analysis.series.dates.length - 1]).toBe('2025-09-15');
+
+    // SPY from live market series is preferred as S&P 500 benchmark over local VOO proxy
+    expect(analysis.hasBenchmark).toBe(true);
+    expect(analysis.benchmarkTicker).toBe('SPY');
+    expect(analysis.benchmarkLabel).toBe('S&P 500 (SPY)');
+    expect(analysis.summary.benchValue).not.toBeNull();
+
+    // Open positions valued at live prices:
+    // VOO: 1.5 * 600 = 900 (day change = 1.5 * (600 - 590) = +15)
+    // AAPL: 1.0 * 260 = 260 (day change = 1.0 * (260 - 255) = +5)
+    // Cash: 93.00 -> Total portfolio value = 900 + 260 + 93 = 1253.00
+    expect(analysis.summary.investedValue).toBeCloseTo(1160, 2);
+    expect(analysis.summary.value).toBeCloseTo(1253, 2);
+    expect(analysis.summary.dayChange).toBeCloseTo(20, 2);
+    expect(analysis.summary.dayPct).toBeCloseTo(20 / (1253 - 20), 5);
+
+    const voo = analysis.holdings.find((h) => h.ticker === 'VOO')!;
+    expect(voo.dayChange).toBeCloseTo(15, 2);
+    expect(voo.dayPct).toBeCloseTo(10 / 590, 5);
+    expect(voo.spark).toEqual([500, 520, 550, 590, 600]);
+  });
+
+  it('applies Yahoo split adjustments cleanly without distorting pre-split buys or double-counting CSV splits', () => {
+    const acts: InvestmentActivity[] = [
+      {
+        id: 'dep-1',
+        date: '2025-01-02',
+        kind: 'deposit',
+        ticker: '',
+        name: 'ACH Deposit',
+        transCode: 'ACH',
+        quantity: 0,
+        amount: 1000,
+        currency: 'USD',
+        broker: 'Robinhood',
+        importedHash: 'h-dep',
+        createdAt: '2025-01-02T00:00:00Z',
+      },
+      {
+        id: 'buy-1',
+        date: '2025-01-03',
+        kind: 'buy',
+        ticker: 'SPLT',
+        name: 'Split Corp',
+        transCode: 'Buy',
+        quantity: 2,
+        price: 400,
+        amount: -800,
+        currency: 'USD',
+        broker: 'Robinhood',
+        importedHash: 'h-buy',
+        createdAt: '2025-01-03T00:00:00Z',
+      },
+      {
+        id: 'csv-split',
+        date: '2025-03-03',
+        kind: 'split',
+        ticker: 'SPLT',
+        name: '4-for-1 Stock Split',
+        transCode: 'SPL',
+        quantity: 6, // adds 6 shares to reach 8 post-split
+        amount: 0,
+        currency: 'USD',
+        broker: 'Robinhood',
+        importedHash: 'h-spl',
+        createdAt: '2025-03-03T00:00:00Z',
+      },
+    ];
+
+    // Yahoo closes are split-adjusted backwards (pre-split 400 -> 100)
+    const marketPrices: Record<string, MarketPriceSeries> = {
+      SPLT: {
+        symbol: 'SPLT',
+        name: 'Split Corp',
+        type: 'EQUITY',
+        currency: 'USD',
+        price: 125,
+        previousClose: 120,
+        asOf: '2025-04-01',
+        series: [
+          ['2025-01-03', 100],
+          ['2025-03-03', 110],
+          ['2025-03-31', 120],
+          ['2025-04-01', 125],
+        ],
+        splits: [['2025-03-03', 4]],
+      },
+    };
+
+    const analysis = analyzePortfolio(acts, { displayCurrency: 'USD', marketPrices })!;
+    const holding = analysis.holdings.find((h) => h.ticker === 'SPLT')!;
+    // 2 pre-split shares * 4 = 8 post-split shares (CSV split row NOT double-counted)
+    expect(holding.shares).toBeCloseTo(8, 6);
+    expect(holding.cost).toBeCloseTo(800, 2);
+    expect(holding.value).toBeCloseTo(1000, 2); // 8 * 125
+    expect(holding.unrealized).toBeCloseTo(200, 2);
+    // On purchase day 2025-01-03: 8 adjusted shares * 100 adjusted price + 200 cash = 1000 (no artificial jump!)
+    expect(analysis.series.value[0]).toBeCloseTo(1000, 2);
+  });
+
+  it('maps crypto symbols to Yahoo format, updates holdings on daily refresh, and syncs Total Net Worth', () => {
+    const initialHoldings: InvestmentHolding[] = [
+      {
+        id: 'h-voo',
+        symbol: 'VOO',
+        name: 'Vanguard S&P 500 ETF',
+        assetClass: 'etf',
+        quantity: 2,
+        avgCost: 500,
+        currentPrice: 500,
+        marketValue: 1000,
+        costBasis: 1000,
+        currency: 'USD',
+        broker: 'Robinhood',
+        updatedAt: '2025-01-03T00:00:00Z',
+      },
+      {
+        id: 'h-btc',
+        symbol: 'BTC',
+        name: 'Bitcoin',
+        assetClass: 'crypto',
+        quantity: 0.1,
+        avgCost: 80000,
+        currentPrice: 80000,
+        marketValue: 8000,
+        costBasis: 8000,
+        currency: 'USD',
+        broker: 'Robinhood',
+        updatedAt: '2025-01-03T00:00:00Z',
+      },
+      {
+        id: 'h-offline',
+        symbol: 'PRIVATEFUND',
+        name: 'Unlisted Private Fund',
+        assetClass: 'other',
+        quantity: 10,
+        avgCost: 100,
+        currentPrice: 110,
+        marketValue: 1100,
+        costBasis: 1000,
+        currency: 'USD',
+        broker: 'Manual',
+        updatedAt: '2025-01-03T00:00:00Z',
+      },
+    ];
+
+    const plan = collectMarketRequestSymbols(initialHoldings, []);
+    expect(plan.querySymbols).toEqual(['VOO', 'BTC-USD', 'PRIVATEFUND', 'SPY']);
+    expect(plan.yahooToCanonical.get('BTC-USD')).toEqual(['BTC']);
+    expect(computeMarketStartDate([], '2025-09-15')).toBe('2024-09-15');
+
+    // Mock API response (PRIVATEFUND missing -> offline/unquoted fallback!)
+    const rawApiQuotes: Record<string, MarketPriceSeries> = {
+      VOO: {
+        symbol: 'VOO',
+        name: 'Vanguard S&P 500 ETF',
+        type: 'ETF',
+        currency: 'USD',
+        price: 575,
+        previousClose: 570,
+        asOf: '2025-09-15',
+        series: [['2025-09-15', 575]],
+        splits: [],
+      },
+      'BTC-USD': {
+        symbol: 'BTC-USD',
+        name: 'Bitcoin USD',
+        type: 'CRYPTOCURRENCY',
+        currency: 'USD',
+        price: 95000,
+        previousClose: 92000,
+        asOf: '2025-09-15',
+        series: [['2025-09-15', 95000]],
+        splits: [],
+      },
+    };
+
+    const canonicalPrices = mapQuotesToCanonical(rawApiQuotes, plan.yahooToCanonical);
+    expect(canonicalPrices.BTC?.price).toBe(95000);
+
+    const beforeNw = summarizeNetWorth([], initialHoldings, {
+      displayCurrency: 'USD',
+      usdToInrRate: 85.5,
+    });
+    expect(beforeNw.netWorth).toBeCloseTo(10100, 2);
+
+    const { holdings: updatedHoldings, updatedCount } = applyLiveMarketPricesToHoldings(
+      initialHoldings,
+      canonicalPrices,
+      85.5,
+      '2025-09-15T16:00:00Z',
+    );
+    expect(updatedCount).toBe(2);
+    expect(updatedHoldings.find((h) => h.symbol === 'VOO')?.marketValue).toBeCloseTo(1150, 2);
+    expect(updatedHoldings.find((h) => h.symbol === 'BTC')?.marketValue).toBeCloseTo(9500, 2);
+    // Unquoted holding preserves its local mark untouched
+    expect(updatedHoldings.find((h) => h.symbol === 'PRIVATEFUND')?.marketValue).toBeCloseTo(1100, 2);
+
+    // Total Net Worth immediately reflects live updated investment values (+150 VOO +1500 BTC = +1650)
+    const afterNw = summarizeNetWorth([], updatedHoldings, {
+      displayCurrency: 'USD',
+      usdToInrRate: 85.5,
+    });
+    expect(afterNw.netWorth).toBeCloseTo(11750, 2);
+    expect(afterNw.netWorth - beforeNw.netWorth).toBeCloseTo(1650, 2);
+  });
+
+  it('gracefully falls back to local trade prices when offline or marketPrices is empty', () => {
+    const drafts = parseExtractedText(
+      'rh_2025.csv',
+      SYNTHETIC_ROBINHOOD_BROKERAGE_CSV,
+      false,
+      'local:csv',
+    ).investmentActivities!;
+    const activities: InvestmentActivity[] = drafts.map((d, i) => ({
+      ...d,
+      id: `off-${i}`,
+      createdAt: '2025-06-05T00:00:00Z',
+    }));
+
+    const offline = analyzePortfolio(activities, {
+      displayCurrency: 'USD',
+      marketPrices: {},
+    })!;
+    expect(offline.hasLivePrices).toBe(false);
+    expect(offline.asOf).toBe('2025-06-02');
+    expect(offline.summary.value).toBeCloseTo(1158, 2);
   });
 });

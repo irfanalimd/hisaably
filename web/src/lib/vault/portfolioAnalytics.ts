@@ -4,8 +4,10 @@ import type {
   Currency,
   InvestmentActivity,
   InvestmentHolding,
+  MarketPriceSeries,
 } from '../types';
 import { convertCurrency } from './analytics';
+import { resolveQuoteCurrency } from './marketPrices';
 
 export type PortfolioRangeKey = '1M' | '3M' | '6M' | 'YTD' | '1Y' | 'ALL';
 
@@ -101,6 +103,7 @@ export interface PortfolioAnalysis {
   dataThrough: string;
   asOf: string;
   currency: Currency;
+  hasLivePrices: boolean;
   hasBenchmark: boolean;
   benchmarkTicker: string | null;
   benchmarkLabel: string | null;
@@ -165,6 +168,26 @@ function bisectLeft(arr: string[], target: string): number {
 interface PricePoint {
   day: number;
   price: number;
+}
+
+interface MarketPoint extends PricePoint {
+  iso: string;
+}
+
+function lookupForwardFilledPrice(pts: MarketPoint[] | undefined, day: number): number | null {
+  if (!pts || pts.length === 0) return null;
+  if (day < pts[0].day) return null;
+  const last = pts[pts.length - 1];
+  if (day >= last.day) return last.price;
+
+  let lo = 0;
+  let hi = pts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (pts[mid].day <= day) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return hi >= 0 ? pts[hi].price : null;
 }
 
 function interpolatePrice(pts: PricePoint[] | undefined, day: number): number | null {
@@ -365,7 +388,9 @@ export function getRangeStartIndex(
 
 /**
  * Computes full portfolio analytics from imported InvestmentActivity rows strictly client-side
- * (0 external API calls, 100% E2EE). Optional `existingHoldings` supply user-edited current mark prices.
+ * (100% E2EE). Optional `marketPrices` supply public daily close series & splits (plus SPY
+ * benchmark) to extend valuation and charts through today; `existingHoldings` supply local
+ * mark prices when offline or for unquoted tickers.
  */
 export function analyzePortfolio(
   rawActivities: InvestmentActivity[],
@@ -374,6 +399,7 @@ export function analyzePortfolio(
     usdToInrRate?: number;
     existingHoldings?: InvestmentHolding[];
     brokerFilter?: string; // 'all' | broker name
+    marketPrices?: Record<string, MarketPriceSeries>;
   } = {},
 ): PortfolioAnalysis | null {
   const filtered =
@@ -538,20 +564,166 @@ export function analyzePortfolio(
 
   const tickers = Array.from(tickerMeta.keys()).sort();
 
-  // Detect optional local S&P 500 benchmark proxy (SPY, VOO, or IVV) with >= 2 distinct price points
+  // Build normalized live market series, quotes, and split tables from public marketPrices
+  const liveCurves = new Map<string, MarketPoint[]>();
+  const liveQuotes = new Map<
+    string,
+    { price: number; previousClose: number; asOf: string; name: string }
+  >();
+  const liveSplits = new Map<string, { date: string; day: number; ratio: number }[]>();
+
+  if (opts.marketPrices) {
+    for (const [rawSym, quote] of Object.entries(opts.marketPrices)) {
+      if (!quote || !Array.isArray(quote.series) || quote.series.length === 0) continue;
+      const sym = rawSym.trim().toUpperCase();
+      const qCurr = resolveQuoteCurrency(quote);
+      const pts: MarketPoint[] = [];
+      for (const [dIso, close] of quote.series) {
+        if (!dIso || !Number.isFinite(close) || close <= 0) continue;
+        pts.push({
+          day: isoToEpochDay(dIso),
+          iso: dIso,
+          price: toDisp(close, qCurr),
+        });
+      }
+      if (pts.length === 0) continue;
+      pts.sort((a, b) => a.day - b.day);
+      liveCurves.set(sym, pts);
+
+      const livePx =
+        Number.isFinite(quote.price) && quote.price > 0
+          ? toDisp(quote.price, qCurr)
+          : pts[pts.length - 1].price;
+      const livePrev =
+        Number.isFinite(quote.previousClose) && quote.previousClose > 0
+          ? toDisp(quote.previousClose, qCurr)
+          : pts.length >= 2
+            ? pts[pts.length - 2].price
+            : livePx;
+      liveQuotes.set(sym, {
+        price: livePx,
+        previousClose: livePrev,
+        asOf: quote.asOf || pts[pts.length - 1].iso,
+        name: quote.name || sym,
+      });
+
+      if (Array.isArray(quote.splits) && quote.splits.length > 0) {
+        const spList = quote.splits
+          .filter(([d, r]) => Boolean(d) && Number.isFinite(r) && r > 0)
+          .map(([d, r]) => ({ date: d, day: isoToEpochDay(d), ratio: r }))
+          .sort((a, b) => a.day - b.day);
+        if (spList.length > 0) {
+          liveSplits.set(sym, spList);
+        }
+      }
+    }
+  }
+
+  // Prefer live market S&P 500 benchmark (SPY -> VOO -> IVV), then fall back to local trade proxy
   let benchmarkTicker: string | null = null;
+  let benchmarkIsLive = false;
   for (const cand of BENCHMARK_CANDIDATES) {
-    const pts = priceCurves.get(cand);
-    if (pts && pts.length >= 2) {
+    const lpts = liveCurves.get(cand);
+    if (lpts && lpts.length >= 2) {
       benchmarkTicker = cand;
+      benchmarkIsLive = true;
       break;
+    }
+  }
+  if (!benchmarkTicker) {
+    for (const cand of BENCHMARK_CANDIDATES) {
+      const pts = priceCurves.get(cand);
+      if (pts && pts.length >= 2) {
+        benchmarkTicker = cand;
+        break;
+      }
     }
   }
   const hasBenchmark = benchmarkTicker !== null;
   const benchmarkLabel = benchmarkTicker ? `S&P 500 (${benchmarkTicker})` : null;
 
-  const grid = buildWeekdayGrid(firstDate, asOf);
+  const livePortfolioTickers = tickers.filter((t) => liveCurves.has(t));
+  const hasLivePrices = livePortfolioTickers.length > 0 || benchmarkIsLive;
+
+  // Extend `asOf` through the latest live market date
+  if (hasLivePrices) {
+    if (benchmarkIsLive && benchmarkTicker) {
+      const bpts = liveCurves.get(benchmarkTicker)!;
+      const bLast = bpts[bpts.length - 1].iso;
+      if (bLast > asOf) asOf = bLast;
+    }
+    for (const t of livePortfolioTickers) {
+      const pts = liveCurves.get(t)!;
+      const lastIso = pts[pts.length - 1].iso;
+      if (lastIso > asOf) asOf = lastIso;
+    }
+  }
+
+  // Build daily evaluation grid: live trading-day calendar when available, else weekday grid
+  let grid: string[];
+  if (hasLivePrices) {
+    if (benchmarkIsLive && benchmarkTicker) {
+      const bDates = liveCurves
+        .get(benchmarkTicker)!
+        .map((p) => p.iso)
+        .filter((d) => d >= firstDate);
+      const lastBenchIso = bDates[bDates.length - 1] ?? firstDate;
+      const extraLater = new Set<string>();
+      for (const t of livePortfolioTickers) {
+        for (const p of liveCurves.get(t)!) {
+          if (p.iso > lastBenchIso) extraLater.add(p.iso);
+        }
+      }
+      grid = [...bDates, ...Array.from(extraLater).sort()];
+    } else {
+      const dateSet = new Set<string>();
+      for (const t of livePortfolioTickers) {
+        for (const p of liveCurves.get(t)!) {
+          if (p.iso >= firstDate) dateSet.add(p.iso);
+        }
+      }
+      grid = Array.from(dateSet).sort();
+    }
+    if (grid.length === 0 || grid[0] > firstDate) {
+      grid.unshift(firstDate);
+    }
+    if (grid[grid.length - 1] < asOf) {
+      grid.push(asOf);
+    }
+  } else {
+    grid = buildWeekdayGrid(firstDate, asOf);
+  }
   const gridDays = grid.map(isoToEpochDay);
+
+  const priceOn = (t: string, dNum: number): number | null => {
+    const lpts = liveCurves.get(t);
+    if (lpts) {
+      const lp = lookupForwardFilledPrice(lpts, dNum);
+      if (lp !== null) return lp;
+    }
+    return interpolatePrice(priceCurves.get(t), dNum);
+  };
+
+  // Market closes from Yahoo are split-adjusted backwards in time, so express pre-split
+  // trade quantities in post-split units whenever live series & splits are present.
+  const splitAdj = (t: string, tradeDateIso: string): number => {
+    if (!liveCurves.has(t)) return 1;
+    const sps = liveSplits.get(t);
+    if (!sps || sps.length === 0) return 1;
+    let factor = 1;
+    for (const sp of sps) {
+      if (sp.date > tradeDateIso) factor *= sp.ratio;
+    }
+    return factor;
+  };
+
+  const isSplitCoveredByLive = (t: string, eventDateIso: string): boolean => {
+    if (!liveCurves.has(t)) return false;
+    const sps = liveSplits.get(t);
+    if (!sps || sps.length === 0) return false;
+    const eDay = isoToEpochDay(eventDateIso);
+    return sps.some((sp) => Math.abs(sp.day - eDay) <= 7);
+  };
 
   // Map every event to its grid day index
   const byDay = new Map<number, InvestmentActivity[]>();
@@ -614,24 +786,31 @@ export function analyzePortfolio(
       const ym = e.date.slice(0, 7);
 
       if (e.kind === 'buy') {
-        shares.set(t, (shares.get(t) ?? 0) + e.quantity);
+        const adjQty = e.quantity * splitAdj(t, e.date);
+        shares.set(t, (shares.get(t) ?? 0) + adjQty);
         cost.set(t, (cost.get(t) ?? 0) + -a);
         cash += a;
         totals.bought += -a;
       } else if (e.kind === 'sell') {
+        const adjQty = e.quantity * splitAdj(t, e.date);
         const curShares = shares.get(t) ?? 0;
         const curCost = cost.get(t) ?? 0;
         if (curShares > 1e-9) {
-          const frac = Math.min(e.quantity / curShares, 1.0);
+          const frac = Math.min(adjQty / curShares, 1.0);
           const basis = curCost * frac;
           realized.set(t, (realized.get(t) ?? 0) + (a - basis));
           cost.set(t, curCost - basis);
         }
-        shares.set(t, Math.max(curShares - e.quantity, 0));
+        shares.set(t, Math.max(curShares - adjQty, 0));
         cash += a;
         totals.sold += a;
-      } else if (e.kind === 'shares_in' || e.kind === 'split') {
-        shares.set(t, (shares.get(t) ?? 0) + e.quantity);
+      } else if (e.kind === 'shares_in') {
+        const adjQty = e.quantity * splitAdj(t, e.date);
+        shares.set(t, (shares.get(t) ?? 0) + adjQty);
+      } else if (e.kind === 'split') {
+        if (!isSplitCoveredByLive(t, e.date)) {
+          shares.set(t, (shares.get(t) ?? 0) + e.quantity);
+        }
       } else if (e.kind === 'deposit') {
         cash += a;
         netIn += a;
@@ -666,7 +845,7 @@ export function analyzePortfolio(
     let holdingsSum = 0;
     for (const t of tickers) {
       const q = shares.get(t) ?? 0;
-      const hv = q > 1e-9 ? q * (interpolatePrice(priceCurves.get(t), dNum) ?? 0) : 0;
+      const hv = q > 1e-9 ? q * (priceOn(t, dNum) ?? 0) : 0;
       holdingsSum += hv;
       byHolding[t].push(round2(hv));
     }
@@ -676,9 +855,7 @@ export function analyzePortfolio(
     sInvested.push(round2(netIn));
     sCash.push(round2(cash));
 
-    const b = hasBenchmark
-      ? interpolatePrice(priceCurves.get(benchmarkTicker!), dNum)
-      : null;
+    const b = hasBenchmark ? priceOn(benchmarkTicker!, dNum) : null;
     if (b && b > 0) {
       benchUnits += flow / b;
       sBenchValue.push(round2(benchUnits * b));
@@ -738,9 +915,14 @@ export function analyzePortfolio(
     const meta = tickerMeta.get(t)!;
     const q = shares.get(t) ?? 0;
     const open = q > 1e-9;
+    const liveCurve = liveCurves.get(t);
+    const liveQuote = liveQuotes.get(t);
     const curve = priceCurves.get(t);
-    const p = interpolatePrice(curve, lastDayNum);
-    const pp = interpolatePrice(curve, prevDayNum);
+    const p = priceOn(t, lastDayNum) ?? (liveQuote ? liveQuote.price : null);
+    const pp =
+      liveQuote && liveQuote.previousClose > 0
+        ? liveQuote.previousClose
+        : priceOn(t, prevDayNum);
     const hv = open ? q * (p ?? 0) : 0;
     const c = open ? (cost.get(t) ?? 0) : 0;
     const avgCost = open && q > 1e-9 ? c / q : null;
@@ -751,10 +933,13 @@ export function analyzePortfolio(
     const dayChg = open && p !== null && pp !== null ? q * (p - pp) : 0;
     const dayPct = p !== null && pp !== null && pp > 0 ? p / pp - 1 : 0;
 
-    // 90-day sparkline sampled from grid
-    const sparkStart = Math.max(0, gridDays.length - 65);
+    // 90-day sparkline sampled from live market series when available, else grid
     const spark: number[] = [];
-    if (curve && curve.length >= 2) {
+    if (liveCurve && liveCurve.length >= 2) {
+      const slice = liveCurve.slice(-65);
+      for (const pt of slice) spark.push(round2(pt.price));
+    } else if (curve && curve.length >= 2) {
+      const sparkStart = Math.max(0, gridDays.length - 65);
       for (let g = sparkStart; g < gridDays.length; g++) {
         const sp = interpolatePrice(curve, gridDays[g]);
         if (sp !== null) spark.push(round2(sp));
@@ -829,6 +1014,7 @@ export function analyzePortfolio(
     dataThrough,
     asOf,
     currency: displayCurrency,
+    hasLivePrices,
     hasBenchmark,
     benchmarkTicker,
     benchmarkLabel,
@@ -885,6 +1071,7 @@ export function analyzePortfolio(
 export function deriveHoldingsFromActivities(
   activities: InvestmentActivity[],
   existingHoldings: InvestmentHolding[] = [],
+  marketPrices?: Record<string, MarketPriceSeries>,
 ): Omit<InvestmentHolding, 'id' | 'updatedAt'>[] {
   const byBroker = new Map<string, InvestmentActivity[]>();
   for (const act of activities) {
@@ -900,6 +1087,7 @@ export function deriveHoldingsFromActivities(
     const analysis = analyzePortfolio(acts, {
       displayCurrency: currency,
       existingHoldings,
+      marketPrices,
     });
     if (!analysis) continue;
     for (const h of analysis.holdings) {
@@ -909,7 +1097,13 @@ export function deriveHoldingsFromActivities(
           ex.symbol.toUpperCase() === h.ticker.toUpperCase() &&
           ex.broker.toLowerCase() === broker.toLowerCase(),
       );
-      const currentPrice = existing && existing.currentPrice > 0 ? existing.currentPrice : (h.price ?? h.avgCost ?? 0);
+      const hasLiveQuote = Boolean(marketPrices?.[h.ticker.toUpperCase()]?.price);
+      const currentPrice =
+        hasLiveQuote && h.price !== null && h.price > 0
+          ? h.price
+          : existing && existing.currentPrice > 0
+            ? existing.currentPrice
+            : (h.price ?? h.avgCost ?? 0);
       const avgCost = h.avgCost ?? currentPrice;
       const marketValue = round2(h.shares * currentPrice);
       const costBasis = round2(h.cost);

@@ -3,6 +3,7 @@
     ArrowUpRight,
     FileUp,
     Plus,
+    RefreshCw,
     Search,
     ShieldCheck,
     Trash2,
@@ -62,7 +63,7 @@
 
   const RANGES: PortfolioRangeKey[] = ['1M', '3M', '6M', 'YTD', '1Y', 'ALL'];
 
-  // Full client-side portfolio analytics from brokerage activity CSVs
+  // Full client-side portfolio analytics from brokerage activity CSVs + live public market series
   const analysis = $derived(
     hasActivities
       ? analyzePortfolio(activities, {
@@ -70,9 +71,40 @@
           usdToInrRate: prefs.usdToInrRate,
           existingHoldings: vaultStore.vault.holdings,
           brokerFilter,
+          marketPrices: vaultStore.marketPrices,
         })
       : null,
   );
+
+  const hasMarketPositions = $derived(
+    hasActivities || vaultStore.vault.holdings.some((h) => h.quantity > 1e-9 && h.assetClass !== 'cash'),
+  );
+  const marketRefreshing = $derived(vaultStore.marketRefreshState === 'loading');
+  let nowTick = $state(Date.now());
+
+  $effect(() => {
+    const id = setInterval(() => {
+      nowTick = Date.now();
+    }, 60_000);
+    return () => clearInterval(id);
+  });
+
+  const marketUpdatedLabel = $derived.by(() => {
+    if (!vaultStore.lastMarketRefreshAt) return '';
+    const ts = Date.parse(vaultStore.lastMarketRefreshAt);
+    if (!Number.isFinite(ts)) return '';
+    const diffSec = Math.max(0, Math.floor((nowTick - ts) / 1000));
+    if (diffSec < 60) return 'just now';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    return fmtShortDate(vaultStore.lastMarketRefreshAt.slice(0, 10));
+  });
+
+  function refreshPricesNow() {
+    void vaultStore.refreshLiveMarketPrices({ force: true });
+  }
 
   // Holdings from brokers NOT managed by CSV activities (e.g. Zerodha / CAMS PDFs / Manual)
   const activityBrokerLower = $derived(new Set(activityBrokers.map((b) => b.toLowerCase())));
@@ -434,11 +466,39 @@
   <!-- Top Header + Actions -->
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
-      <div class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
+      <div class="inline-flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
         <span>Investments Portfolio</span>
         {#if analysis}
           <span>·</span>
-          <span>Activity through <strong class="text-[var(--text)] font-medium">{fmtShortDate(analysis.dataThrough)}</strong></span>
+          {#if analysis.hasLivePrices}
+            <span>Market prices through <strong class="text-[var(--text)] font-medium">{fmtShortDate(analysis.asOf)}</strong></span>
+          {:else}
+            <span>Activity through <strong class="text-[var(--text)] font-medium">{fmtShortDate(analysis.dataThrough)}</strong></span>
+          {/if}
+        {/if}
+        {#if hasMarketPositions}
+          {#if marketRefreshing}
+            <span class="inline-flex items-center gap-1 rounded-full surface-subtle px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
+              <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse"></span>
+              Refreshing prices…
+            </span>
+          {:else if marketUpdatedLabel && vaultStore.marketRefreshState !== 'error'}
+            <span
+              class="inline-flex items-center gap-1 rounded-full surface-subtle px-2 py-0.5 text-[11px] text-[var(--text-muted)]"
+              title={`Public ticker quotes updated ${vaultStore.lastMarketRefreshAt} — share counts & balances stay 100% E2EE`}
+            >
+              <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
+              Live prices · updated {marketUpdatedLabel}
+            </span>
+          {:else if vaultStore.marketRefreshState === 'error'}
+            <span
+              class="inline-flex items-center gap-1 rounded-full surface-subtle px-2 py-0.5 text-[11px] text-[var(--text-faint)]"
+              title={vaultStore.lastMarketError || 'Market quotes temporarily unreachable — using cached/local marks'}
+            >
+              <span class="w-1.5 h-1.5 rounded-full bg-[var(--text-faint)]"></span>
+              Cached prices
+            </span>
+          {/if}
         {/if}
       </div>
 
@@ -480,6 +540,21 @@
             Activity ({activities.length})
           </button>
         </div>
+      {/if}
+
+      {#if hasMarketPositions}
+        <button
+          type="button"
+          class="btn-ghost surface px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-60"
+          onclick={refreshPricesNow}
+          disabled={marketRefreshing}
+          title={vaultStore.marketRefreshState === 'error'
+            ? vaultStore.lastMarketError || 'Retry fetching live market prices'
+            : 'Refresh live market prices (auto-updates once daily)'}
+        >
+          <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)] {marketRefreshing ? 'animate-spin' : ''}" />
+          Refresh Prices
+        </button>
       {/if}
 
       <button
@@ -566,7 +641,7 @@
         </div>
         <div class="space-y-1 text-xs tabular">
           <div class="flex items-baseline gap-2">
-            <span class="text-[var(--text-faint)] w-14">Latest</span>
+            <span class="text-[var(--text-faint)] w-14">{analysis.hasLivePrices ? 'Today' : 'Latest'}</span>
             <span class={analysis.summary.dayChange >= 0 ? 'font-semibold text-[var(--accent)]' : 'font-semibold text-[var(--danger)]'}>
               {fmtSignedMoney(analysis.summary.dayChange, currency)} ({fmtSignedPct(analysis.summary.dayPct, 2)})
             </span>
@@ -590,9 +665,9 @@
           {:else}
             <span class="inline-flex items-center gap-1.5 font-medium text-[var(--text)]">
               <ShieldCheck class="w-3.5 h-3.5 text-[var(--accent)]" />
-              100% local E2EE analytics
+              100% client-side E2EE valuation
             </span>
-            — valued from trade execution history &amp; local mark prices with zero external APIs.
+            — only public ticker symbols are ever fetched; share counts and P&amp;L stay encrypted in your vault.
           {/if}
         </div>
       </div>
