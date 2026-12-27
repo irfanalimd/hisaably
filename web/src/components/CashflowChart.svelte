@@ -12,9 +12,10 @@
   } = $props();
 
   let svgEl: SVGSVGElement | undefined = $state();
+  let containerWidth = $state(0);
   let hoverIdx = $state<number | null>(null);
 
-  const width = 640;
+  const width = $derived(containerWidth > 0 ? containerWidth : 640);
   const padTop = 14;
   const padBottom = 26; // space for crisp X-axis labels
   const innerH = $derived(height - padTop - padBottom);
@@ -129,14 +130,29 @@
     return { zeroY, bars, netPath, ticks };
   });
 
-  function updateHoverFromClientX(clientX: number) {
+  function updateHoverFromPointer(e: PointerEvent) {
     if (!svgEl || points.length === 0) return;
-    const rect = svgEl.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(0.9999, (clientX - rect.left) / rect.width));
-    const idx = Math.floor(ratio * points.length);
-    hoverIdx = idx;
-    onHover?.(points[idx] ?? null);
+    let svgX: number;
+    const ctm = svgEl.getScreenCTM();
+    if (ctm) {
+      const pt = svgEl.createSVGPoint();
+      pt.x = e.clientX;
+      pt.y = e.clientY;
+      svgX = pt.matrixTransform(ctm.inverse()).x;
+    } else {
+      const rect = svgEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      svgX = ((e.clientX - rect.left) / rect.width) * width;
+    }
+    if (svgX < 0 || svgX > width) {
+      clearHover();
+      return;
+    }
+    const idx = Math.max(0, Math.min(points.length - 1, Math.floor((svgX / width) * points.length)));
+    if (hoverIdx !== idx) {
+      hoverIdx = idx;
+      onHover?.(points[idx] ?? null);
+    }
   }
 
   function clearHover() {
@@ -158,16 +174,16 @@
   }
 </script>
 
-<div class="relative w-full select-none touch-none">
+<div class="relative w-full select-none touch-none" bind:clientWidth={containerWidth}>
   <svg
     bind:this={svgEl}
     viewBox={`0 0 ${width} ${height}`}
-    class="w-full overflow-visible cursor-crosshair"
+    class="block w-full overflow-visible cursor-default"
     style={`height: ${height}px`}
     role="img"
     aria-label="Cashflow chart comparing earnings and spending over time"
-    onpointermove={(e) => updateHoverFromClientX(e.clientX)}
-    onpointerdown={(e) => updateHoverFromClientX(e.clientX)}
+    onpointermove={updateHoverFromPointer}
+    onpointerdown={updateHoverFromPointer}
     onpointerleave={clearHover}
     onpointercancel={clearHover}
   >
