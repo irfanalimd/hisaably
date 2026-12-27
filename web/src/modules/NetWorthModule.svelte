@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUpRight, Car, Pencil, Plus, Trash2 } from 'lucide-svelte';
+  import { ArrowUpRight, Car, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-svelte';
   import AccountEditModal from '../components/AccountEditModal.svelte';
   import InteractiveChart, { type ChartPoint } from '../components/InteractiveChart.svelte';
   import type { Account, AccountType, Currency, NetWorthAccount } from '../lib/types';
@@ -210,6 +210,14 @@
     institution = '';
     showForm = false;
   }
+  const hasLiveHoldings = $derived(
+    vaultStore.vault.holdings.some((h) => h.quantity > 1e-9 && h.assetClass !== 'cash'),
+  );
+  const refreshingMarkets = $derived(vaultStore.marketRefreshState === 'loading');
+
+  function refreshNetWorthMarkets() {
+    void vaultStore.refreshLiveMarketPrices({ force: true });
+  }
 </script>
 
 <div class="space-y-7">
@@ -234,6 +242,20 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        {#if hasLiveHoldings}
+          <button
+            type="button"
+            class="btn-ghost surface px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-60"
+            onclick={refreshNetWorthMarkets}
+            disabled={refreshingMarkets}
+            title={vaultStore.lastMarketRefreshAt
+              ? `Live market prices last updated ${vaultStore.lastMarketRefreshAt}`
+              : 'Refresh live investment prices for Net Worth'}
+          >
+            <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)] {refreshingMarkets ? 'animate-spin' : ''}" />
+            Refresh Prices
+          </button>
+        {/if}
         <button
           type="button"
           class="btn-ghost surface px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"

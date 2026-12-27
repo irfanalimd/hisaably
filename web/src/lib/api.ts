@@ -4,6 +4,7 @@ import type {
   EncryptedBackupSnapshot,
   GitSyncStatus,
   InviteRecord,
+  MarketPricesResponse,
   ServerUser,
   SessionInfo,
   VaultBackupSummary,
@@ -177,4 +178,45 @@ export const api = {
     request<{ backedUp: number; status: GitSyncStatus }>('/api/v1/admin/gitsync/nightly-now', {
       method: 'POST',
     }),
+
+  fetchMarketPrices: (symbols: string[], start?: string, force = false) =>
+    fetchMarketPrices(symbols, start, force),
 };
+
+export async function fetchMarketPrices(
+  symbols: string[],
+  start?: string,
+  force = false,
+): Promise<MarketPricesResponse> {
+  const cleaned = Array.from(
+    new Set(symbols.map((s) => s.trim().toUpperCase()).filter(Boolean)),
+  );
+  if (cleaned.length === 0) {
+    return { fetchedAt: new Date().toISOString(), quotes: {} };
+  }
+
+  const chunks: string[][] = [];
+  for (let i = 0; i < cleaned.length; i += 50) {
+    chunks.push(cleaned.slice(i, i + 50));
+  }
+
+  let fetchedAt = new Date().toISOString();
+  const quotes: MarketPricesResponse['quotes'] = {};
+
+  for (const chunk of chunks) {
+    const params = new URLSearchParams();
+    params.set('symbols', chunk.join(','));
+    if (start) params.set('start', start);
+    params.set('force', force ? '1' : '0');
+
+    const res = await request<MarketPricesResponse>(
+      `/api/v1/market/prices?${params.toString()}`,
+    );
+    if (res.fetchedAt) fetchedAt = res.fetchedAt;
+    if (res.quotes) {
+      Object.assign(quotes, res.quotes);
+    }
+  }
+
+  return { fetchedAt, quotes };
+}

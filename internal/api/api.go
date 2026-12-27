@@ -12,6 +12,7 @@ import (
 	"github.com/irfanalimd/hisably/internal/auth"
 	"github.com/irfanalimd/hisably/internal/config"
 	"github.com/irfanalimd/hisably/internal/gitsync"
+	"github.com/irfanalimd/hisably/internal/market"
 	"github.com/irfanalimd/hisably/internal/ocr"
 	"github.com/irfanalimd/hisably/internal/vault"
 )
@@ -26,6 +27,7 @@ type Server struct {
 	vault   *vault.Service
 	gitSync *gitsync.Service
 	ocr     *ocr.Service
+	market  *market.Service
 	spa     http.Handler
 }
 
@@ -35,14 +37,19 @@ func NewServer(
 	vaultSvc *vault.Service,
 	gitSyncSvc *gitsync.Service,
 	ocrSvc *ocr.Service,
+	marketSvc *market.Service,
 	spa http.Handler,
 ) *Server {
+	if marketSvc == nil {
+		marketSvc = market.NewService()
+	}
 	return &Server{
 		cfg:     cfg,
 		auth:    authSvc,
 		vault:   vaultSvc,
 		gitSync: gitSyncSvc,
 		ocr:     ocrSvc,
+		market:  marketSvc,
 		spa:     spa,
 	}
 }
@@ -72,6 +79,9 @@ func (s *Server) Handler() http.Handler {
 
 	// Ephemeral heavy-batch OCR / PDF text extraction fallback
 	mux.Handle("POST /api/v1/parse/extract", s.requireAuth(http.HandlerFunc(s.handleServerExtract)))
+
+	// Public live market prices proxy (receives ONLY public ticker symbols + start date; zero portfolio data)
+	mux.Handle("GET /api/v1/market/prices", s.requireAuth(http.HandlerFunc(s.handleMarketPrices)))
 
 	// Admin endpoints (invite-only management + private encrypted GitHub data repo bootstrap/sync)
 	mux.Handle("GET /api/v1/admin/invites", s.requireAdmin(http.HandlerFunc(s.handleListInvites)))
@@ -352,6 +362,28 @@ func (s *Server) handleServerExtract(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleMarketPrices(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	rawSymbols := q["symbols"]
+	start := strings.TrimSpace(q.Get("start"))
+	forceVal := strings.ToLower(strings.TrimSpace(q.Get("force")))
+	force := forceVal == "1" || forceVal == "true"
+
+	resp, err := s.market.FetchPrices(r.Context(), rawSymbols, start, force)
+	if err != nil {
+		switch {
+		case errors.Is(err, market.ErrNoValidSymbols),
+			errors.Is(err, market.ErrTooManySymbols),
+			errors.Is(err, market.ErrInvalidStartDate):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusBadGateway, "failed to fetch market prices")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleListInvites(w http.ResponseWriter, r *http.Request) {

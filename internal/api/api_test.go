@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/irfanalimd/hisably/internal/config"
+	"github.com/irfanalimd/hisably/internal/market"
 )
 
 func newTestHandler() http.Handler {
@@ -38,7 +39,7 @@ func newTestHandler() http.Handler {
 		}
 	})
 
-	srv := NewServer(config.Config{}, nil, nil, nil, nil, spa)
+	srv := NewServer(config.Config{}, nil, nil, nil, nil, nil, spa)
 	return srv.Handler()
 }
 
@@ -213,6 +214,7 @@ func TestProtectedEndpointsRequireAuth(t *testing.T) {
 		{http.MethodDelete, "/api/v1/auth/sessions/11111111-1111-1111-1111-111111111111"},
 		{http.MethodGet, "/api/v1/admin/users"},
 		{http.MethodGet, "/api/v1/admin/invites"},
+		{http.MethodGet, "/api/v1/market/prices?symbols=AAPL,SPY"},
 	}
 
 	for _, tc := range cases {
@@ -226,4 +228,64 @@ func TestProtectedEndpointsRequireAuth(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandleMarketPricesValidationAndSuccess(t *testing.T) {
+	yahooMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"chart": {
+				"result": [{
+					"meta": {
+						"longName": "SPDR S&P 500 ETF Trust",
+						"instrumentType": "ETF",
+						"currency": "USD",
+						"gmtoffset": -18000,
+						"regularMarketPrice": 592.5,
+						"regularMarketTime": 1735837200
+					},
+					"timestamp": [1735750800, 1735837200],
+					"indicators": {"quote": [{"close": [588.0, 591.2]}]}
+				}]
+			}
+		}`))
+	}))
+	defer yahooMock.Close()
+
+	srv := NewServer(config.Config{}, nil, nil, nil, nil, market.NewService(market.WithBaseURL(yahooMock.URL)), nil)
+
+	t.Run("rejects empty symbols", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/market/prices", nil)
+		rec := httptest.NewRecorder()
+		srv.handleMarketPrices(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("rejects malformed start date", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/market/prices?symbols=SPY&start=2025/01/01", nil)
+		rec := httptest.NewRecorder()
+		srv.handleMarketPrices(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("returns parsed market quotes", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/market/prices?symbols=SPY&start=2025-01-01&force=0", nil)
+		rec := httptest.NewRecorder()
+		srv.handleMarketPrices(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d (body=%s)", rec.Code, rec.Body.String())
+		}
+		var resp market.Response
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode market response: %v", err)
+		}
+		q, ok := resp.Quotes["SPY"]
+		if !ok || q.Price != 592.5 || q.PreviousClose != 588.0 {
+			t.Fatalf("unexpected SPY quote: %+v", q)
+		}
+	})
 }

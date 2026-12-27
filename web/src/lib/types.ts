@@ -283,3 +283,20 @@ export interface SessionInfo {
   expiresAt: string;
   isCurrent: boolean;
 }
+
+export interface MarketPriceSeries {
+  symbol: string;
+  name: string;
+  type: string;
+  currency?: string;
+  price: number;
+  previousClose: number;
+  asOf: string; // YYYY-MM-DD
+  series: [string, number][]; // [YYYY-MM-DD, close]
+  splits: [string, number][]; // [YYYY-MM-DD, ratio]
+}
+
+export interface MarketPricesResponse {
+  fetchedAt: string;
+  quotes: Record<string, MarketPriceSeries>;
+}
