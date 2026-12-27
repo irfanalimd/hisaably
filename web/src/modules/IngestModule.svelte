@@ -107,6 +107,9 @@
   let error = $state('');
 
   let fileInputEl: HTMLInputElement | undefined = $state();
+  let photoInputEl: HTMLInputElement | undefined = $state();
+  let docInputEl: HTMLInputElement | undefined = $state();
+  let canReadClipboard = $state(false);
   let uidCounter = 0;
 
   const prefs = $derived(vaultStore.vault.preferences);
@@ -935,7 +938,45 @@
     clearBatch();
   }
 
+  async function pasteFromClipboard() {
+    error = '';
+    try {
+      if (navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
+        const files: File[] = [];
+        for (const item of items) {
+          const imgType = item.types.find((t) => t.startsWith('image/'));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            const ext = imgType.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+            files.push(new File([blob], `clipboard_screenshot.${ext}`, { type: imgType }));
+          }
+        }
+        if (files.length > 0) {
+          void processFiles(files);
+          return;
+        }
+      }
+      if (navigator.clipboard?.readText) {
+        const text = await navigator.clipboard.readText();
+        if (text.includes('\n') && text.includes(',') && isLikelyCsvText('', text)) {
+          const csvFile = new File([text], 'pasted_statement.csv', { type: 'text/csv' });
+          void processFiles([csvFile]);
+          return;
+        }
+      }
+      error = 'Clipboard does not contain a screenshot or CSV statement.';
+    } catch {
+      error = 'Allow clipboard access to paste a screenshot or CSV.';
+    }
+  }
+
   onMount(() => {
+    canReadClipboard =
+      typeof navigator !== 'undefined' &&
+      (typeof navigator.clipboard?.read === 'function' ||
+        typeof navigator.clipboard?.readText === 'function');
+
     const onPaste = (e: ClipboardEvent) => {
       // Don't hijack paste inside an input/textarea
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -987,11 +1028,80 @@
     {/if}
   </div>
 
-  <!-- Dropzone + Paste Capture -->
+  <!-- Mobile Split Upload Cards (Photos vs Files) -->
+  <div class="sm:hidden space-y-3">
+    <input
+      bind:this={photoInputEl}
+      type="file"
+      accept="image/*"
+      multiple
+      class="hidden"
+      onchange={(e) => {
+        if (e.currentTarget.files) void processFiles(e.currentTarget.files);
+        e.currentTarget.value = '';
+      }}
+    />
+    <input
+      bind:this={docInputEl}
+      type="file"
+      accept=".pdf,.csv,application/pdf,text/csv"
+      multiple
+      class="hidden"
+      onchange={(e) => {
+        if (e.currentTarget.files) void processFiles(e.currentTarget.files);
+        e.currentTarget.value = '';
+      }}
+    />
+
+    <div class="grid grid-cols-2 gap-3">
+      <button
+        type="button"
+        class="surface rounded-2xl p-4 min-h-[104px] flex flex-col items-start justify-between gap-3 text-left transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
+        onclick={() => photoInputEl?.click()}
+      >
+        <div class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center text-[var(--accent)]">
+          <ImageIcon class="w-4 h-4" />
+        </div>
+        <div>
+          <div class="text-sm font-semibold leading-tight">Screenshot / Photos</div>
+          <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Apple Pay · UPI</div>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        class="surface rounded-2xl p-4 min-h-[104px] flex flex-col items-start justify-between gap-3 text-left transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
+        onclick={() => docInputEl?.click()}
+      >
+        <div class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center text-[var(--info)]">
+          <FileText class="w-4 h-4" />
+        </div>
+        <div>
+          <div class="text-sm font-semibold leading-tight">PDF / CSV</div>
+          <div class="text-[11px] text-[var(--text-muted)] mt-0.5">Statements · Brokerage</div>
+        </div>
+      </button>
+    </div>
+
+    {#if canReadClipboard}
+      <div class="flex justify-center">
+        <button
+          type="button"
+          class="btn-ghost px-3 py-2 min-h-[38px] text-xs font-medium inline-flex items-center gap-1.5"
+          onclick={pasteFromClipboard}
+        >
+          <ClipboardPaste class="w-3.5 h-3.5" />
+          Paste from clipboard
+        </button>
+      </div>
+    {/if}
+  </div>
+
+  <!-- Desktop Dropzone + Paste Capture -->
   <button
     type="button"
     aria-label="Upload financial documents or screenshots"
-    class="w-full rounded-2xl border-2 border-dashed p-8 sm:p-10 text-center transition-colors cursor-pointer {dragging
+    class="hidden sm:block w-full rounded-2xl border-2 border-dashed p-8 sm:p-10 text-center transition-colors cursor-pointer {dragging
       ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
       : 'border-[var(--border-strong)] hover:border-[var(--text)] surface-subtle'}"
     ondragover={(e) => {
@@ -1451,6 +1561,7 @@
                   </select>
                   <input
                     type="number"
+                    inputmode="decimal"
                     step="0.01"
                     bind:value={tx.amount}
                     class="input-clean py-1.5 px-2.5 text-xs col-span-6 sm:w-[104px] sm:shrink-0 text-right font-semibold tabular sm:order-6"
@@ -1772,6 +1883,7 @@
               </select>
               <input
                 type="number"
+                inputmode="decimal"
                 step="0.0001"
                 bind:value={h.quantity}
                 aria-label="Quantity"
@@ -1779,6 +1891,7 @@
               />
               <input
                 type="number"
+                inputmode="decimal"
                 step="0.01"
                 bind:value={h.marketValue}
                 aria-label="Market value"

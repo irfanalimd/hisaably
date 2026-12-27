@@ -214,6 +214,27 @@ class VaultStore {
   // One-time recovery key banner shown immediately after registration/rotation
   pendingRecoveryKey = $state<string | null>(null);
 
+  // Lightweight non-blocking toast message (e.g. Quick Entry save confirmation)
+  toastMessage = $state<string | null>(null);
+  private toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  showToast(message: string, durationMs = 2200) {
+    this.toastMessage = message;
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.toastMessage = null;
+      this.toastTimer = null;
+    }, durationMs);
+  }
+
+  dismissToast() {
+    if (this.toastTimer) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = null;
+    }
+    this.toastMessage = null;
+  }
+
   // In-memory only DEK (never persisted to localStorage/cookies)
   private dek: CryptoKey | null = null;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;

@@ -61,6 +61,14 @@
   let systemDark = $state(false);
   let hashSyncReady = $state(false);
 
+  let displayedToast = $state('');
+
+  $effect(() => {
+    if (vaultStore.toastMessage) {
+      displayedToast = vaultStore.toastMessage;
+    }
+  });
+
   const isDark = $derived(
     vaultStore.vault.preferences.theme === 'dark' ||
       (vaultStore.vault.preferences.theme === 'system' && systemDark),
@@ -648,3 +656,46 @@
 />
 <AskDrawer bind:open={askOpen} />
 <ShortcutsModal bind:open={shortcutsOpen} />
+
+<!-- Non-blocking save confirmation toast (transition-driven for smooth rapid retriggers) -->
+<div
+  class="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 pointer-events-none max-w-[calc(100vw-1.5rem)]"
+  role="status"
+  aria-live="polite"
+  aria-atomic="true"
+>
+  <div
+    class="toast-pill bg-[var(--text)] text-[var(--bg)] shadow-[var(--shadow-modal)] rounded-full px-4 py-2 text-xs font-medium inline-flex items-center gap-2 max-w-full"
+    data-open={vaultStore.toastMessage ? 'true' : 'false'}
+  >
+    <Check class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+    <span class="truncate tabular">{displayedToast}</span>
+  </div>
+</div>
+
+<style>
+  .toast-pill {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(8px) scale(0.96);
+    transition:
+      opacity 180ms var(--ease-out),
+      transform 220ms var(--ease-out),
+      visibility 180ms;
+  }
+
+  .toast-pill[data-open='true'] {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0) scale(1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .toast-pill {
+      transform: none;
+      transition:
+        opacity 140ms var(--ease-out),
+        visibility 140ms;
+    }
+  }
+</style>

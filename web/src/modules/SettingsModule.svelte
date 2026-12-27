@@ -324,7 +324,7 @@
 
       <label class="block">
         <span class="block text-[var(--text-muted)] mb-1.5">USD → INR Conversion Rate</span>
-        <input type="number" step="0.01" class="input-clean w-full tabular" bind:value={usdToInr} />
+        <input type="number" inputmode="decimal" step="0.01" class="input-clean w-full tabular" bind:value={usdToInr} />
       </label>
 
       <label class="block">

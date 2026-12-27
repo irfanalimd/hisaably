@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUpRight, Car, HelpCircle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-svelte';
+  import { ArrowUpRight, Car, ChevronRight, HelpCircle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-svelte';
   import AccountEditModal from '../components/AccountEditModal.svelte';
   import InteractiveChart, { type ChartPoint } from '../components/InteractiveChart.svelte';
   import type { Account, AccountType, Currency, NetWorthAccount } from '../lib/types';
@@ -362,6 +362,7 @@
       </select>
       <input
         type="number"
+        inputmode="decimal"
         step="0.01"
         min="0"
         class="input-clean text-xs tabular text-right"
@@ -480,8 +481,8 @@
             <div class="divide-y divide-[var(--border)]">
               {#each group.rows as row (row.acc.id)}
                 <div class="px-4 py-3 space-y-2">
-                  <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
-                    <div class="min-w-0">
+                  <div class="flex items-center justify-between gap-3">
+                    <div class="min-w-0 flex-1">
                       <div class="flex flex-wrap items-center gap-2">
                         <span class="w-2 h-2 rounded-full shrink-0" style={`background:${row.acc.color}`}></span>
                         <span class="text-sm font-medium truncate">{row.acc.name}</span>
@@ -516,18 +517,42 @@
                         </div>
                       {/if}
                     </div>
-                    <div class="flex items-center gap-1.5 sm:shrink-0">
+
+                    <!-- Mobile: tappable balance opens AccountEditModal cleanly -->
+                    <button
+                      type="button"
+                      class="sm:hidden inline-flex items-center gap-1 min-h-[40px] px-2 -mr-2 rounded-lg shrink-0 text-right tabular active:bg-[var(--bg-subtle)] transition-[background-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.98]"
+                      aria-label={`Edit balance for ${row.acc.name}`}
+                      onclick={() => openAccountEditor(row.acc)}
+                    >
+                      <span
+                        class="text-sm font-semibold {typeof row.acc.currentBalance === 'number'
+                          ? row.isCard || row.isLoan
+                            ? 'text-[var(--danger)]'
+                            : 'text-[var(--text)]'
+                          : 'text-[var(--text-faint)]'}"
+                      >
+                        {typeof row.acc.currentBalance === 'number'
+                          ? `${row.isCard || row.isLoan ? '-' : ''}${formatMoney(row.acc.currentBalance, row.acc.currency)}`
+                          : 'Set'}
+                      </span>
+                      <ChevronRight class="w-4 h-4 text-[var(--text-faint)] shrink-0" />
+                    </button>
+
+                    <!-- Desktop: inline balance editing + edit/activity actions -->
+                    <div class="hidden sm:flex items-center gap-1.5 shrink-0">
                       <input
                         type="number"
+                        inputmode="decimal"
                         step="0.01"
                         placeholder={row.isCard || row.isLoan ? 'Owed' : 'Balance'}
-                        class="input-clean flex-1 sm:flex-none sm:w-24 min-w-0 py-1.5 sm:py-1 px-2.5 sm:px-2 text-xs text-right font-semibold tabular"
+                        class="input-clean w-24 min-w-0 py-1 px-2 text-xs text-right font-semibold tabular"
                         value={row.acc.currentBalance ?? ''}
                         onchange={(e) => updateAccountBalance(row.acc, e.currentTarget.value)}
                       />
                       <button
                         type="button"
-                        class="btn-ghost p-2 sm:p-1.5 shrink-0"
+                        class="btn-ghost p-1.5 shrink-0"
                         title="Edit account, loan terms, or merge"
                         aria-label={`Edit ${row.acc.name}`}
                         onclick={() => openAccountEditor(row.acc)}
@@ -536,7 +561,7 @@
                       </button>
                       <button
                         type="button"
-                        class="btn-ghost p-2 sm:p-1.5 shrink-0"
+                        class="btn-ghost p-1.5 shrink-0"
                         title="View transactions for this account"
                         aria-label={`View activity for ${row.acc.name}`}
                         onclick={() => viewAccountActivity(row.acc.id)}

@@ -115,7 +115,7 @@
 <div class="space-y-4">
   <div class="flex flex-col gap-5 items-center">
     <div
-      class="w-full max-w-[180px] mx-auto select-none touch-none"
+      class="w-full max-w-[180px] mx-auto select-none touch-pan-y"
       bind:clientWidth={boxWidth}
     >
       <svg

@@ -488,6 +488,7 @@
           </select>
           <input
             type="number"
+            inputmode="decimal"
             step="0.01"
             min="0.01"
             class="input-clean flex-1 text-right tabular text-xs"
@@ -686,22 +687,28 @@
           <span class="font-semibold">Upcoming in 30 Days</span>
           <span class="tabular font-semibold">{formatMoney(upcoming30dTotal, currency)}</span>
         </div>
-        <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-          {#each upcoming30d as item (item.sub.id)}
-            <button
-              type="button"
-              class="rounded-xl bg-[var(--bg-subtle)] border border-transparent hover:border-[var(--border-strong)] px-3 py-2 shrink-0 min-w-[146px] text-left transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
-              onclick={() => startEdit(item.sub)}
-            >
-              <div class="text-[11px] text-[var(--accent)] font-semibold tabular">
-                {item.diffDays === 0 ? 'Due today' : `In ${item.diffDays}d`}
-              </div>
-              <div class="text-xs font-medium truncate mt-0.5">{item.sub.name}</div>
-              <div class="text-xs font-semibold tabular mt-0.5">
-                {formatMoney(item.sub.amount, item.sub.currency)}
-              </div>
-            </button>
-          {/each}
+        <div class="relative">
+          <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pr-6 sm:pr-0 pb-0.5">
+            {#each upcoming30d as item (item.sub.id)}
+              <button
+                type="button"
+                class="rounded-xl bg-[var(--bg-subtle)] border border-transparent hover:border-[var(--border-strong)] px-3 py-2 shrink-0 min-w-[146px] text-left transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
+                onclick={() => startEdit(item.sub)}
+              >
+                <div class="text-[11px] text-[var(--accent)] font-semibold tabular">
+                  {item.diffDays === 0 ? 'Due today' : `In ${item.diffDays}d`}
+                </div>
+                <div class="text-xs font-medium truncate mt-0.5">{item.sub.name}</div>
+                <div class="text-xs font-semibold tabular mt-0.5">
+                  {formatMoney(item.sub.amount, item.sub.currency)}
+                </div>
+              </button>
+            {/each}
+          </div>
+          <div
+            class="sm:hidden pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[var(--bg-elevated)] to-transparent"
+            aria-hidden="true"
+          ></div>
         </div>
       </div>
     {/if}
@@ -751,6 +758,7 @@
                   </select>
                   <input
                     type="number"
+                    inputmode="decimal"
                     step="0.01"
                     min="0.01"
                     class="input-clean flex-1 text-right tabular text-xs"

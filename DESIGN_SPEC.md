@@ -146,3 +146,35 @@ Target viewports: **`390×844` (iOS Safari & Mobile Chrome)** and **`1440×920` 
 ### Mobile Layout Polish & Cycle 2 Backlog
 - **Completed in Cycle 1 (`390×844`):** `OverviewModule` hero stack + compact metric strip + sticky `Month` column with swipe cue + wrapping Recent Activity header; `ExpensesModule` 2-line mobile ledger rows (category pill on line 2, trailing delete hidden on `<640px`, safe-area bulk bar offset); `IngestModule` responsive stacked cards for transactions, brokerage activity, and holdings; `SubscriptionsModule` 2-row mobile commitments; `InvestmentsModule` tighter `2×3` KPI tiles + 2-line activity log + `px-3.5` tables; `NetWorthModule` clean non-colliding account rows; `SettingsModule` `min-w-0 truncate` on invites, backups, and users rows.
 - **Cycle 2 Backlog:** Gesture-driven interactive drag-to-dismiss sheets (Pointer Events + velocity projection per Apple Fluid Interfaces); swipe-to-edit/categorize row actions in Expenses; dedicated compact mobile card layout for `HoldingsTable.svelte`; self-hosted font subsetting evaluation (`woff2`); PWA offline read-only banner + install prompt; real-device iOS Safari keyboard & Dynamic Island feel-check.
+
+---
+
+## 9. Daily Mobile Comfort & Touch Ergonomics (Cycle 2)
+
+Focused on calm, high-frequency mobile workflows on **`390×844` (iOS Safari & Mobile Chrome)** with zero gimmick bloat.
+
+### 1-Tap Smart Quick-Add & Numeric Keypad Discipline
+- **`inputmode="decimal"` sweep:** Applied to monetary, quantity, rate, and price numeric inputs across `QuickAddModal`, `AccountEditModal`, `TransactionDrawer`, `BudgetPacingModal`, `CategoryManagerDrawer`, `SubscriptionsModule`, `InvestmentsModule`, `NetWorthModule`, `IngestModule`, `HoldingsTable`, and `SettingsModule` so iOS Safari opens the decimal keypad instead of full QWERTY.
+- **`QuickAddModal.svelte`:**
+  - Replaced the `Type` `<select>` with a 2-option segmented pill toggle (`Expense` | `Income`) for instant 1-tap switching.
+  - Made `Note` collapsible behind a quiet `+ Add note` button so the sheet breathes above the iOS software keyboard.
+  - **Smart account auto-select:** Respects an explicit single-account switcher selection, then `localStorage['hisaably:lastQuickAddSource']` (if still active/valid), then the most-used active card/account in `vault.transactions`, falling back to `'Manual'`. Persists the chosen source on submit.
+  - **Recent merchants quick-chips:** Horizontal scroll strip (up to 6 distinct newest non-transfer merchants, with right-edge fade hint) above Merchant; tapping fills Merchant, last `bucketId`, last `direction`, and matching `source`/`accountId` (when still valid).
+  - **Save confirmation toast:** Non-blocking transition-driven pill toast in `Shell.svelte` positioned above the mobile tab bar (`bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6`) with soft `navigator.vibrate?.(10)` no-op haptic and `prefers-reduced-motion` opacity-only fallback.
+
+### Touch-Safe Interactive Charts & Heatmap
+- Replaced `touch-none` with `touch-pan-y` across all **7** interactive SVG charts (`CashflowChart`, `InteractiveChart`, `AllocationDonut`, `HoldingPlChart`, `MonthlyFlowsChart`, `PortfolioLineChart`, `StackedHoldingsChart`) so vertical finger flicks scroll the page natively while taps and horizontal scrubs inspect data via `getScreenCTM().inverse()` with graceful `onpointercancel` cleanup.
+- **`MonthlyReturnsHeatmap.svelte`:** Switched month and year cells to `<button type="button">` with pointer-type-aware hover (`mouse` only) and tap-to-pin comparison (`onclick` toggle against benchmark) so iOS users can compare Portfolio vs S&P 500 with a single tap without hover/click double-toggle conflicts. Added `sticky left-0 bg-[var(--bg-elevated)]` `Year` column and `<640px` right-edge fade hint.
+
+### Clean Mobile Expense Triage (`ExpensesModule.svelte`)
+- On `<640px`, row selection checkboxes stay hidden behind a compact `"Select"` ↔ `"Done"` toggle in the ledger header, freeing horizontal space for merchant + amount and preventing accidental checkbox taps while opening `TransactionDrawer`. Checkboxes remain always visible on `sm:`+.
+- Top secondary actions (`Rules`, `Categories`, `Export`, `Add`) maintain `min-h-[40px]` touch targets with tight calm spacing on `<640px`; line-2 mobile category pills enlarged to `min-h-[28px] px-2.5 py-1`.
+
+### Frictionless Mobile Import (`IngestModule.svelte`)
+- Parser, `ingestFile`, and `processFiles` paths remain completely untouched.
+- On `<640px`, replaced the drag-and-drop box with two side-by-side editorial trigger cards (`min-h-[104px]`): **Screenshot / Photos** (`accept="image/*"`, opens Photos directly) and **PDF / CSV Statement** (`accept=".pdf,.csv,application/pdf,text/csv"`, opens Files/iCloud Drive directly), plus a quiet `"Paste from clipboard"` button when Clipboard API exists (no `"Cmd/Ctrl + V"` copy on mobile). Desktop drag-and-drop dropzone stays intact on `sm:`+.
+
+### Investments, Net Worth & Subscriptions Mobile Ergonomics
+- **`HoldingsTable.svelte`:** Added dedicated mobile card list (`md:hidden`) with mobile sort selector + direction toggle, Row 1 (dot, ticker, type pill, market value), Row 2 (name, total return), Row 3 (shares · avg · tappable mark price, weight %, `40×40px` pencil edit trigger with `inputmode="decimal"` inline edit). Desktop `<table>` remains unchanged on `md:`+.
+- **`NetWorthModule.svelte`:** On `<640px`, replaced inline balance `<input>` on account rows with a single-line tappable balance + chevron button (`min-h-[40px]`) opening `AccountEditModal`, preserving full account names and keeping desktop inline editing on `sm:`+.
+- **`SubscriptionsModule.svelte`:** Added `<640px` right-edge fade hint on the horizontal `Upcoming in 30 Days` scroll strip matching the editorial scroll cue pattern.

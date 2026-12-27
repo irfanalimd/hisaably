@@ -173,11 +173,11 @@
         {/each}
       </div>
 
-      <div class="inline-flex rounded-full bg-[var(--bg-subtle)] p-0.5">
+      <div class="inline-flex rounded-full bg-[var(--bg-subtle)] p-0.5 overflow-x-auto no-scrollbar max-w-full">
         {#each ['all', 'Stock', 'ETF', 'Crypto'] as t (t)}
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full transition-colors duration-120 {typeFilter === t
+            class="px-2.5 py-1 rounded-full shrink-0 transition-colors duration-120 {typeFilter === t
               ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (typeFilter = t as typeof typeFilter)}
@@ -186,11 +186,155 @@
           </button>
         {/each}
       </div>
+
+      <!-- Mobile sort selector -->
+      <div class="md:hidden inline-flex items-center gap-1 rounded-full bg-[var(--bg-subtle)] pl-2.5 pr-1 py-0.5">
+        <select
+          aria-label="Sort holdings"
+          bind:value={sortKey}
+          class="bg-transparent text-xs font-medium text-[var(--text)] focus:outline-none py-0.5 cursor-pointer"
+        >
+          <option value="value">Value</option>
+          <option value="totalPl">Total return</option>
+          <option value="unrealized">Unrealized</option>
+          <option value="weight">Weight</option>
+          <option value="dayPct">Latest</option>
+          <option value="ticker">Ticker</option>
+        </select>
+        <button
+          type="button"
+          class="min-w-[28px] min-h-[28px] rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)]"
+          aria-label={sortAsc ? 'Sort descending' : 'Sort ascending'}
+          onclick={() => (sortAsc = !sortAsc)}
+        >
+          {sortAsc ? '↑' : '↓'}
+        </button>
+      </div>
     </div>
   </div>
 
-  <!-- Sortable table -->
-  <div class="overflow-x-auto">
+  <!-- Mobile card list -->
+  <div class="md:hidden divide-y divide-[var(--border)]">
+    {#each filteredRows as { h, badgeColor } (h.ticker)}
+      <div class="px-4 py-3.5 space-y-1.5 {h.open ? '' : 'opacity-60'}">
+        <!-- Row 1: Dot + Ticker + Type pill | Market Value -->
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <span
+              class="w-2.5 h-2.5 rounded-full shrink-0"
+              style={`background:${badgeColor}`}
+            ></span>
+            <span class="text-sm font-semibold text-[var(--text)] tracking-[-0.01em]">{h.ticker}</span>
+            {#if h.typeLabel !== 'Stock'}
+              <span class="text-[10px] font-medium px-1.5 py-px rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                {h.typeLabel}
+              </span>
+            {/if}
+            {#if !h.open}
+              <span class="text-[10px] px-1.5 py-px rounded bg-[var(--bg-subtle)] text-[var(--text-faint)] shrink-0">
+                Closed
+              </span>
+            {/if}
+          </div>
+          <span class="text-sm font-semibold text-[var(--text)] tabular shrink-0">
+            {formatMoney(h.value, currency)}
+          </span>
+        </div>
+
+        <!-- Row 2: Company name | Total Return -->
+        <div class="flex items-center justify-between gap-3 text-xs">
+          <span class="text-[var(--text-muted)] truncate min-w-0">{h.name}</span>
+          <span
+            class="tabular font-medium shrink-0 {h.totalPl > 0.005
+              ? 'text-[var(--accent)]'
+              : h.totalPl < -0.005
+                ? 'text-[var(--danger)]'
+                : 'text-[var(--text-muted)]'}"
+          >
+            {fmtSignedMoney(h.totalPl, currency)}{h.totalReturnOnCost !== null
+              ? ` (${fmtSignedPct(h.totalReturnOnCost)})`
+              : ''}
+          </span>
+        </div>
+
+        <!-- Row 3: Shares · Avg · Mark | Weight % + Edit pencil -->
+        {#if editingTicker === h.ticker}
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <span class="text-[11px] text-[var(--text-muted)] shrink-0">Mark price</span>
+            <div class="flex items-center gap-1">
+              <input
+                type="number"
+                inputmode="decimal"
+                step="0.01"
+                bind:value={editPriceVal}
+                aria-label={`Mark price for ${h.ticker}`}
+                class="input-clean py-1 px-2 text-xs w-24 text-right tabular"
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') commitEditPrice(h);
+                  if (e.key === 'Escape') editingTicker = null;
+                }}
+              />
+              <button
+                type="button"
+                class="btn-ghost w-10 h-10 inline-flex items-center justify-center text-[var(--accent)]"
+                aria-label="Save price"
+                onclick={() => commitEditPrice(h)}
+              >
+                <Check class="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                class="btn-ghost w-10 h-10 inline-flex items-center justify-center"
+                aria-label="Cancel price edit"
+                onclick={() => (editingTicker = null)}
+              >
+                <X class="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        {:else}
+          <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] tabular">
+            <div class="min-w-0 truncate">
+              {h.shares > 1e-9 ? h.shares.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '0'} sh
+              · Avg {h.avgCost !== null ? formatMoney(h.avgCost, currency) : '—'}
+              ·
+              {#if h.open && onUpdatePrice}
+                <button
+                  type="button"
+                  class="underline decoration-[var(--border-strong)] underline-offset-2 text-[var(--text)]"
+                  onclick={() => startEditPrice(h)}
+                >
+                  Mark {h.price !== null ? formatMoney(h.price, currency) : '—'}
+                </button>
+              {:else}
+                Mark {h.price !== null ? formatMoney(h.price, currency) : '—'}
+              {/if}
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <span class="font-medium text-[var(--text)]">{fmtPct(h.weight)}</span>
+              {#if h.open && onUpdatePrice}
+                <button
+                  type="button"
+                  class="btn-ghost w-10 h-10 -my-2 -mr-2 inline-flex items-center justify-center text-[var(--text-faint)]"
+                  aria-label={`Update price for ${h.ticker}`}
+                  onclick={() => startEditPrice(h)}
+                >
+                  <Pencil class="w-3.5 h-3.5" />
+                </button>
+              {/if}
+            </div>
+          </div>
+        {/if}
+      </div>
+    {:else}
+      <div class="py-8 text-center text-xs text-[var(--text-muted)]">
+        No holdings match your filter.
+      </div>
+    {/each}
+  </div>
+
+  <!-- Desktop sortable table -->
+  <div class="hidden md:block overflow-x-auto">
     <table class="w-full border-collapse text-xs">
       <thead>
         <tr class="bg-[var(--bg-subtle)]/70 hairline-b text-[11px] text-[var(--text-muted)]">
@@ -247,6 +391,7 @@
                 <div class="inline-flex items-center gap-1">
                   <input
                     type="number"
+                    inputmode="decimal"
                     step="0.01"
                     bind:value={editPriceVal}
                     class="input-clean py-0.5 px-1.5 text-xs w-20 text-right tabular"

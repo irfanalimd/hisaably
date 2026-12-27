@@ -183,7 +183,7 @@
     {/if}
   </div>
 
-  <div class="relative w-full select-none touch-none" bind:clientWidth={containerWidth}>
+  <div class="relative w-full select-none touch-pan-y" bind:clientWidth={containerWidth}>
     <svg
       bind:this={svgEl}
       viewBox={`0 0 ${width} ${height}`}
