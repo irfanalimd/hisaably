@@ -12,15 +12,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/irfanalimd/hisably/internal/api"
-	"github.com/irfanalimd/hisably/internal/auth"
-	"github.com/irfanalimd/hisably/internal/config"
-	"github.com/irfanalimd/hisably/internal/db"
-	"github.com/irfanalimd/hisably/internal/gitsync"
-	"github.com/irfanalimd/hisably/internal/market"
-	"github.com/irfanalimd/hisably/internal/ocr"
-	"github.com/irfanalimd/hisably/internal/vault"
-	"github.com/irfanalimd/hisably/internal/web"
+	"github.com/irfanalimd/hisaably/internal/api"
+	"github.com/irfanalimd/hisaably/internal/auth"
+	"github.com/irfanalimd/hisaably/internal/config"
+	"github.com/irfanalimd/hisaably/internal/db"
+	"github.com/irfanalimd/hisaably/internal/gitsync"
+	"github.com/irfanalimd/hisaably/internal/market"
+	"github.com/irfanalimd/hisaably/internal/ocr"
+	"github.com/irfanalimd/hisaably/internal/vault"
+	"github.com/irfanalimd/hisaably/internal/web"
 )
 
 func main() {
@@ -34,12 +34,12 @@ func main() {
 
 	pool, err := db.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
-		log.Fatalf("[hisably] database connection failed: %v", err)
+		log.Fatalf("[hisaably] database connection failed: %v", err)
 	}
 	defer pool.Close()
 
 	if err := db.Migrate(ctx, pool); err != nil {
-		log.Fatalf("[hisably] database migration failed: %v", err)
+		log.Fatalf("[hisaably] database migration failed: %v", err)
 	}
 
 	authSvc := auth.NewService(pool, cfg.SessionSecret)
@@ -51,10 +51,10 @@ func main() {
 	// Bootstrap private GitHub encrypted data repository (auto-creates if missing when token is set)
 	syncStatus := gitSyncSvc.Bootstrap(ctx)
 	if syncStatus.Configured {
-		log.Printf("[hisably] encrypted vault sync active -> %s (private=%v, autoCreated=%v, nightly=%s)",
+		log.Printf("[hisaably] encrypted vault sync active -> %s (private=%v, autoCreated=%v, nightly=%s)",
 			syncStatus.Repo, syncStatus.IsPrivate, syncStatus.AutoCreated, syncStatus.NightlySchedule)
 	} else {
-		log.Printf("[hisably] encrypted GitHub vault sync not yet configured (configure via GITHUB_SYNC_TOKEN or Admin Settings)")
+		log.Printf("[hisaably] encrypted GitHub vault sync not yet configured (configure via GITHUB_SYNC_TOKEN or Admin Settings)")
 	}
 
 	schedulerCtx, cancelScheduler := context.WithCancel(ctx)
@@ -62,7 +62,7 @@ func main() {
 	gitSyncSvc.StartNightlyScheduler(schedulerCtx)
 
 	ocrCaps := ocrSvc.Capabilities()
-	log.Printf("[hisably] server fallback extractors: pdf=%v image=%v", ocrCaps.PDF, ocrCaps.Image)
+	log.Printf("[hisaably] server fallback extractors: pdf=%v image=%v", ocrCaps.PDF, ocrCaps.Image)
 
 	srv := api.NewServer(cfg, authSvc, vaultSvc, gitSyncSvc, ocrSvc, marketSvc, web.Handler())
 	httpServer := &http.Server{
@@ -75,9 +75,9 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("[hisably] listening on http://0.0.0.0:%s", cfg.Port)
+		log.Printf("[hisaably] listening on http://0.0.0.0:%s", cfg.Port)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("[hisably] server error: %v", err)
+			log.Fatalf("[hisaably] server error: %v", err)
 		}
 	}()
 
@@ -87,7 +87,7 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	log.Println("[hisably] shutting down gracefully...")
+	log.Println("[hisaably] shutting down gracefully...")
 	_ = httpServer.Shutdown(shutdownCtx)
 }
 

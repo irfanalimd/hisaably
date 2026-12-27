@@ -1,8 +1,8 @@
-# AGENTS.md — Repository Guardrails & Engineering Guide for Hisably
+# AGENTS.md — Repository Guardrails & Engineering Guide for Hisaably
 
-This file defines mandatory rules for all contributors and AI coding agents working on **Hisably**.
+This file defines mandatory rules for all contributors and AI coding agents working on **Hisaably**.
 
-Hisably is a lightweight, zero-knowledge end-to-end encrypted (E2EE) personal finance hub built with **Go 1.24 + PostgreSQL** (backend) and **Svelte 5 + TypeScript + Tailwind CSS** (frontend), supporting multi-country personal finance workflows (starting with **US** and **India**).
+Hisaably is a lightweight, zero-knowledge end-to-end encrypted (E2EE) personal finance hub built with **Go 1.24 + PostgreSQL** (backend) and **Svelte 5 + TypeScript + Tailwind CSS** (frontend), supporting multi-country personal finance workflows (starting with **US** and **India**).
 
 ---
 
@@ -102,7 +102,7 @@ go test -count=1 ./...
 
 ## 4. Zero-Knowledge Privacy, Security & UI Standards
 
-- **Public Repo Privacy**: `irfanalimd/hisably` is **public**. NEVER commit real bank statements, PDFs, CSV exports, personal transaction history, portfolio holdings, `.env`, or API/GitHub tokens. All tests must use synthetic fixture data.
+- **Public Repo Privacy**: `irfanalimd/hisaably` is **public**. NEVER commit real bank statements, PDFs, CSV exports, personal transaction history, portfolio holdings, `.env`, or API/GitHub tokens. All tests must use synthetic fixture data.
 - **Zero-Knowledge E2EE**: All vault data (transactions, accounts, holdings, balances, rules) is encrypted client-side with AES-256-GCM before leaving the browser. Never send plaintext financial records to the Go backend.
 - **UI & Design Restraint**:
   - Use existing design tokens (`--bg`, `--bg-elevated`, `--bg-subtle`, `--text`, `--text-muted`, `--accent`, `--danger`, `--border`, `.surface`, `.surface-subtle`, `.tabular`).

@@ -18,7 +18,7 @@
       <div class="w-6 h-6 rounded-lg bg-[var(--text)] text-[var(--bg)] flex items-center justify-center font-bold text-xs animate-pulse">
         H
       </div>
-      <span>Loading Hisably...</span>
+      <span>Loading Hisaably...</span>
     </div>
   </div>
 {:else if !vaultStore.unlocked}

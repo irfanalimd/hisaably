@@ -18,7 +18,7 @@
     TrendingUp,
   } from 'lucide-svelte';
   import { onMount } from 'svelte';
-  import { MODULE_REGISTRY, type HisablyModuleMeta } from '../lib/modules/registry';
+  import { MODULE_REGISTRY, type HisaablyModuleMeta } from '../lib/modules/registry';
   import { vaultStore } from '../lib/vault/store.svelte';
   import AskDrawer from './AskDrawer.svelte';
   import NotificationBell from './NotificationBell.svelte';
@@ -183,7 +183,7 @@
     }
   }
 
-  function isActive(m: HisablyModuleMeta) {
+  function isActive(m: HisaablyModuleMeta) {
     return vaultStore.activeModule === m.id;
   }
 </script>
@@ -193,7 +193,7 @@
   <aside class="hidden md:flex md:w-[232px] md:shrink-0 md:flex-col hairline-r sticky top-0 h-dvh px-3.5 py-5 justify-between">
     <div class="space-y-6">
       <div class="flex items-center justify-between px-2">
-        <span class="font-semibold tracking-tight text-[16px]">Hisably</span>
+        <span class="font-semibold tracking-tight text-[16px]">Hisaably</span>
 
         <button
           type="button"
@@ -300,7 +300,7 @@
 
   <!-- Mobile iOS Sticky Top Header -->
   <header class="md:hidden sticky top-0 z-30 backdrop-blur-md bg-[var(--bg)]/85 hairline-b px-4 py-2.5 flex items-center justify-between">
-    <span class="font-semibold text-[15px] tracking-tight">Hisably</span>
+    <span class="font-semibold text-[15px] tracking-tight">Hisaably</span>
 
     <div class="flex items-center gap-1.5">
       <NotificationBell compact />
@@ -308,7 +308,7 @@
         type="button"
         class="btn-ghost p-1.5"
         onclick={() => (askOpen = true)}
-        aria-label="Ask Hisably"
+        aria-label="Ask Hisaably"
       >
         <Search class="w-4 h-4" />
       </button>
@@ -361,7 +361,7 @@
           </button>
         </div>
         <p class="text-xs text-[var(--text-muted)]">
-          Because Hisably is strictly end-to-end encrypted, even the server admin cannot reset your password without this key. Store it in Apple Passwords / 1Password.
+          Because Hisaably is strictly end-to-end encrypted, even the server admin cannot reset your password without this key. Store it in Apple Passwords / 1Password.
         </p>
         <div class="flex flex-wrap items-center gap-2">
           <code class="px-3 py-2 rounded-xl bg-[var(--bg)] border border-[var(--border)] font-mono text-xs sm:text-sm font-semibold tracking-wider select-all">

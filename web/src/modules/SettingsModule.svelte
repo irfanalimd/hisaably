@@ -84,7 +84,7 @@
 
   // Private GitHub Data Repo setup form
   let ghToken = $state('');
-  let ghRepo = $state(vaultStore.gitSync.repo || 'hisably-data');
+  let ghRepo = $state(vaultStore.gitSync.repo || 'hisaably-data');
   let ghBusy = $state(false);
   let ghMessage = $state('');
   let ghError = $state('');
@@ -158,7 +158,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `hisably-vault-${new Date().toISOString().slice(0, 10)}.enc.json`;
+      a.download = `hisaably-vault-${new Date().toISOString().slice(0, 10)}.enc.json`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -720,7 +720,7 @@
           <input
             type="text"
             class="input-clean sm:col-span-4 font-mono text-xs"
-            placeholder="hisably-data or owner/hisably-data"
+            placeholder="hisaably-data or owner/hisaably-data"
             bind:value={ghRepo}
             required
           />

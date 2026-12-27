@@ -1,4 +1,4 @@
-export interface HisablyModuleMeta {
+export interface HisaablyModuleMeta {
   id: string;
   label: string;
   shortLabel: string;
@@ -14,7 +14,7 @@ export interface HisablyModuleMeta {
  * and mapping its Svelte component in Shell.svelte — core auth, E2EE vault,
  * and sync require zero changes.
  */
-export const MODULE_REGISTRY: HisablyModuleMeta[] = [
+export const MODULE_REGISTRY: HisaablyModuleMeta[] = [
   {
     id: 'overview',
     label: 'Overview',

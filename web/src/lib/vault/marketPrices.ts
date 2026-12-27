@@ -7,7 +7,7 @@ import type {
 } from '../types';
 import { convertCurrency } from './analytics';
 
-const MARKET_CACHE_STORAGE_KEY = 'hisably_market_cache_v1';
+const MARKET_CACHE_STORAGE_KEY = 'hisaably_market_cache_v1';
 const VALID_TICKER_RE = /^[A-Z0-9][A-Z0-9.\-^=]{0,19}$/;
 
 const KNOWN_CRYPTO_TICKERS = new Set([

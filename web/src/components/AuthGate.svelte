@@ -76,7 +76,7 @@
 
 <div class="min-h-dvh flex flex-col justify-between px-5 py-8 sm:py-12">
   <header class="max-w-md w-full mx-auto flex items-center justify-between">
-    <span class="font-semibold tracking-tight text-[16px]">Hisably</span>
+    <span class="font-semibold tracking-tight text-[16px]">Hisaably</span>
     <span class="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] px-2.5 py-1 rounded-full surface-subtle">
       <ShieldCheck class="w-3.5 h-3.5 text-[var(--accent)]" />
       Zero-Knowledge E2EE
@@ -148,12 +148,12 @@
           <span class="inline-block text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)] mb-2">
             First-Run Admin Setup
           </span>
-          <h1 class="text-3xl font-semibold tracking-tight">Initialize Hisably</h1>
+          <h1 class="text-3xl font-semibold tracking-tight">Initialize Hisaably</h1>
           <p class="text-sm text-[var(--text-muted)] mt-1.5">
             Create the first admin account. Future users will require an invite code you generate.
           </p>
         {:else if mode === 'login'}
-          <h1 class="text-3xl font-semibold tracking-tight">Sign in to Hisably</h1>
+          <h1 class="text-3xl font-semibold tracking-tight">Sign in to Hisaably</h1>
           <p class="text-sm text-[var(--text-muted)] mt-1.5">
             Your password decrypts your financial vault locally—the server never sees your plaintext.
           </p>

@@ -75,7 +75,7 @@ func (s *Service) Extract(ctx context.Context, filename string, data []byte) (*E
 }
 
 func (s *Service) extractPDF(ctx context.Context, data []byte) (*ExtractResult, error) {
-	tmp, err := os.CreateTemp("", "hisably-pdf-*.pdf")
+	tmp, err := os.CreateTemp("", "hisaably-pdf-*.pdf")
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func (s *Service) extractPDF(ctx context.Context, data []byte) (*ExtractResult, 
 }
 
 func (s *Service) extractImage(ctx context.Context, ext string, data []byte) (*ExtractResult, error) {
-	tmp, err := os.CreateTemp("", "hisably-img-*"+ext)
+	tmp, err := os.CreateTemp("", "hisaably-img-*"+ext)
 	if err != nil {
 		return nil, err
 	}

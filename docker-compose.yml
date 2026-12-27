@@ -3,9 +3,9 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-hisably}
+      POSTGRES_USER: ${POSTGRES_USER:-hisaably}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
-      POSTGRES_DB: ${POSTGRES_DB:-hisably}
+      POSTGRES_DB: ${POSTGRES_DB:-hisaably}
     command:
       - "postgres"
       - "-c"
@@ -17,14 +17,14 @@ services:
       - "-c"
       - "max_connections=30"
     volumes:
-      - hisably_pgdata:/var/lib/postgresql/data
+      - hisaably_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hisably} -d ${POSTGRES_DB:-hisably}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hisaably} -d ${POSTGRES_DB:-hisaably}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
-  hisably:
+  hisaably:
     build: .
     restart: unless-stopped
     depends_on:
@@ -34,13 +34,13 @@ services:
       - "${PORT:-9480}:8080"
     environment:
       PORT: "8080"
-      DATABASE_URL: "postgres://${POSTGRES_USER:-hisably}:${POSTGRES_PASSWORD:-change_me_strong_password}@postgres:5432/${POSTGRES_DB:-hisably}?sslmode=disable"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-hisaably}:${POSTGRES_PASSWORD:-change_me_strong_password}@postgres:5432/${POSTGRES_DB:-hisaably}?sslmode=disable"
       SESSION_SECRET: "${SESSION_SECRET:-}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       GITHUB_SYNC_TOKEN: "${GITHUB_SYNC_TOKEN:-}"
-      GITHUB_DATA_REPO: "${GITHUB_DATA_REPO:-hisably-data}"
+      GITHUB_DATA_REPO: "${GITHUB_DATA_REPO:-hisaably-data}"
       GITHUB_DATA_REPO_BRANCH: "${GITHUB_DATA_REPO_BRANCH:-main}"
       SERVER_OCR_ENABLED: "${SERVER_OCR_ENABLED:-true}"
 
 volumes:
-  hisably_pgdata:
+  hisaably_pgdata:

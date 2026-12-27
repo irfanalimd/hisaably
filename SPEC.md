@@ -1,14 +1,14 @@
-# Hisably — Living Product & Architecture Specification
+# Hisaably — Living Product & Architecture Specification
 
 > **Status:** Active (Living Document)  
-> **Repository:** [`irfanalimd/hisably`](https://github.com/irfanalimd/hisably) (Open Source)  
-> **Encrypted Vault Sync Repo:** Private per-deployment GitHub repository (default: `<owner>/hisably-data`)
+> **Repository:** [`irfanalimd/hisaably`](https://github.com/irfanalimd/hisaably) (Open Source)  
+> **Encrypted Vault Sync Repo:** Private per-deployment GitHub repository (default: `<owner>/hisaably-data`)
 
 ---
 
 ## 1. Vision & Product Principles
 
-**Hisably** is a fast, lightweight, modular personal finance hub usable seamlessly across desktop browsers and iOS devices (installable PWA).
+**Hisaably** is a fast, lightweight, modular personal finance hub usable seamlessly across desktop browsers and iOS devices (installable PWA).
 
 - **Design Bar:** Launch-grade restraint, typography, and motion inspired by Apple and Robinhood. High information density without clutter, strict tabular numerals (`tabular-nums`), crisp hairline borders, instant scannability, and zero "AI-slop" bloat.
 - **Modular by Construction:** Core infrastructure (auth, end-to-end encryption, encrypted sync, navigation shell, ingestion studio, module registry) is cleanly separated from domain modules so new capabilities (financial or non-financial) plug in cleanly without rewriting core.
@@ -36,7 +36,7 @@
 ## 3. Security, Auth & Zero-Knowledge E2EE
 
 1. **Invite-Only Access:**
-   - First-run setup creates the admin account (or via `HISABLY_ADMIN_BOOTSTRAP_TOKEN` / first-user setup).
+   - First-run setup creates the admin account (or via `HISAABLY_ADMIN_BOOTSTRAP_TOKEN` / first-user setup).
    - No open signup. Admins generate single-use or limited-use invite codes (`HSB-XXXX-XXXX`) from the Admin panel or CLI.
 2. **Zero-Knowledge Key Hierarchy:**
    - At registration, the client generates a random 256-bit **Data Encryption Key (DEK)** and a random **Salt**.
@@ -48,13 +48,13 @@
 3. **Encrypted Storage & Private GitHub Data Repo:**
    - PostgreSQL stores only `ciphertext`, `iv`, `version`, and opaque metadata—never plaintext amounts, merchants, holdings, or notes.
    - Whenever a user's encrypted vault updates, the backend asynchronously commits `vaults/<user_id>.enc.json` to the deployment's **private GitHub data repository**.
-   - **Auto-Bootstrap:** On startup or from Admin Settings, if a GitHub token (`GITHUB_SYNC_TOKEN`) is configured and the target private data repo does not exist yet, Hisably automatically creates the private repository via GitHub API and initializes it. If no token is configured, the Admin UI guides the host to connect or create one.
+   - **Auto-Bootstrap:** On startup or from Admin Settings, if a GitHub token (`GITHUB_SYNC_TOKEN`) is configured and the target private data repo does not exist yet, Hisaably automatically creates the private repository via GitHub API and initializes it. If no token is configured, the Admin UI guides the host to connect or create one.
 
 ---
 
 ## 4. Modular Architecture
 
-Hisably exposes a typed `HisablyModule` registry on the frontend (`src/lib/modules/registry.ts`) paired with namespaced encrypted collections inside each user's vault:
+Hisaably exposes a typed `HisaablyModule` registry on the frontend (`src/lib/modules/registry.ts`) paired with namespaced encrypted collections inside each user's vault:
 
 - **Core Shell:** Auth, Unlock/Lock Vault, Recovery Key Manager, Encrypted Sync Engine (IndexedDB cache + optimistic versioned sync), Currency & Window Controls, Command/Import Studio, Theme Engine (Light/Dark), Admin Invite & Repo Sync Panel.
 - **Module 1 — `overview` (Pulse):** Instant executive dashboard with interactive scrubbable spend curve, rolling/cycle/YTD toggle, non-overlapping primary bucket allocation bar with expandable subcategory drill-down, planned-vs-actual pacing, net worth snapshot, and recent activity.
@@ -63,7 +63,7 @@ Hisably exposes a typed `HisablyModule` registry on the frontend (`src/lib/modul
 - **Module 4 — `investments` (Portfolio):** Holdings table & asset allocation (Equities, Mutual Funds, ETFs, Bonds, Crypto, Cash), cost basis vs. market value, unrealized P&L, and **zero-config investment PDF auto-parsing** (CAS/CAMS/KFintech, Zerodha, Groww, Robinhood, Fidelity, Schwab, Vanguard, and generic brokerage statements).
 - **Module 5 — `net-worth` (Wealth):** Assets (investments, bank accounts, cash, property) minus liabilities (credit cards, loans), interactive net worth trendline, INR/USD currency consolidation, and historical snapshots.
 - **Module 6 — `ingest` (Smart Import Studio):** Drag-and-drop, file picker, iOS photo upload, or `Cmd+V` clipboard screenshot paste.
-- **Core Tool — `Ask Hisably (Cmd+K)`:** Plain-English ledger query bar (inspired by Treasury.sh) that answers spending, category/subcategory, subscription, and period-comparison questions 100% locally first, with optional BYO OpenAI enhancement.
+- **Core Tool — `Ask Hisaably (Cmd+K)`:** Plain-English ledger query bar (inspired by Treasury.sh) that answers spending, category/subcategory, subscription, and period-comparison questions 100% locally first, with optional BYO OpenAI enhancement.
 
 ### Chart & Accounting Invariant (Non-Overlapping)
 - Keep charts minimal and high-signal (spend curve, primary allocation bar with subcategory drill-down, net worth curve).
@@ -133,10 +133,10 @@ Hisably exposes a typed `HisablyModule` registry on the frontend (`src/lib/modul
 - [x] **Design System Polish, Keyboard Mastery & Account/Loan Tools (PR #20):** Refined Light/Dark surface elevation, crisp `:focus-visible` rings, smooth `160ms` modal/drawer transitions, instant Light ↔ Dark toggle in sidebar & mobile header, global keyboard shortcuts (`⌘K`, `N`, `I`, `1`–`6`, `?`, `Esc`) + `ShortcutsModal`, `AccountEditModal` with account editing, archiving, deletion & transaction-preserving account merging, Wealth Composition Bar, pure `calculateLoanAmortization` Loan/Car EMI payoff tracker, and 0-warning Svelte 5 runes compliance
 
 ### Implemented (v0.4 Ecosystem Craft, Triage, Reconciliation & Production Hardening — PR #21–#24)
-- [x] **Ecosystem UX Craft Polish (PR #21):** QuickAdd connected directly to first-class Accounts, `Ask Hisably (⌘K)` institution & account ecosystem quick-chips, brokerage deposit classification, and interactive chart guides
+- [x] **Ecosystem UX Craft Polish (PR #21):** QuickAdd connected directly to first-class Accounts, `Ask Hisaably (⌘K)` institution & account ecosystem quick-chips, brokerage deposit classification, and interactive chart guides
 - [x] **Monthly Cashflow Table, Rapid Triage Queue, Duplicate Guard & Pro Ledger (PR #22):** Month-by-month Income/Expense/Invested/Net cashflow table, rapid uncategorized transaction triage queue, automatic duplicate guard detection, and pro ledger multi-facet filters
 - [x] **Batch Import Reconciliation & Hardened Chase/BofA CSVs (PR #23):** Multi-file batch import reconciliation summary, paginated review studio for large imports, and hardened Chase & Bank of America CSV statement parsers
-- [x] **Go Backend Gzip Compression, Active Device Sessions & VPS Hardening (PR #24):** Zero-dependency stdlib `compress/gzip` HTTP middleware cutting SPA JS & encrypted vault payloads by ~70% over cellular connections, authenticated Active Device & Session Manager (`GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{id}`) with friendly device parsing & 1-click remote revoke in Settings, Go `httptest` API/middleware security test suite, and hardened `systemd` (`MemoryMax=512M`) + Caddy automatic-HTTPS reverse proxy templates (`deploy/hisably.service`, `deploy/Caddyfile.example`)
+- [x] **Go Backend Gzip Compression, Active Device Sessions & VPS Hardening (PR #24):** Zero-dependency stdlib `compress/gzip` HTTP middleware cutting SPA JS & encrypted vault payloads by ~70% over cellular connections, authenticated Active Device & Session Manager (`GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{id}`) with friendly device parsing & 1-click remote revoke in Settings, Go `httptest` API/middleware security test suite, and hardened `systemd` (`MemoryMax=512M`) + Caddy automatic-HTTPS reverse proxy templates (`deploy/hisaably.service`, `deploy/Caddyfile.example`)
 - [x] **Forensic Auto-Deduplication, Chase Income Healing & Investments Reconciliation (PR #25):** Deterministic multiset auto-deduplicator (`dedup.ts`) running automatically on vault load & multi-file batch import (collapses merchant-drifted & ±1–2d post-date duplicates while strictly preserving split legs, opposite-direction refunds, and intentional `#2` same-statement occurrences), plain Chase Payroll / Interest healing + resilient `*start*` & omitted-first-year Chase PDF parsing, removal of generic bank-prefix auto-rule poisoning (`pmnt sent`) and overbroad `robinhood` investment rules, net brokerage contribution math, and exact Expenses/Overview/Net Worth reconciliation
 
 ### Planned / Future Modules

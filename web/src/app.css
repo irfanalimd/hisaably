@@ -64,7 +64,7 @@
   }
 }
 
-@keyframes hisably-fade-in {
+@keyframes hisaably-fade-in {
   from {
     opacity: 0;
   }
@@ -73,7 +73,7 @@
   }
 }
 
-@keyframes hisably-modal-in {
+@keyframes hisaably-modal-in {
   from {
     opacity: 0;
     transform: translateY(8px) scale(0.985);
@@ -84,7 +84,7 @@
   }
 }
 
-@keyframes hisably-drawer-in {
+@keyframes hisaably-drawer-in {
   from {
     opacity: 0;
     transform: translateX(18px);
@@ -125,17 +125,17 @@
   }
 
   .animate-backdrop {
-    animation: hisably-fade-in 160ms ease-out both;
+    animation: hisaably-fade-in 160ms ease-out both;
   }
 
   .animate-modal {
     box-shadow: var(--shadow-modal);
-    animation: hisably-modal-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: hisaably-modal-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .animate-drawer {
     box-shadow: var(--shadow-modal);
-    animation: hisably-drawer-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: hisaably-drawer-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .input-clean {

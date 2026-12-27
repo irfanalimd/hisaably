@@ -79,7 +79,7 @@
     onHover?.(null, null);
   }
 
-  const gradId = `hisably-grad-${Math.random().toString(36).slice(2, 8)}`;
+  const gradId = `hisaably-grad-${Math.random().toString(36).slice(2, 8)}`;
   const hoveredPoint = $derived(
     hoverIdx !== null ? (geometry.coords[hoverIdx] ?? null) : null,
   );

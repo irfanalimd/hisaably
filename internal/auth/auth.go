@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	SessionCookieName = "hisably_session"
+	SessionCookieName = "hisaably_session"
 	SessionTTL        = 30 * 24 * time.Hour
 	RecoveryTokenTTL  = 15 * time.Minute
 )

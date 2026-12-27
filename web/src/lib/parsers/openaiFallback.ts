@@ -27,7 +27,7 @@ export async function parseWithOpenAI(opts: {
   holdings: ParsedHoldingDraft[];
 }> {
   const bucketList = opts.buckets.map((b) => `${b.id} (${b.name})`).join(', ');
-  const systemPrompt = `You are a precision personal finance parser for Hisably.
+  const systemPrompt = `You are a precision personal finance parser for Hisaably.
 Extract either bank/payment transactions OR investment portfolio holdings from the user's input.
 Return strict JSON ONLY with this exact schema:
 {

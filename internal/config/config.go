@@ -28,7 +28,7 @@ func Load() Config {
 
 	dbURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	if dbURL == "" {
-		dbURL = "postgres://hisably:hisably@localhost:5432/hisably?sslmode=disable"
+		dbURL = "postgres://hisaably:hisaably@localhost:5432/hisaably?sslmode=disable"
 	}
 
 	secret := strings.TrimSpace(os.Getenv("SESSION_SECRET"))
@@ -45,7 +45,7 @@ func Load() Config {
 
 	dataRepo := strings.TrimSpace(os.Getenv("GITHUB_DATA_REPO"))
 	if dataRepo == "" {
-		dataRepo = "hisably-data"
+		dataRepo = "hisaably-data"
 	}
 
 	cookieSecure := parseBoolEnv("COOKIE_SECURE", false)
