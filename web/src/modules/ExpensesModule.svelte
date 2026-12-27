@@ -349,7 +349,7 @@
         {/if}
         {periodLabel} · {filteredRows.length} {filteredRows.length === 1 ? 'entry' : 'entries'}
         {#if secondaryCount > 0}
-          <span class="text-[var(--accent)]">· includes {secondaryCount} cross-tagged</span>
+          <span class="text-[var(--accent)]">· +{secondaryCount} tagged</span>
         {/if}
       </div>
       <h1
@@ -415,7 +415,7 @@
       <input
         type="search"
         class="input-clean w-full pl-10 text-sm"
-        placeholder="Search merchant, category, subcategory, UPI app, or bank..."
+        placeholder="Search merchants, categories, or banks..."
         bind:value={query}
       />
     </div>
@@ -432,7 +432,7 @@
             value={periodPickerValue}
             onchange={(e) => handlePeriodChange(e.currentTarget.value)}
           >
-            <option value="window">Active Window ({range.label.split(' ')[0]})</option>
+            <option value="window">{range.label.split(' ')[0]} window</option>
             <option value="all">All Time</option>
             {#if availableMonths.length > 0}
               <optgroup label="By Month">
@@ -585,14 +585,14 @@
     <div class="surface-subtle rounded-2xl p-10 text-center">
       <p class="text-sm font-medium">No matching transactions</p>
       <p class="text-xs text-[var(--text-muted)] mt-1">
-        Adjust your filters or drop a bank PDF / payment screenshot in Import Studio.
+        Try different filters or import a statement.
       </p>
     </div>
   {:else}
     <div class="surface rounded-2xl overflow-hidden">
       <!-- Slim Selection Header -->
       <div class="px-4 py-2 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-        <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+        <label class="inline-flex items-center gap-2 cursor-pointer select-none" title="Shift+Click to select a range">
           <input
             type="checkbox"
             checked={selectedIds.length > 0 && selectedIds.length === filteredRows.length}
@@ -602,10 +602,9 @@
           <span>
             {selectedIds.length > 0
               ? `${selectedIds.length} selected`
-              : 'Select (Shift+Click for range)'}
+              : 'Select all'}
           </span>
         </label>
-        <span class="hidden sm:inline">Click any row to edit or split · Click category pill for 1-click move</span>
       </div>
 
       <div class="divide-y divide-[var(--border)]">
@@ -757,7 +756,7 @@
   <div class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 w-full max-w-md">
     <div class="surface rounded-2xl px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-xs">
       <span class="min-w-0 truncate">
-        Moved to <strong>{merchantPrompt.bucketLabel}</strong> · Apply to {merchantPrompt.otherMatches} other "{merchantPrompt.merchant}"?
+        Apply <strong>{merchantPrompt.bucketLabel}</strong> to {merchantPrompt.otherMatches} other "{merchantPrompt.merchant}"?
       </span>
       <div class="flex items-center gap-1.5 shrink-0">
         <button type="button" class="btn-accent px-3 py-1.5 text-xs" onclick={applyMerchantMove}>
@@ -781,8 +780,8 @@
   subtitle={pickerMode === 'single' && activeTx
     ? `${formatMoney(activeTx.amount, activeTx.currency)} · ${activeTx.date}`
     : pickerMode === 'bulk-cross'
-      ? 'Adds a secondary bucket without affecting chart totals'
-      : 'Assigns primary category or subcategory'}
+      ? 'Secondary tag (excluded from totals)'
+      : 'Primary category'}
   primaryBucketId={pickerMode === 'single' ? activeTx?.bucketId ?? '' : ''}
   extraBucketIds={pickerMode === 'single' ? activeTx?.extraBucketIds ?? [] : []}
   allowCrossTags={pickerMode === 'single'}

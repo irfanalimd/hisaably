@@ -559,7 +559,7 @@
     {#if showWindowTuner}
       <div class="mt-3 p-3.5 rounded-xl surface-subtle grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
         <label class="flex items-center justify-between gap-3">
-          <span class="text-[var(--text-muted)]">Custom rolling window (days)</span>
+          <span class="text-[var(--text-muted)]">Rolling window (days)</span>
           <input
             type="number"
             min="2"
@@ -573,7 +573,7 @@
           />
         </label>
         <label class="flex items-center justify-between gap-3">
-          <span class="text-[var(--text-muted)]">Monthly billing cycle start day</span>
+          <span class="text-[var(--text-muted)]">Billing cycle day</span>
           <input
             type="number"
             min="1"
@@ -589,11 +589,11 @@
       </div>
     {/if}
 
-    <!-- Monarch-Grade Income Flow Ribbon + Smart Actionable Insights -->
+    <!-- Income Flow Ribbon -->
     {#if incomeFlowSegments.length > 1}
       <div class="mt-4 surface rounded-2xl px-4 py-3 space-y-2">
         <div class="flex items-center justify-between text-[11px]">
-          <span class="font-semibold tracking-tight">Where Your Income Went</span>
+          <span class="font-semibold tracking-tight">Income Flow</span>
           <span class="text-[var(--text-faint)] tabular">{formatMoney(cashflow.earned, currency)} earned</span>
         </div>
         <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
@@ -622,12 +622,7 @@
   {#if ecosystem.length > 1 && vaultStore.selectedAccountId === 'all'}
     <section class="space-y-2.5">
       <div class="flex items-center justify-between">
-        <div>
-          <h2 class="text-xs font-semibold tracking-tight">Financial Ecosystem</h2>
-          <p class="text-[11px] text-[var(--text-faint)]">
-            Transfers between these institutions are neutral · click any institution to inspect
-          </p>
-        </div>
+        <h2 class="text-xs font-semibold tracking-tight">Ecosystem</h2>
         <button
           type="button"
           class="text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -641,7 +636,7 @@
         {#each ecosystem as inst (inst.id)}
           <button
             type="button"
-            class="surface rounded-2xl p-3.5 text-left hover:border-[var(--text)] transition-colors space-y-2"
+            class="surface rounded-2xl p-3.5 text-left hover:border-[var(--text)] transition-colors space-y-3"
             onclick={() => {
               if (inst.accounts.length === 0 && inst.investmentsValue > 0) {
                 vaultStore.activeModule = 'investments';
@@ -666,11 +661,7 @@
               </span>
             </div>
 
-            <div class="text-[11px] text-[var(--text-faint)] leading-snug line-clamp-2">
-              {inst.roleSummary}
-            </div>
-
-            <div class="pt-1.5 hairline-t flex items-center justify-between text-xs tabular">
+            <div class="pt-2 hairline-t flex items-center justify-between text-xs tabular">
               <div>
                 {#if inst.accounts.length === 0 && inst.investmentsValue > 0}
                   <div class="text-[10px] text-[var(--text-faint)]">Portfolio</div>
@@ -725,7 +716,7 @@
             <div class="min-w-0">
               <div class="flex items-center gap-2">
                 <span class="w-2 h-2 rounded-full bg-[#6366F1] shrink-0"></span>
-                <span class="font-medium">Fixed & Recurring</span>
+                <span class="font-medium">Fixed</span>
               </div>
               {#if structure.fixedDrivers.length > 0}
                 <div class="text-[11px] text-[var(--text-faint)] pl-4 truncate">
@@ -742,7 +733,7 @@
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <span class="w-2 h-2 rounded-full bg-[var(--text)] opacity-75 shrink-0"></span>
-              <span class="font-medium">Variable & Discretionary</span>
+              <span class="font-medium">Variable</span>
             </div>
             <div class="text-right tabular shrink-0">
               <span class="font-semibold">{formatMoney(structure.variable, currency)}</span>
@@ -757,7 +748,7 @@
         <div class="space-y-3.5">
           <div class="flex items-center justify-between gap-2">
             <h2 class="text-xs font-semibold tracking-tight">
-              {railMode === 'accounts' ? 'By Account & Card' : 'By Payment Rail'}
+              {railMode === 'accounts' ? 'By Account' : 'By Rail'}
             </h2>
             <div class="flex rounded-full surface-subtle p-0.5 text-[10px] font-medium">
               <button
@@ -836,7 +827,7 @@
 
         {#if structure.excludedTransfers > 0}
           <div class="pt-2.5 hairline-t flex items-center justify-between text-[11px] text-[var(--text-faint)] tabular">
-            <span>Excluded transfers & card payoffs</span>
+            <span>Excluded transfers</span>
             <span>{formatMoney(structure.excludedTransfers, currency)}</span>
           </div>
         {/if}
@@ -920,14 +911,14 @@
         <div class="surface-subtle rounded-2xl p-6 text-center">
           <p class="text-sm font-medium">No spending in {range.label.toLowerCase()}</p>
           <p class="text-xs text-[var(--text-muted)] mt-1">
-            Drop your checking, credit card, or UPI statements in Import Studio.
+            Import a statement to see spending breakdown.
           </p>
           <button
             type="button"
             class="btn-primary mt-4 px-4 py-2 text-xs"
             onclick={() => (vaultStore.activeModule = 'ingest')}
           >
-            Open Import Studio
+            Import
           </button>
         </div>
       {:else}
@@ -1043,9 +1034,9 @@
 
       {#if recentTxs.length === 0}
         <div class="surface-subtle rounded-2xl p-6 text-center">
-          <p class="text-sm font-medium">No matching activity yet</p>
+          <p class="text-sm font-medium">No activity yet</p>
           <p class="text-xs text-[var(--text-muted)] mt-1">
-            Import your checking & card statements or press <kbd class="px-1.5 py-0.5 rounded surface text-[11px]">Cmd/Ctrl+V</kbd> in Import Studio.
+            Add an entry or import a statement.
           </p>
         </div>
       {:else}

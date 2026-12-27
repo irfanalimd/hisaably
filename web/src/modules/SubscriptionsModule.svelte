@@ -372,7 +372,7 @@
   <!-- Header + Segmented View Toggle -->
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
-      <div class="text-xs font-medium text-[var(--text-muted)]">Recurring & Bills · Total Monthly Fixed</div>
+      <div class="text-xs font-medium text-[var(--text-muted)]">Monthly Fixed</div>
       <h1 class="text-4xl font-semibold hero-num mt-1">
         {formatMoney(burnSummary.totalMonthlyFixed, currency)}
       </h1>
@@ -412,7 +412,7 @@
         onclick={() => (showForm = !showForm)}
       >
         <Plus class="w-3.5 h-3.5" />
-        Add Recurring
+        Add
       </button>
     </div>
   </div>
@@ -428,27 +428,27 @@
         {formatMoney(burnSummary.subscriptionsMonthly, currency)}
       </div>
       <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
-        {burnSummary.subscriptionsCount} active / mo
+        {burnSummary.subscriptionsCount} active
       </div>
     </div>
 
     <div class="surface rounded-2xl p-4">
       <div class="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
         <span class="w-2 h-2 rounded-full bg-[#4F46E5]"></span>
-        Fixed Bills & EMIs
+        Bills & EMIs
       </div>
       <div class="text-xl font-semibold tabular mt-1">
         {formatMoney(burnSummary.fixedBillsMonthly, currency)}
       </div>
       <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
-        {burnSummary.fixedBillsCount} active / mo
+        {burnSummary.fixedBillsCount} active
       </div>
     </div>
 
     <div class="surface-subtle rounded-2xl p-4">
       <div class="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
         <span class="w-2 h-2 rounded-full bg-[var(--accent)]"></span>
-        Total Monthly Fixed
+        Total Monthly
       </div>
       <div class="text-xl font-semibold tabular mt-1">
         {formatMoney(burnSummary.totalMonthlyFixed, currency)}
@@ -463,7 +463,7 @@
   {#if showForm}
     <form onsubmit={addSubscription} class="surface rounded-2xl p-4 space-y-3 text-xs">
       <div class="flex items-center justify-between">
-        <span class="font-semibold">New Recurring Bill or Subscription</span>
+        <span class="font-semibold">New Recurring</span>
         <button
           type="button"
           class="btn-ghost p-1"
@@ -557,7 +557,7 @@
         </div>
 
         <div class="text-xs text-[var(--text-muted)] tabular">
-          Scheduled this month: <strong class="text-[var(--text)]">{formatMoney(monthScheduledTotal, currency)}</strong>
+          This month: <strong class="text-[var(--text)]">{formatMoney(monthScheduledTotal, currency)}</strong>
         </div>
       </div>
 
@@ -631,14 +631,14 @@
       <!-- Selected Day Detail Drawer / Strip -->
       <div class="p-4 hairline-t bg-[var(--bg-subtle)] space-y-2.5">
         <div class="flex items-center justify-between text-xs">
-          <span class="font-semibold">Bills due on {selectedDayLabel}</span>
+          <span class="font-semibold">{selectedDayLabel}</span>
           <span class="text-[11px] text-[var(--text-muted)] tabular">
             {selectedDayBills.length} {selectedDayBills.length === 1 ? 'item' : 'items'}
           </span>
         </div>
 
         {#if selectedDayBills.length === 0}
-          <p class="text-xs text-[var(--text-faint)]">No active bills scheduled for this day.</p>
+          <p class="text-xs text-[var(--text-faint)]">No bills due.</p>
         {:else}
           <div class="surface rounded-xl divide-y divide-[var(--border)]">
             {#each selectedDayBills as bill (bill.id)}
@@ -708,9 +708,9 @@
 
     {#if vaultStore.vault.subscriptions.length === 0}
       <div class="surface-subtle rounded-2xl p-10 text-center">
-        <p class="text-sm font-medium">No recurring bills or subscriptions tracked yet</p>
+        <p class="text-sm font-medium">No recurring items yet</p>
         <p class="text-xs text-[var(--text-muted)] mt-1">
-          Add recurring commitments here—or promote detected subscriptions & EMIs from your statements below.
+          Add one above or track detected items below.
         </p>
       </div>
     {:else}
@@ -864,12 +864,7 @@
   {#if detectedFromStatements.length > 0}
     <section class="space-y-2.5">
       <div class="flex items-center justify-between">
-        <div>
-          <h2 class="text-xs font-semibold tracking-tight">Detected Recurring from Statements</h2>
-          <p class="text-[11px] text-[var(--text-faint)]">
-            Subscriptions & EMIs found in your imported statements · promote in one click
-          </p>
-        </div>
+        <h2 class="text-xs font-semibold tracking-tight">Detected in Statements</h2>
         <span class="text-[11px] text-[var(--text-muted)] tabular">
           {detectedFromStatements.length} found
         </span>
