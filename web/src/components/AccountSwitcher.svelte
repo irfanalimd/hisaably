@@ -1,110 +1,306 @@
 <script lang="ts">
+  import { Building2, Check, ChevronDown, CreditCard, Layers, X } from 'lucide-svelte';
+  import type { Account } from '../lib/types';
+  import { formatMoney } from '../lib/vault/analytics';
   import { vaultStore } from '../lib/vault/store.svelte';
 
-  const accounts = $derived(vaultStore.vault.accounts.filter((a) => !a.archived));
-  const hasCards = $derived(accounts.some((a) => a.type === 'credit_card'));
-  const hasBanks = $derived(accounts.some((a) => a.type === 'checking' || a.type === 'savings'));
-
-  const INSTITUTION_BADGE: Record<string, { short: string; color: string }> = {
-    'bank of america': { short: 'BofA', color: '#E31837' },
+  const INSTITUTION_META: Record<string, { short: string; color: string }> = {
+    'bank of america': { short: 'Bank of America', color: '#E31837' },
     chase: { short: 'Chase', color: '#117ACA' },
     robinhood: { short: 'Robinhood', color: '#D97706' },
+    sbi: { short: 'SBI', color: '#2563EB' },
+    'icici bank': { short: 'ICICI Bank', color: '#EA580C' },
   };
 
-  const institutions = $derived.by(() => {
-    const seen = new Map<string, { id: string; label: string; color: string; count: number }>();
+  let open = $state(false);
+  let containerEl: HTMLDivElement | undefined = $state();
+
+  const accounts = $derived(vaultStore.vault.accounts.filter((a) => !a.archived));
+  const cardCount = $derived(accounts.filter((a) => a.type === 'credit_card').length);
+  const bankCount = $derived(
+    accounts.filter((a) => a.type === 'checking' || a.type === 'savings').length,
+  );
+
+  const groupedInstitutions = $derived.by(() => {
+    const map = new Map<
+      string,
+      { id: string; name: string; color: string; accounts: Account[] }
+    >();
     for (const acc of accounts) {
-      const name = acc.institution.trim();
-      if (!name) continue;
+      const name = acc.institution.trim() || 'Other';
       const key = name.toLowerCase();
-      const prev = seen.get(key);
+      const prev = map.get(key);
       if (prev) {
-        prev.count++;
+        prev.accounts.push(acc);
       } else {
-        const meta = INSTITUTION_BADGE[key];
-        seen.set(key, {
+        const meta = INSTITUTION_META[key];
+        map.set(key, {
           id: `inst:${name}`,
-          label: meta?.short ?? name,
+          name: meta?.short ?? name,
           color: meta?.color ?? acc.color,
-          count: 1,
+          accounts: [acc],
         });
       }
     }
-    return Array.from(seen.values());
+    const order: Record<string, number> = {
+      checking: 0,
+      savings: 1,
+      credit_card: 2,
+      loan: 3,
+      brokerage: 4,
+      wallet: 5,
+    };
+    return Array.from(map.values()).map((g) => ({
+      ...g,
+      accounts: [...g.accounts].sort((a, b) => (order[a.type] ?? 9) - (order[b.type] ?? 9)),
+    }));
+  });
+
+  const activeSelection = $derived.by(() => {
+    const sel = vaultStore.selectedAccountId;
+    if (!sel || sel === 'all') {
+      return {
+        label: 'All Accounts',
+        sublabel: `${accounts.length} connected`,
+        color: 'var(--accent)',
+        isFiltered: false,
+      };
+    }
+    if (sel === 'group:credit_card') {
+      return {
+        label: 'All Credit Cards',
+        sublabel: `${cardCount} cards`,
+        color: '#3B82F6',
+        isFiltered: true,
+      };
+    }
+    if (sel === 'group:bank') {
+      return {
+        label: 'All Bank Accounts',
+        sublabel: `${bankCount} accounts`,
+        color: '#10B981',
+        isFiltered: true,
+      };
+    }
+    if (sel.startsWith('inst:')) {
+      const instName = sel.slice(5);
+      const group = groupedInstitutions.find(
+        (g) => g.id.toLowerCase() === sel.toLowerCase(),
+      );
+      return {
+        label: group?.name ?? instName,
+        sublabel: `${group?.accounts.length ?? 1} accounts`,
+        color: group?.color ?? 'var(--text)',
+        isFiltered: true,
+      };
+    }
+    const acc = accounts.find((a) => a.id === sel);
+    if (acc) {
+      return {
+        label: acc.name,
+        sublabel: acc.type === 'credit_card' ? 'Credit Card' : acc.type,
+        color: acc.color,
+        isFiltered: true,
+      };
+    }
+    return {
+      label: 'All Accounts',
+      sublabel: `${accounts.length} connected`,
+      color: 'var(--accent)',
+      isFiltered: false,
+    };
   });
 
   function select(id: string) {
     vaultStore.selectedAccountId = id;
+    open = false;
+  }
+
+  function handleWindowClick(e: MouseEvent) {
+    if (!open || !containerEl) return;
+    if (!containerEl.contains(e.target as Node)) {
+      open = false;
+    }
+  }
+
+  function handleWindowKey(e: KeyboardEvent) {
+    if (open && e.key === 'Escape') {
+      open = false;
+    }
+  }
+
+  function formatAccountType(type: Account['type']): string {
+    if (type === 'credit_card') return 'Card';
+    if (type === 'checking') return 'Checking';
+    if (type === 'savings') return 'Savings';
+    if (type === 'loan') return 'Loan';
+    return type;
   }
 </script>
 
+<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKey} />
+
 {#if accounts.length > 0}
-  <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+  <div class="relative inline-flex items-center gap-1.5" bind:this={containerEl}>
     <button
       type="button"
-      class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition-colors {vaultStore.selectedAccountId === 'all'
-        ? 'bg-[var(--text)] text-[var(--bg)]'
-        : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
-      onclick={() => select('all')}
+      class="surface hover:border-[var(--border-strong)] rounded-full pl-3 pr-2.5 py-1.5 text-xs font-medium inline-flex items-center gap-2 transition-colors"
+      aria-haspopup="listbox"
+      aria-expanded={open}
+      onclick={() => (open = !open)}
     >
-      All Ecosystem
+      <span class="w-2 h-2 rounded-full shrink-0" style={`background:${activeSelection.color}`}></span>
+      <span class="font-semibold text-[var(--text)] truncate max-w-[200px] sm:max-w-[260px]">
+        {activeSelection.label}
+      </span>
+      <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline capitalize">
+        · {activeSelection.sublabel}
+      </span>
+      <ChevronDown
+        class="w-3.5 h-3.5 text-[var(--text-muted)] transition-transform duration-150 {open ? 'rotate-180' : ''}"
+      />
     </button>
 
-    {#if institutions.length > 1}
-      {#each institutions as inst (inst.id)}
-        <button
-          type="button"
-          class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 inline-flex items-center gap-1.5 transition-colors {vaultStore.selectedAccountId === inst.id
-            ? 'bg-[var(--text)] text-[var(--bg)]'
-            : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
-          onclick={() => select(inst.id)}
-        >
-          <span class="w-2 h-2 rounded-full shrink-0" style={`background:${inst.color}`}></span>
-          <span>{inst.label}</span>
-          {#if inst.count > 1}
-            <span class="opacity-60 text-[10px] tabular">{inst.count}</span>
+    {#if activeSelection.isFiltered}
+      <button
+        type="button"
+        class="btn-ghost p-1.5 text-[var(--text-muted)] hover:text-[var(--text)]"
+        title="Reset to All Accounts"
+        aria-label="Reset to All Accounts"
+        onclick={() => select('all')}
+      >
+        <X class="w-3.5 h-3.5" />
+      </button>
+    {/if}
+
+    {#if open}
+      <div
+        class="absolute left-0 top-full mt-2 z-40 w-[300px] sm:w-[330px] max-h-[70dvh] overflow-y-auto surface rounded-2xl shadow-xl animate-modal py-1.5"
+        role="listbox"
+        aria-label="Select bank account or credit card"
+      >
+        <!-- Top-level Portfolio Views -->
+        <div class="px-1.5 pb-1.5 hairline-b space-y-0.5">
+          <button
+            type="button"
+            class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors {vaultStore.selectedAccountId === 'all'
+              ? 'bg-[var(--bg-subtle)] font-semibold text-[var(--text)]'
+              : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text)]'}"
+            onclick={() => select('all')}
+          >
+            <span class="inline-flex items-center gap-2">
+              <Layers class="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>All Accounts</span>
+            </span>
+            <span class="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-faint)] tabular">
+              <span>{accounts.length}</span>
+              {#if vaultStore.selectedAccountId === 'all'}
+                <Check class="w-3.5 h-3.5 text-[var(--accent)]" />
+              {/if}
+            </span>
+          </button>
+
+          {#if cardCount > 0 && accounts.length > 1}
+            <button
+              type="button"
+              class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors {vaultStore.selectedAccountId === 'group:credit_card'
+                ? 'bg-[var(--bg-subtle)] font-semibold text-[var(--text)]'
+                : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text)]'}"
+              onclick={() => select('group:credit_card')}
+            >
+              <span class="inline-flex items-center gap-2">
+                <CreditCard class="w-3.5 h-3.5 text-[#3B82F6]" />
+                <span>All Credit Cards</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-faint)] tabular">
+                <span>{cardCount}</span>
+                {#if vaultStore.selectedAccountId === 'group:credit_card'}
+                  <Check class="w-3.5 h-3.5 text-[var(--accent)]" />
+                {/if}
+              </span>
+            </button>
           {/if}
-        </button>
-      {/each}
+
+          {#if bankCount > 0 && accounts.length > 1}
+            <button
+              type="button"
+              class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors {vaultStore.selectedAccountId === 'group:bank'
+                ? 'bg-[var(--bg-subtle)] font-semibold text-[var(--text)]'
+                : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]/70 hover:text-[var(--text)]'}"
+              onclick={() => select('group:bank')}
+            >
+              <span class="inline-flex items-center gap-2">
+                <Building2 class="w-3.5 h-3.5 text-[#10B981]" />
+                <span>All Bank Accounts</span>
+              </span>
+              <span class="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-faint)] tabular">
+                <span>{bankCount}</span>
+                {#if vaultStore.selectedAccountId === 'group:bank'}
+                  <Check class="w-3.5 h-3.5 text-[var(--accent)]" />
+                {/if}
+              </span>
+            </button>
+          {/if}
+        </div>
+
+        <!-- Institutions & Individual Accounts -->
+        <div class="divide-y divide-[var(--border)]">
+          {#each groupedInstitutions as group (group.id)}
+            <div class="p-1.5 space-y-0.5">
+              {#if group.accounts.length > 1}
+                <button
+                  type="button"
+                  class="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-between gap-2 transition-colors {vaultStore.selectedAccountId === group.id
+                    ? 'bg-[var(--bg-subtle)] text-[var(--text)]'
+                    : 'text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]/60 hover:text-[var(--text)]'}"
+                  onclick={() => select(group.id)}
+                >
+                  <span class="inline-flex items-center gap-2">
+                    <span class="w-2 h-2 rounded-full shrink-0" style={`background:${group.color}`}></span>
+                    <span>All {group.name}</span>
+                  </span>
+                  <span class="inline-flex items-center gap-1 text-[10px] text-[var(--text-faint)] tabular">
+                    <span>{group.accounts.length} accts</span>
+                    {#if vaultStore.selectedAccountId === group.id}
+                      <Check class="w-3 h-3 text-[var(--accent)]" />
+                    {/if}
+                  </span>
+                </button>
+              {:else}
+                <div class="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+                  {group.name}
+                </div>
+              {/if}
+
+              {#each group.accounts as acc (acc.id)}
+                <button
+                  type="button"
+                  class="w-full px-2.5 py-2 rounded-xl text-xs flex items-center justify-between gap-2 transition-colors {vaultStore.selectedAccountId === acc.id
+                    ? 'bg-[var(--bg-subtle)] font-semibold text-[var(--text)]'
+                    : 'text-[var(--text)] hover:bg-[var(--bg-subtle)]/70'}"
+                  onclick={() => select(acc.id)}
+                >
+                  <span class="inline-flex items-center gap-2 min-w-0">
+                    <span class="w-2 h-2 rounded-full shrink-0" style={`background:${acc.color}`}></span>
+                    <span class="truncate">{acc.name}</span>
+                    <span class="text-[10px] text-[var(--text-faint)] shrink-0">
+                      {formatAccountType(acc.type)}
+                    </span>
+                  </span>
+                  <span class="inline-flex items-center gap-1.5 shrink-0 tabular text-[11px] text-[var(--text-muted)]">
+                    {#if typeof acc.currentBalance === 'number'}
+                      <span>{formatMoney(acc.currentBalance, acc.currency)}</span>
+                    {/if}
+                    {#if vaultStore.selectedAccountId === acc.id}
+                      <Check class="w-3.5 h-3.5 text-[var(--accent)]" />
+                    {/if}
+                  </span>
+                </button>
+              {/each}
+            </div>
+          {/each}
+        </div>
+      </div>
     {/if}
-
-    {#if hasCards && accounts.length > 1}
-      <button
-        type="button"
-        class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition-colors {vaultStore.selectedAccountId === 'group:credit_card'
-          ? 'bg-[var(--text)] text-[var(--bg)]'
-          : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
-        onclick={() => select('group:credit_card')}
-      >
-        All Cards
-      </button>
-    {/if}
-
-    {#if hasBanks && accounts.length > 1}
-      <button
-        type="button"
-        class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition-colors {vaultStore.selectedAccountId === 'group:bank'
-          ? 'bg-[var(--text)] text-[var(--bg)]'
-          : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
-        onclick={() => select('group:bank')}
-      >
-        Banks
-      </button>
-    {/if}
-
-    <span class="w-px h-4 bg-[var(--border)] mx-0.5 shrink-0"></span>
-
-    {#each accounts as acc (acc.id)}
-      <button
-        type="button"
-        class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 inline-flex items-center gap-1.5 transition-colors {vaultStore.selectedAccountId === acc.id
-          ? 'bg-[var(--text)] text-[var(--bg)]'
-          : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
-        onclick={() => select(acc.id)}
-      >
-        <span class="w-2 h-2 rounded-full shrink-0" style={`background:${acc.color}`}></span>
-        <span>{acc.name}</span>
-      </button>
-    {/each}
   </div>
 {/if}
