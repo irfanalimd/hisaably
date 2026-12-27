@@ -9,7 +9,16 @@ import {
   cleanMerchantName,
   INTERNAL_TRANSFER_RE,
 } from './categorizer';
-import type { DetectedAccountHint, DetectedDocumentKind, ParsedTransactionDraft } from './types';
+import {
+  detectBrokerageActivityCsv,
+  parseBrokerageActivityCsv,
+} from './brokerageCsvParser';
+import type {
+  DetectedAccountHint,
+  DetectedDocumentKind,
+  ParsedInvestmentActivityDraft,
+  ParsedTransactionDraft,
+} from './types';
 
 /**
  * RFC 4180 compliant CSV parser (handles quoted fields, escaped quotes `""`, commas inside quotes, CRLF/LF).
@@ -114,6 +123,14 @@ function isMerchantHeaderCell(cell: string): boolean {
 
 function findCsvHeaderRowIndex(rows: string[][]): number {
   const limit = Math.min(rows.length, 15);
+  // 0. Exact brokerage activity header match
+  for (let i = 0; i < limit; i++) {
+    const lower = rows[i].map((c) => c.trim().toLowerCase());
+    if (lower.length < 3) continue;
+    if (detectBrokerageActivityCsv(lower) !== null) {
+      return i;
+    }
+  }
   // 1. Strong match: date column + amount/debit/credit column (handles BofA 4-6 line summary preambles cleanly)
   for (let i = 0; i < limit; i++) {
     const lower = rows[i].map((c) => c.trim().toLowerCase());
@@ -140,6 +157,7 @@ export function isLikelyCsvText(filename: string, text: string): boolean {
   for (const row of rows) {
     if (row.length < 3) continue;
     const cols = row.map((c) => c.trim().toLowerCase());
+    if (detectBrokerageActivityCsv(cols) !== null) return true;
     const hasDate = cols.some(isDateHeaderCell);
     const hasAmt = cols.some(isAmountHeaderCell);
     const hasMerchant = cols.some(isMerchantHeaderCell);
@@ -153,6 +171,7 @@ export interface CsvParseResult {
   kindLabel: string;
   accountHint: DetectedAccountHint;
   transactions: ParsedTransactionDraft[];
+  investmentActivities?: ParsedInvestmentActivityDraft[];
   warnings: string[];
 }
 
@@ -683,6 +702,20 @@ export function parseCsvStatementText(
 
   if (isRobinhoodGold) {
     return parseRobinhoodGoldCardCsv(headers, dataRows, customRules, parseOpts);
+  }
+
+  // Strict disambiguation: detect Robinhood Brokerage Activity CSV or generic brokerage activity CSV
+  const brokerageMode = detectBrokerageActivityCsv(headers);
+  if (brokerageMode) {
+    const brokRes = parseBrokerageActivityCsv(filename, headers, dataRows, brokerageMode);
+    return {
+      kind: brokRes.kind,
+      kindLabel: brokRes.kindLabel,
+      accountHint: brokRes.accountHint,
+      transactions: [],
+      investmentActivities: brokRes.activities,
+      warnings: brokRes.warnings,
+    };
   }
 
   return parseGenericCsv(filename, headers, dataRows, preambleRows, customRules, parseOpts);

@@ -82,6 +82,37 @@ export interface SubscriptionItem {
   note?: string;
 }
 
+export type InvestmentActivityKind =
+  | 'buy'
+  | 'sell'
+  | 'deposit'
+  | 'dividend'
+  | 'divtax'
+  | 'fee'
+  | 'interest'
+  | 'shares_in'
+  | 'split'
+  | 'other';
+
+export interface InvestmentActivity {
+  id: string;
+  date: string; // YYYY-MM-DD
+  kind: InvestmentActivityKind;
+  ticker: string; // '' for cash/account-level events (ACH, GOLD, interest)
+  name: string; // Security name or clean first-line description
+  transCode: string; // Raw broker trans code (Buy, Sell, ACH, CDIV, GOLD, XENT_CC, etc.)
+  quantity: number; // >= 0
+  price?: number; // per-share price when applicable
+  amount: number; // signed cash flow: negative for buys/fees/divtax/withdrawals, positive for sells/deposits/dividends
+  currency: Currency;
+  broker: string; // e.g., "Robinhood"
+  accountId?: string;
+  assetClass?: AssetClass;
+  cashback?: boolean; // e.g. Robinhood Gold Card XENT_CC cashback deposits
+  importedHash: string; // occurrence-aware deterministic hash for idempotent deduplication
+  createdAt: string;
+}
+
 export interface InvestmentHolding {
   id: string;
   symbol: string;
@@ -142,6 +173,7 @@ export interface VaultData {
   transactions: Transaction[];
   subscriptions: SubscriptionItem[];
   holdings: InvestmentHolding[];
+  investmentActivities: InvestmentActivity[];
   netWorthAccounts: NetWorthAccount[];
   netWorthHistory: NetWorthSnapshot[];
   merchantRules: MerchantRule[];

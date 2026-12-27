@@ -564,6 +564,7 @@ export function createEmptyVault(): VaultData {
     transactions: [],
     subscriptions: [],
     holdings: [],
+    investmentActivities: [],
     netWorthAccounts: [],
     netWorthHistory: [],
     // Keep user-learned rules strictly separate from DEFAULT_MERCHANT_RULES so built-in upgrades always apply
