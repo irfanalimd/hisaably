@@ -183,7 +183,14 @@ function parseRobinhoodGoldCardCsv(
   let pendingCount = 0;
   let paymentCount = 0;
 
-  // Latest posted balance (CSV is typically reverse-chronological; track max date with numeric balance)
+  // Determine row order (reverse-chronological vs chronological) so latest posted balance is exact even with multiple same-day rows
+  const firstDatedRow = dataRows.find((r) => normalizeDateString(r[iDate] ?? '', new Date().getFullYear(), true));
+  const lastDatedRow = [...dataRows].reverse().find((r) => normalizeDateString(r[iDate] ?? '', new Date().getFullYear(), true));
+  const isChronological =
+    Boolean(firstDatedRow && lastDatedRow) &&
+    (normalizeDateString(firstDatedRow![iDate] ?? '', 2026, true) ?? '') <
+      (normalizeDateString(lastDatedRow![iDate] ?? '', 2026, true) ?? '');
+
   let latestBalance: number | undefined;
   let latestBalanceDate: string | undefined;
 
@@ -205,7 +212,11 @@ function parseRobinhoodGoldCardCsv(
 
     const rawBal = iBalance >= 0 ? parseCsvAmount(row[iBalance] ?? '') : NaN;
     if (status === 'posted' && Number.isFinite(rawBal)) {
-      if (!latestBalanceDate || date > latestBalanceDate) {
+      if (
+        !latestBalanceDate ||
+        date > latestBalanceDate ||
+        (isChronological && date === latestBalanceDate)
+      ) {
         latestBalanceDate = date;
         latestBalance = rawBal;
       }

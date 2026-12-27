@@ -24,17 +24,33 @@ export const INTERNAL_TRANSFER_RE =
   /\b(online banking transfer (to|from) (sav|chk)|online realtime transfer (to|from)|online transfer (to|from) (sav|chk)|jpmorgan chase ext trnsfr|chase ext trnsfr|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|payment to chase card|wire transfer|self transfer|ba electronic payment)\b/i;
 
 export const CARD_BILL_PAYOFF_RE =
-  /\b(robinhood\s*(gold\s*)?card|rh\s*(gold\s*)?card|robinhood\s*credit|payment to chase card|chase credit crd epay|chase card serv|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|payment[\s-]+thank you|autopay payment|online payment.*thank you|credit card bill payment|card payment|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay)\b/i;
+  /\b(robinhood\s*(gold\s*)?card|rh\s*[* ]?\s*(gold\s*)?card|robinhood\s*credit|robinhood\s+des:payment|robinhood\s+money|robinhood\s+markets.*payment|payment to chase card|chase credit crd epay|chase card serv|online scheduled payment to acct#|online\/mobile recurring from sav|payment from chk\s*\d+|payment[\s-]+thank you|autopay payment|online payment.*thank you|credit card bill payment|card payment|amex epayment|citi autopay|citi card online|capital one mobile pmt|discover e-payment|applecard gsbank|bilt.*pmt|barclaycard|cred\.?club|sbi card|hdfc.*card.*pay|icici.*card.*pay)\b/i;
 
 export const CHASE_CARD_PAYMENT_RE = /\b(chase credit crd epay|chase card serv|payment to chase card)\b/i;
 
 export const INVESTMENT_CONTRIBUTION_RE =
-  /\b(rh\s*brokerag|robinhood\s*(securities|funds|markets|app|\.com)|fidelity\s*(brokerage|investments|inv)?|vanguard|charles\s*schwab|schwab\s*brokerage|zerodha|groww|coinbase|interactive\s*brokers|wealthfront|betterment)\b/i;
+  /\b(rh\s*brokerag[a-z]*|robinhood\s*(brokerage|securities|funds|deposit)|fidelity\s+(brokerage|investments|inv|netbenefits)|vanguard\s*(brokerage|investments|group|buy)?|charles\s*schwab|schwab\s*brokerage|zerodha|groww|coinbase|interactive\s*brokers|wealthfront|betterment)\b/i;
 
 export const EARNINGS_SIGNAL_RE =
   /\b(des:payroll|payroll|direct deposit|salary|paycheck|des:expensify|expensify|des:expense|reimburse|dividend|interest earned|interest payment|bonus|stipend|freelance|irs treas|tax ref)\b/i;
 
 export const ATM_WITHDRAWAL_RE = /\b(bkofamerica atm|atm\s+\d{2}\/\d{2}|withdrwl|atm withdrawal)\b/i;
+
+/**
+ * Generic bank-rail prefixes that must NEVER be auto-learned as a custom merchant rule
+ * (otherwise moving 1 "PMNT SENT 0511 RH BROKERAGE" hijacks ALL future "PMNT SENT" transfers!).
+ */
+export const GENERIC_BANK_PREFIX_RE =
+  /^(pmnt sent|payment sent|zelle payment|zelle|online banking|online transfer|online realtime|checkcard|purchase|recurring payment|bkofamerica atm|pos debit|ach debit|ach credit|withdrwl|debit card|card purchase|transfer|payment|withdrawal|deposit)$/i;
+
+export function isGenericBankPrefix(pattern: string): boolean {
+  const norm = pattern.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (norm.length < 3) return true;
+  if (GENERIC_BANK_PREFIX_RE.test(norm)) return true;
+  return /^(pmnt sent|zelle payment (to|from)|online (banking|realtime )?transfer|bkofamerica atm)\b/i.test(
+    norm,
+  );
+}
 
 export function classifyMerchant(
   merchant: string,
@@ -45,9 +61,9 @@ export function classifyMerchant(
 ): { bucketId: string; isSubscription: boolean } {
   const haystack = `${merchant} ${note}`.toLowerCase().trim();
 
-  // 1. User-learned custom rules win first
+  // 1. User-learned custom rules win first (skip any poisoned generic bank-rail prefixes)
   for (const rule of customRules) {
-    if (!rule.pattern) continue;
+    if (!rule.pattern || isGenericBankPrefix(rule.pattern)) continue;
     if (matchesRulePattern(haystack, rule.pattern)) {
       return {
         bucketId: rule.bucketId,
@@ -77,28 +93,29 @@ export function classifyMerchant(
     return { bucketId: 'income-other', isSubscription: false };
   }
 
-  // 5. Brokerage / investment contributions (Robinhood Brokerage, Fidelity, Vanguard, Zerodha, etc.)
-  if (direction === 'debit' && INVESTMENT_CONTRIBUTION_RE.test(haystack)) {
+  // 5. Brokerage / investment contributions (Robinhood Brokerage, Fidelity Brokerage, Vanguard, Zerodha, etc.)
+  //    BOTH deposits (debit) and withdrawals back to checking (credit, non-dividend) map to `investments`
+  //    so `cashflow.invested` reflects true NET capital invested instead of inflated gross deposits!
+  if (INVESTMENT_CONTRIBUTION_RE.test(haystack)) {
+    if (direction === 'credit' && /\b(dividend|interest)\b/i.test(haystack)) {
+      return { bucketId: 'income-other', isSubscription: false };
+    }
     return { bucketId: 'investments', isSubscription: false };
   }
-  // Brokerage return-of-capital withdrawal back to checking -> neutral transfer (unless dividend/interest)
-  if (
-    direction === 'credit' &&
-    INVESTMENT_CONTRIBUTION_RE.test(haystack) &&
-    !/\b(dividend|interest)\b/i.test(haystack)
-  ) {
-    return { bucketId: 'transfers', isSubscription: false };
-  }
 
-  // 6. Genuine earnings (Payroll, Expensify reimbursement, Tax Refund, Interest Earned, Dividends)
+  // 6. Genuine earnings (Payroll, Expensify reimbursement, Tax Refund, Interest Earned/Payment, Dividends)
   if (direction === 'credit' && EARNINGS_SIGNAL_RE.test(haystack)) {
     const isSalary = /\b(payroll|salary|paycheck|direct deposit)\b/i.test(haystack);
     return { bucketId: isSalary ? 'income-salary' : 'income-other', isSubscription: false };
   }
 
-  // 7. Built-in merchant dictionary (word-boundary safe)
+  // 7. Built-in merchant dictionary (word-boundary safe, direction-guarded for income rules)
   for (const rule of DEFAULT_MERCHANT_RULES) {
     if (!rule.pattern) continue;
+    // Never classify a debit transaction into an income bucket!
+    if (direction === 'debit' && (rule.bucketId === 'income' || rule.bucketId.startsWith('income-'))) {
+      continue;
+    }
     if (matchesRulePattern(haystack, rule.pattern)) {
       return {
         bucketId: rule.bucketId,
@@ -179,7 +196,10 @@ export function cleanMerchantName(raw: string): string {
     .replace(/^(UPI\/DR\/\d+\/|UPI\/CR\/\d+\/|UPI-|TO TRANSFER-UPI\/DR\/\d+\/|BY TRANSFER-)/i, '')
     .replace(/^(POS\s+\d+\s+|NEFT\*[^*]+\*|IMPS\/\d+\/|ACH\s+(DEBIT|CREDIT)\s+)/i, '')
     // Strip US BofA / Chase debit & card processor prefixes
-    .replace(/^(CHECKCARD\s+\d{4}\s+|PURCHASE\s+\d{4}\s+|RECURRING\s+PAYMENT\s+AUTHORIZED\s+ON\s+\d{2}\/\d{2}\s+)/i, '')
+    .replace(
+      /^(CHECKCARD\s+\d{4}\s+|PURCHASE\s+\d{4}\s+|PMNT\s+SENT\s+\d{4}\s+|PAYMENT\s+SENT\s+\d{4}\s+|RECURRING\s+PAYMENT\s+AUTHORIZED\s+ON\s+\d{2}\/\d{2}\s+)/i,
+      '',
+    )
     .replace(/^(SQ\s*\*|TST\s*\*|DD\s*\*|SP\s+|APLPAY\s+|APPLE PAY\s+|PAYPAL\s*\*|CKE\*|IC\*)\s*/i, '')
     // Strip bank IFSC / UPI handles / long confirmation & ACH IDs
     .replace(/\b(SBIN\d+|ICIC\d+|HDFC\d+|UTIB\d+|YESB\d+|OKICICI|OKAXIS|OKHDFCBANK|OKSBI|YBL|IBL|AXL)\b/gi, '')

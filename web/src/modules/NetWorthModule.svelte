@@ -158,6 +158,25 @@
 
   const assets = $derived(vaultStore.vault.netWorthAccounts.filter((a) => a.kind === 'asset'));
   const liabilities = $derived(vaultStore.vault.netWorthAccounts.filter((a) => a.kind === 'liability'));
+  const linkedCashAssets = $derived(
+    vaultStore.vault.accounts.filter(
+      (a) =>
+        !a.archived &&
+        a.includeInNetWorth !== false &&
+        typeof a.currentBalance === 'number' &&
+        (a.type === 'checking' || a.type === 'savings' || a.type === 'wallet'),
+    ),
+  );
+  const linkedLiabilities = $derived(
+    vaultStore.vault.accounts.filter(
+      (a) =>
+        !a.archived &&
+        a.includeInNetWorth !== false &&
+        typeof a.currentBalance === 'number' &&
+        a.currentBalance > 0 &&
+        (a.type === 'credit_card' || a.type === 'loan'),
+    ),
+  );
 
   function saveAccount(e: SubmitEvent) {
     e.preventDefault();
@@ -531,6 +550,28 @@
           </div>
         </button>
 
+        {#each linkedCashAssets as acc (acc.id)}
+          <div class="px-4 py-3 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-sm font-medium truncate flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full shrink-0" style={`background:${acc.color}`}></span>
+                <span class="truncate">{acc.name}</span>
+              </div>
+              <div class="text-[11px] text-[var(--text-muted)] capitalize">
+                Auto-synced · {acc.institution} · {acc.type}
+              </div>
+            </div>
+            <div class="text-right tabular shrink-0">
+              <div class="text-sm font-semibold">{formatMoney(acc.currentBalance ?? 0, acc.currency)}</div>
+              {#if acc.currency !== currency}
+                <div class="text-[10px] text-[var(--text-faint)]">
+                  ≈ {formatMoney(convertCurrency(acc.currentBalance ?? 0, acc.currency, currency, prefs.usdToInrRate), currency)}
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/each}
+
         {#each assets as acc (acc.id)}
           <div class="px-4 py-3 flex items-center justify-between gap-3">
             <div class="min-w-0">
@@ -570,12 +611,31 @@
           {formatMoney(summary.liabilities, currency)}
         </span>
       </div>
-      {#if liabilities.length === 0}
+      {#if liabilities.length === 0 && linkedLiabilities.length === 0}
         <div class="surface-subtle rounded-2xl p-6 text-center text-xs text-[var(--text-muted)]">
           No liabilities recorded. Add credit card balances or loans above to track net worth accurately.
         </div>
       {:else}
         <div class="surface rounded-2xl divide-y divide-[var(--border)]">
+          {#each linkedLiabilities as acc (acc.id)}
+            <div class="px-4 py-3 flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="text-sm font-medium truncate flex items-center gap-2">
+                  <span class="w-2 h-2 rounded-full shrink-0" style={`background:${acc.color}`}></span>
+                  <span class="truncate">{acc.name}</span>
+                </div>
+                <div class="text-[11px] text-[var(--text-muted)] capitalize">
+                  Auto-synced · {acc.institution} · {acc.type.replace('_', ' ')}
+                </div>
+              </div>
+              <div class="text-right tabular shrink-0">
+                <div class="text-sm font-semibold text-[var(--danger)]">
+                  -{formatMoney(acc.currentBalance ?? 0, acc.currency)}
+                </div>
+              </div>
+            </div>
+          {/each}
+
           {#each liabilities as acc (acc.id)}
             <div class="px-4 py-3 flex items-center justify-between gap-3">
               <div class="min-w-0">

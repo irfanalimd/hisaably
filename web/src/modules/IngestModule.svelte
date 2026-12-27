@@ -378,6 +378,7 @@
       const badges: FileBadge[] = [];
       const nextDrafts: DraftTx[] = [];
       const existingKeys = vaultStore.buildExistingTxFingerprints();
+      const batchAcceptedTxs: import('../lib/types').Transaction[] = [];
 
       for (let i = 0; i < list.length; i++) {
         const f = list[i];
@@ -408,11 +409,34 @@
         const hintMap = new Map(hints.map((h) => [h.fingerprint, h]));
 
         const checkedTxs: DraftTx[] = res.transactions.map((t) => {
-          const alreadyImported = vaultStore.isDraftAlreadyImported(t, existingKeys);
-          if (alreadyImported) dupes++;
           const rowFp = t.account ?? res.accountHint?.fingerprint;
           const rowHint = rowFp ? hintMap.get(rowFp) ?? res.accountHint : res.accountHint;
           const matchedAccount = rowHint ? vaultStore.findMatchingAccount(rowHint) : undefined;
+          const draftWithAcc = { ...t, accountId: matchedAccount?.id };
+          const alreadyImported = vaultStore.isDraftAlreadyImported(
+            draftWithAcc,
+            existingKeys,
+            batchAcceptedTxs,
+          );
+          if (alreadyImported) {
+            dupes++;
+          } else {
+            if (t.importedHash) existingKeys.add(t.importedHash);
+            batchAcceptedTxs.push({
+              id: `batch-${uidCounter + 1}`,
+              date: t.date,
+              merchant: t.merchant,
+              amount: t.amount,
+              currency: t.currency,
+              direction: t.direction,
+              bucketId: t.bucketId,
+              source: t.source,
+              accountId: matchedAccount?.id,
+              note: t.note,
+              importedHash: t.importedHash,
+              createdAt: '',
+            });
+          }
           const accountKey = rowFp ? `acc:${rowFp}` : `file:${i}`;
           const accountLabel =
             matchedAccount?.name || rowHint?.suggestedName || res.kindLabel || f.name;

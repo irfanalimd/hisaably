@@ -2,11 +2,14 @@ import type { Account, AccountType, VaultData } from '../types';
 import {
   ATM_WITHDRAWAL_RE,
   CARD_BILL_PAYOFF_RE,
+  classifyMerchant,
   EARNINGS_SIGNAL_RE,
   INTERNAL_TRANSFER_RE,
   INVESTMENT_CONTRIBUTION_RE,
+  isGenericBankPrefix,
 } from '../parsers/categorizer';
 import type { DetectedAccountHint } from '../parsers/types';
+import { deduplicateTransactions } from './dedup';
 import { createEmptyVault, DEFAULT_MERCHANT_RULES } from './defaults';
 
 const ACCOUNT_COLORS: Record<AccountType, string> = {
@@ -99,6 +102,8 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
   const rawRules = raw.merchantRules ?? [];
   const cleanedRules = rawRules.filter((r) => {
     const p = r.pattern.trim().toLowerCase();
+    // Strip poisoned generic bank-rail prefixes (e.g. "pmnt sent" -> "investments"!)
+    if (isGenericBankPrefix(p)) return false;
     if (legacyPoisonPatterns.has(p) && r.bucketId === 'transfers') return false;
     if (
       r.bucketId === 'other' &&
@@ -110,13 +115,17 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
     return true;
   });
 
-  // Auto-heal existing vault transactions misclassified by earlier parsers
+  // Auto-heal existing vault transactions misclassified by earlier parsers or poisoned rules
   const transactions = (raw.transactions ?? []).map((tx) => {
+    const merchantOnly = tx.merchant || '';
     const hay = `${tx.merchant} ${tx.note ?? ''}`;
+    const isCardTx = /\b(card|sapphire|freedom|amex|discover)\b/i.test(tx.source || '');
 
-    // 0a. Heal inbound Payroll / Expensify / Direct Deposit / Tax Refunds wrongly parsed as debit
+    // 0a. Heal inbound Payroll (both BofA DES:PAYROLL and Chase "Berkshire Grey I Payroll"),
+    //     Expensify, Direct Deposit, Tax Refunds, and Bank Interest wrongly parsed as debit!
     if (
-      /\b(des:payroll|direct deposit|des:expensify|expensify|des:expense|irs treas.*tax ref|interest earned)\b/i.test(
+      !isCardTx &&
+      /\b(des:payroll|payroll|direct deposit|salary|paycheck|des:expensify|expensify|des:expense|irs treas.*tax ref|interest earned|interest payment)\b/i.test(
         hay,
       ) &&
       (tx.bucketId === 'other' || tx.bucketId === 'transfers' || tx.direction === 'debit')
@@ -134,20 +143,36 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
       return { ...tx, bucketId: 'other' };
     }
 
+    // 0c. Heal non-brokerage transactions poisoned into `investments` (e.g. by old "pmnt sent" or bare "robinhood" rule!)
+    if (tx.bucketId === 'investments' && !INVESTMENT_CONTRIBUTION_RE.test(hay)) {
+      const reclassified = classifyMerchant(tx.merchant, tx.note ?? '', cleanedRules, tx.direction);
+      if (reclassified.bucketId !== 'investments') {
+        return {
+          ...tx,
+          bucketId: reclassified.bucketId,
+          isSubscription: reclassified.isSubscription,
+        };
+      }
+    }
+
     // 1. Internal bank-to-bank transfers & own card bill payoffs -> transfers
-    if (INTERNAL_TRANSFER_RE.test(hay) || CARD_BILL_PAYOFF_RE.test(hay)) {
+    //    Check merchant + bank/CSV note, avoiding false positives on manual user notes like "Paid with Robinhood Gold Card"
+    const transferHay = tx.source === 'Manual' ? merchantOnly : hay;
+    if (INTERNAL_TRANSFER_RE.test(transferHay) || CARD_BILL_PAYOFF_RE.test(transferHay)) {
       if (tx.bucketId !== 'transfers' || tx.isSubscription) {
         return { ...tx, bucketId: 'transfers', isSubscription: false };
       }
     }
 
-    // 2. Brokerage funding (e.g. Rh Brokerage, Fidelity) -> investments
+    // 2. Brokerage funding (explicit brokerage signals only) -> investments
     if (
-      tx.direction === 'debit' &&
       (tx.bucketId === 'transfers' || tx.bucketId === 'other') &&
-      !CARD_BILL_PAYOFF_RE.test(hay) &&
+      !CARD_BILL_PAYOFF_RE.test(transferHay) &&
       INVESTMENT_CONTRIBUTION_RE.test(hay)
     ) {
+      if (tx.direction === 'credit' && /\b(dividend|interest)\b/i.test(hay)) {
+        return { ...tx, bucketId: 'income-other' };
+      }
       return { ...tx, bucketId: 'investments' };
     }
 
@@ -165,7 +190,7 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
       }
     }
 
-    // 4. Payroll / Direct Deposit / Tax Refund credits stuck in transfers/other -> income
+    // 4. Payroll / Direct Deposit / Tax Refund / Interest credits stuck in transfers/other -> income
     if (
       tx.direction === 'credit' &&
       (tx.bucketId === 'transfers' || tx.bucketId === 'other') &&
@@ -299,6 +324,10 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
     return inferredId ? { ...tx, accountId: inferredId } : tx;
   });
 
+  // Automatically collapse accidental duplicate transactions on vault load
+  // (preserves split legs, opposite-direction purchase+refund pairs, and same-statement #2 occurrences!)
+  const { transactions: dedupedTransactions } = deduplicateTransactions(linkedTransactions);
+
   return {
     ...base,
     ...raw,
@@ -306,7 +335,7 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
     preferences: { ...base.preferences, ...(raw.preferences ?? {}) },
     accounts,
     buckets,
-    transactions: linkedTransactions,
+    transactions: dedupedTransactions,
     subscriptions: raw.subscriptions ?? [],
     holdings: raw.holdings ?? [],
     netWorthAccounts: raw.netWorthAccounts ?? [],

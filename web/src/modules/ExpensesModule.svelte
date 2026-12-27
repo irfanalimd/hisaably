@@ -1,6 +1,5 @@
 <script lang="ts">
   import {
-    AlertTriangle,
     ArrowRightLeft,
     ArrowUpDown,
     Calendar,
@@ -22,23 +21,21 @@
   import TriageDrawer from '../components/TriageDrawer.svelte';
   import type { Transaction } from '../lib/types';
   import {
+    classifyCashflowRole,
     convertCurrency,
     filterTransactionsByAccount,
     filterTransactionsInRange,
     formatMoney,
     getBucketDisplayPath,
+    isIncomeBucket,
+    isInvestmentBucket,
     isTransferBucket,
     matchTransactionBucket,
     resolveDateRange,
     resolveRootBucketId,
     toISODate,
   } from '../lib/vault/analytics';
-  import {
-    findPotentialDuplicates,
-    formatMonthLabel,
-    getAvailableMonths,
-    type DuplicateGroup,
-  } from '../lib/vault/audit';
+  import { formatMonthLabel, getAvailableMonths } from '../lib/vault/audit';
   import { exportTransactionsToCsv } from '../lib/vault/ledger';
   import { vaultStore } from '../lib/vault/store.svelte';
 
@@ -53,8 +50,6 @@
   let managerOpen = $state(false);
   let rulesOpen = $state(false);
   let triageOpen = $state(false);
-  let duplicatesOpen = $state(false);
-  let dismissedDupIds = $state<string[]>([]);
 
   // Slide-over transaction detail & split inspector
   let drawerOpen = $state(false);
@@ -188,29 +183,38 @@
     filteredRows.filter((r) => r.tx.bucketId === 'other').map((r) => r.tx.id),
   );
 
-  const duplicateGroups = $derived.by(() => {
-    const dismissedSet = new Set(dismissedDupIds);
-    return findPotentialDuplicates(periodTxs).filter((g) => !dismissedSet.has(g.id));
-  });
+  // Reconciled hero total: uses exact same cashflow accounting rules as Overview (nets refunds,
+  // excludes transfers/investments/income when viewing spending, avoids double-counting cross-tags)
+  const filteredHeroTotal = $derived.by(() => {
+    const viewingTransfers = selectedBucket !== 'all' && isTransferBucket(selectedBucket, bucketMap);
+    const viewingIncome = selectedBucket !== 'all' && isIncomeBucket(selectedBucket, bucketMap);
+    const viewingInvestments =
+      selectedBucket !== 'all' && isInvestmentBucket(selectedBucket, bucketMap);
 
-  $effect(() => {
-    if (duplicateGroups.length === 0 && duplicatesOpen) {
-      duplicatesOpen = false;
-    }
-  });
-
-  const filteredHeroTotal = $derived(
-    filteredRows.reduce((sum, r) => {
-      if (directionFilter === 'credit') {
-        if (r.tx.direction !== 'credit') return sum;
-        if (selectedBucket !== 'transfers' && isTransferBucket(r.tx.bucketId, bucketMap)) return sum;
-        return sum + r.displayAmount;
+    let total = 0;
+    for (const r of filteredRows) {
+      if (r.isSecondary) continue;
+      if (viewingTransfers) {
+        total += r.displayAmount;
+        continue;
       }
-      if (r.tx.direction !== 'debit') return sum;
-      if (selectedBucket !== 'transfers' && isTransferBucket(r.tx.bucketId, bucketMap)) return sum;
-      return sum + r.displayAmount;
-    }, 0),
-  );
+      if (viewingIncome || directionFilter === 'credit') {
+        if (r.tx.direction === 'credit' && !isTransferBucket(r.tx.bucketId, bucketMap)) {
+          total += r.displayAmount;
+        }
+        continue;
+      }
+      if (viewingInvestments) {
+        total += r.tx.direction === 'debit' ? r.displayAmount : -r.displayAmount;
+        continue;
+      }
+
+      const role = classifyCashflowRole(r.tx, bucketMap, accountMap);
+      if (role === 'spend') total += r.displayAmount;
+      else if (role === 'refund') total -= r.displayAmount;
+    }
+    return Math.max(0, total);
+  });
 
   const secondaryCount = $derived(filteredRows.filter((r) => r.isSecondary).length);
 
@@ -229,23 +233,6 @@
       vaultStore.expenseMonthFilter = value;
     }
     selectedIds = [];
-  }
-
-  function keepOneFromDuplicateGroup(group: DuplicateGroup) {
-    if (group.transactions.length < 2) return;
-    // Prefer keeping a categorized row over an uncategorized 'other' row, else keep the first
-    const preferred =
-      group.transactions.find((t) => t.bucketId !== 'other') ?? group.transactions[0];
-    const removeIds = group.transactions.filter((t) => t.id !== preferred.id).map((t) => t.id);
-    if (removeIds.length > 0) {
-      vaultStore.bulkDeleteTransactions(removeIds);
-    }
-  }
-
-  function dismissDuplicateGroup(groupId: string) {
-    if (!dismissedDupIds.includes(groupId)) {
-      dismissedDupIds = [...dismissedDupIds, groupId];
-    }
   }
 
   function openInspector(tx: Transaction) {
@@ -518,22 +505,6 @@
             </span>
           </button>
         {/if}
-
-        {#if duplicateGroups.length > 0}
-          <button
-            type="button"
-            class="rounded-full px-3 py-1 text-xs font-medium inline-flex items-center gap-1.5 transition-colors border {duplicatesOpen
-              ? 'bg-[var(--danger-soft)] border-[var(--danger)]/40 text-[var(--danger)]'
-              : 'surface-subtle hover:border-[var(--danger)]/50 text-[var(--text)]'}"
-            onclick={() => (duplicatesOpen = !duplicatesOpen)}
-          >
-            <AlertTriangle class="w-3.5 h-3.5 text-[var(--danger)]" />
-            <span>Review Duplicates</span>
-            <span class="text-[10px] font-semibold tabular px-1.5 py-0.2 rounded-full bg-[var(--danger-soft)] text-[var(--danger)]">
-              {duplicateGroups.length}
-            </span>
-          </button>
-        {/if}
       </div>
     </div>
 
@@ -596,87 +567,6 @@
       </div>
     {/if}
   </div>
-
-  <!-- Inline Potential Duplicates Review Panel -->
-  {#if duplicatesOpen && duplicateGroups.length > 0}
-    <div class="surface rounded-2xl overflow-hidden">
-      <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
-        <div>
-          <div class="text-xs font-semibold tracking-tight flex items-center gap-1.5">
-            <AlertTriangle class="w-3.5 h-3.5 text-[var(--danger)]" />
-            <span>Potential Duplicates ({duplicateGroups.length})</span>
-          </div>
-          <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-            Matching merchant, amount, and date within 1 day · intentional multi-charges and splits are already excluded.
-          </p>
-        </div>
-        <button
-          type="button"
-          class="btn-ghost p-1"
-          onclick={() => (duplicatesOpen = false)}
-          aria-label="Close duplicate review"
-        >
-          <X class="w-4 h-4" />
-        </button>
-      </div>
-
-      <div class="divide-y divide-[var(--border)]">
-        {#each duplicateGroups as group (group.id)}
-          <div class="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="min-w-0 space-y-1.5">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-sm font-semibold truncate">{group.merchant}</span>
-                <span class="text-xs font-semibold tabular {group.direction === 'credit' ? 'text-[var(--accent)]' : ''}">
-                  {group.direction === 'credit' ? '+' : '-'}{formatMoney(group.amount, group.currency)}
-                </span>
-                <span class="text-[10px] font-medium px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)] tabular">
-                  {group.transactions.length} matching
-                </span>
-              </div>
-
-              <div class="space-y-1">
-                {#each group.transactions as tx (tx.id)}
-                  <div class="text-[11px] text-[var(--text-muted)] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular">
-                    <span>{tx.date}</span>
-                    <span>·</span>
-                    <span>{tx.source}</span>
-                    <span>·</span>
-                    <span class="inline-flex items-center gap-1">
-                      <span
-                        class="w-1.5 h-1.5 rounded-full"
-                        style={`background:${bucketColor(tx.bucketId)}`}
-                      ></span>
-                      {getBucketDisplayPath(tx.bucketId, bucketMap)}
-                    </span>
-                    {#if tx.note}
-                      <span class="text-[var(--text-faint)] truncate max-w-[160px]">· {tx.note}</span>
-                    {/if}
-                  </div>
-                {/each}
-              </div>
-            </div>
-
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                class="btn-primary px-3 py-1.5 text-xs"
-                onclick={() => keepOneFromDuplicateGroup(group)}
-              >
-                Keep 1
-              </button>
-              <button
-                type="button"
-                class="btn-ghost surface px-3 py-1.5 text-xs font-medium"
-                onclick={() => dismissDuplicateGroup(group.id)}
-              >
-                Dismiss
-              </button>
-            </div>
-          </div>
-        {/each}
-      </div>
-    </div>
-  {/if}
 
   <!-- Ledger List -->
   {#if filteredRows.length === 0}

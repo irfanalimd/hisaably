@@ -1,4 +1,4 @@
-import { buildImportHash, matchesRulePattern } from '../parsers/categorizer';
+import { buildImportHash, isGenericBankPrefix, matchesRulePattern } from '../parsers/categorizer';
 import type {
   Account,
   Bucket,
@@ -172,12 +172,16 @@ export function suggestMerchantPattern(merchant: string): string {
   const cleaned = merchant
     .trim()
     .toLowerCase()
+    .replace(/^(pmnt sent \d{4}|payment sent \d{4}|checkcard \d{4}|purchase \d{4})\s+/i, '')
     .replace(/[^a-z0-9\s.'&+-]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   const tokens = cleaned.split(' ').filter(Boolean);
-  if (tokens.length <= 2) return cleaned;
-  return tokens.slice(0, 2).join(' ');
+  const candidate = tokens.length <= 2 ? cleaned : tokens.slice(0, 2).join(' ');
+  if (isGenericBankPrefix(candidate)) {
+    return tokens.slice(0, 4).join(' ');
+  }
+  return candidate;
 }
 
 export function countRuleMatches(

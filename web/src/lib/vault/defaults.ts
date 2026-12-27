@@ -46,12 +46,13 @@ export const DEFAULT_MERCHANT_RULES: MerchantRule[] = [
   { pattern: 'interest earned', bucketId: 'income-other' },
   { pattern: 'interest payment', bucketId: 'income-other' },
 
-  // Brokerage / Investment App Contributions (distinct from Credit Card Bill Payoffs)
+  // Brokerage / Investment App Contributions (explicit brokerage signals ONLY — never bare "robinhood" or "fidelity" card!)
   { pattern: 'rh brokerage', bucketId: 'investments' },
   { pattern: 'rh brokerag', bucketId: 'investments' },
-  { pattern: 'robinhood.com', bucketId: 'investments' },
-  { pattern: 'robinhood', bucketId: 'investments' },
-  { pattern: 'fidelity', bucketId: 'investments' },
+  { pattern: 'robinhood brokerage', bucketId: 'investments' },
+  { pattern: 'robinhood securities', bucketId: 'investments' },
+  { pattern: 'fidelity brokerage', bucketId: 'investments' },
+  { pattern: 'fidelity investments', bucketId: 'investments' },
   { pattern: 'vanguard', bucketId: 'investments' },
   { pattern: 'charles schwab', bucketId: 'investments' },
   { pattern: 'coinbase', bucketId: 'investments' },
