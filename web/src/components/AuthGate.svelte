@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { KeyRound, Lock, ShieldCheck, ArrowRight, Eye, EyeOff } from 'lucide-svelte';
+  import { ArrowUpRight, Eye, EyeOff, Lock } from 'lucide-svelte';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   type Mode = 'login' | 'register' | 'recover';
+
+  const REPO_URL = 'https://github.com/irfanalimd/hisaably';
 
   let mode = $state<Mode>(vaultStore.initialized ? 'login' : 'register');
   let email = $state('');
@@ -25,7 +27,6 @@
     showPass = true;
   }
 
-  // Keep mode synced if first-run bootstrap detects uninitialized instance
   $effect(() => {
     if (!vaultStore.initialized && !vaultStore.user) {
       mode = 'register';
@@ -49,7 +50,7 @@
         await vaultStore.login(email, password);
       } else if (mode === 'register') {
         if (password.length < 8) {
-          throw new Error('Use a master password of at least 8 characters.');
+          throw new Error('Password must be at least 8 characters.');
         }
         await vaultStore.register({
           email,
@@ -74,125 +75,104 @@
   }
 </script>
 
-<div class="min-h-dvh flex flex-col justify-between px-5 py-8 sm:py-12">
-  <header class="max-w-md w-full mx-auto flex items-center justify-between">
-    <span class="font-semibold tracking-tight text-[16px]">Hisaably</span>
-    <span class="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] px-2.5 py-1 rounded-full surface-subtle">
-      <ShieldCheck class="w-3.5 h-3.5 text-[var(--accent)]" />
-      Zero-Knowledge E2EE
+<div class="auth-shell min-h-dvh flex flex-col justify-between px-6 py-7 sm:px-10 sm:py-9">
+  <header class="w-full max-w-5xl mx-auto flex items-center justify-between">
+    <span class="text-[15px] font-medium tracking-[-0.015em]">Hisaably</span>
+    <span class="auth-muted inline-flex items-center gap-1.5 text-xs tracking-tight">
+      <Lock class="w-3 h-3 opacity-75" />
+      End-to-end encrypted
     </span>
   </header>
 
-  <main class="max-w-md w-full mx-auto my-auto py-8">
+  <main class="w-full max-w-[332px] mx-auto my-auto py-12 auth-rise">
     {#if needsUnlockOnly && vaultStore.user}
-      <div class="mb-7">
-        <div class="inline-flex items-center gap-2 text-xs font-medium text-[var(--text-muted)] mb-2">
-          <Lock class="w-3.5 h-3.5" />
-          Vault Locked
-        </div>
-        <h1 class="text-3xl font-semibold tracking-tight">Welcome back, {vaultStore.user.displayName}</h1>
-        <p class="text-sm text-[var(--text-muted)] mt-1.5">
-          Enter your master password to decrypt your vault locally in memory.
+      <div class="mb-8">
+        <h1 class="text-[26px] font-medium tracking-[-0.02em] leading-tight">
+          Welcome back, {vaultStore.user.displayName}
+        </h1>
+        <p class="auth-muted text-sm mt-2">
+          Enter your password to continue.
         </p>
       </div>
 
-      <form onsubmit={handleSubmit} class="space-y-4">
-        <div class="surface-subtle rounded-xl px-3.5 py-2.5 text-xs text-[var(--text-muted)] flex items-center justify-between">
-          <span>{vaultStore.user.email}</span>
+      <form onsubmit={handleSubmit} class="flex flex-col">
+        <div class="flex items-center justify-between pb-3 mb-2 text-xs auth-muted auth-hairline-b">
+          <span class="truncate">{vaultStore.user.email}</span>
           <button
             type="button"
-            class="text-[var(--text)] font-medium hover:underline"
+            class="auth-link shrink-0 ml-3"
             onclick={() => vaultStore.logout()}
           >
             Switch account
           </button>
         </div>
 
-        <div>
-          <label class="block text-xs font-medium text-[var(--text-muted)] mb-1.5" for="unlock-pass">
-            Master Password
-          </label>
-          <div class="relative">
-            <input
-              id="unlock-pass"
-              type={showPass ? 'text' : 'password'}
-              class="input-clean w-full pr-10"
-              placeholder="Enter password to decrypt"
-              bind:value={password}
-              required
-              autocomplete="current-password"
-            />
-            <button
-              type="button"
-              class="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-faint)] hover:text-[var(--text)]"
-              onclick={() => (showPass = !showPass)}
-              aria-label="Toggle password visibility"
-            >
-              {#if showPass}<EyeOff class="w-4 h-4" />{:else}<Eye class="w-4 h-4" />{/if}
-            </button>
-          </div>
-        </div>
+        <label class="relative block">
+          <span class="sr-only">Password</span>
+          <input
+            id="unlock-pass"
+            type={showPass ? 'text' : 'password'}
+            class="auth-input pr-8"
+            placeholder="Password"
+            bind:value={password}
+            required
+            autocomplete="current-password"
+          />
+          <button
+            type="button"
+            class="auth-eye"
+            onclick={() => (showPass = !showPass)}
+            aria-label="Toggle password visibility"
+          >
+            {#if showPass}<EyeOff class="w-4 h-4" />{:else}<Eye class="w-4 h-4" />{/if}
+          </button>
+        </label>
 
         {#if error}
-          <p class="text-xs text-[var(--danger)] bg-[var(--danger-soft)] px-3 py-2 rounded-lg">{error}</p>
+          <p class="auth-err mt-3">{error}</p>
         {/if}
 
-        <button type="submit" disabled={busy} class="btn-primary w-full py-3 text-sm flex items-center justify-center gap-2">
-          {busy ? 'Decrypting locally...' : 'Unlock Vault'}
-          <ArrowRight class="w-4 h-4" />
+        <button type="submit" disabled={busy} class="auth-submit mt-7">
+          {busy ? 'Unlocking...' : 'Unlock'}
         </button>
       </form>
     {:else}
       <div class="mb-7">
-        {#if !vaultStore.initialized}
-          <span class="inline-block text-[11px] font-semibold uppercase tracking-wider text-[var(--accent)] mb-2">
-            First-Run Admin Setup
-          </span>
-          <h1 class="text-3xl font-semibold tracking-tight">Initialize Hisaably</h1>
-          <p class="text-sm text-[var(--text-muted)] mt-1.5">
-            Create the first admin account. Future users will require an invite code you generate.
-          </p>
-        {:else if mode === 'login'}
-          <h1 class="text-3xl font-semibold tracking-tight">Sign in to Hisaably</h1>
-          <p class="text-sm text-[var(--text-muted)] mt-1.5">
-            Your password decrypts your financial vault locally—the server never sees your plaintext.
-          </p>
-        {:else if mode === 'register'}
-          <h1 class="text-3xl font-semibold tracking-tight">Create private vault</h1>
-          <p class="text-sm text-[var(--text-muted)] mt-1.5">
-            Invite-only access. You'll receive a one-time Recovery Key on completion.
-          </p>
-        {:else}
-          <div class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] mb-2">
-            <KeyRound class="w-3.5 h-3.5" />
-            Zero-Knowledge Recovery
-          </div>
-          <h1 class="text-3xl font-semibold tracking-tight">Restore vault access</h1>
-          <p class="text-sm text-[var(--text-muted)] mt-1.5">
-            Use your one-time Recovery Key to unwrap your vault and set a new master password.
-          </p>
-        {/if}
+        <h1 class="text-[26px] font-medium tracking-[-0.02em] leading-tight">
+          {#if !vaultStore.initialized}
+            Set up Hisaably
+          {:else if mode === 'login'}
+            Sign in
+          {:else if mode === 'register'}
+            Create account
+          {:else}
+            Recover account
+          {/if}
+        </h1>
+        <p class="auth-muted text-sm mt-1.5">
+          Private personal finance.
+        </p>
       </div>
 
       {#if vaultStore.initialized}
-        <div class="grid grid-cols-3 p-1 rounded-full surface-subtle mb-6 text-xs font-medium">
+        <div class="flex items-center gap-5 mb-5 text-[13px] auth-hairline-b">
           <button
             type="button"
-            class="py-1.5 rounded-full transition-colors {mode === 'login' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+            class="auth-tab {mode === 'login' ? 'auth-tab-active' : ''}"
             onclick={() => { mode = 'login'; error = ''; }}
           >
-            Sign In
+            Sign in
           </button>
           <button
             type="button"
-            class="py-1.5 rounded-full transition-colors {mode === 'register' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+            class="auth-tab {mode === 'register' ? 'auth-tab-active' : ''}"
             onclick={() => { mode = 'register'; error = ''; }}
           >
-            Invite Signup
+            Invite signup
           </button>
           <button
             type="button"
-            class="py-1.5 rounded-full transition-colors {mode === 'recover' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+            class="auth-tab {mode === 'recover' ? 'auth-tab-active' : ''}"
             onclick={() => { mode = 'recover'; error = ''; }}
           >
             Recovery
@@ -200,138 +180,330 @@
         </div>
       {/if}
 
-      <form onsubmit={handleSubmit} class="space-y-4">
+      <form onsubmit={handleSubmit} class="flex flex-col">
         {#if mode === 'register'}
-          <div>
-            <label class="block text-xs font-medium text-[var(--text-muted)] mb-1.5" for="reg-name">Name</label>
+          <label class="block">
+            <span class="sr-only">Name</span>
             <input
               id="reg-name"
               type="text"
-              class="input-clean w-full"
-              placeholder="Irfan"
+              class="auth-input"
+              placeholder="Name"
               bind:value={displayName}
               required
             />
-          </div>
+          </label>
         {/if}
 
-        <div>
-          <label class="block text-xs font-medium text-[var(--text-muted)] mb-1.5" for="auth-email">Username or Email</label>
+        <label class="block">
+          <span class="sr-only">Username or email</span>
           <input
             id="auth-email"
             type="text"
-            class="input-clean w-full"
-            placeholder="irfan or you@domain.com"
+            class="auth-input"
+            placeholder="Username or email"
             bind:value={email}
             required
             autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
           />
-        </div>
+        </label>
 
         {#if mode === 'register' && vaultStore.initialized}
-          <div>
-            <label class="block text-xs font-medium text-[var(--text-muted)] mb-1.5" for="reg-invite">
-              Invite Code
-            </label>
+          <label class="block">
+            <span class="sr-only">Invite code</span>
             <input
               id="reg-invite"
               type="text"
-              class="input-clean w-full uppercase font-mono tracking-wider"
-              placeholder="HSB-XXXX-XXXX"
+              class="auth-input uppercase font-mono text-[14px] tracking-wider"
+              placeholder="Invite code"
               bind:value={inviteCode}
               required
             />
-          </div>
+          </label>
         {/if}
 
         {#if mode === 'recover'}
-          <div>
-            <label class="block text-xs font-medium text-[var(--text-muted)] mb-1.5" for="rec-key">
-              One-Time Recovery Key
-            </label>
+          <label class="block">
+            <span class="sr-only">Recovery key</span>
             <input
               id="rec-key"
               type="text"
-              class="input-clean w-full uppercase font-mono text-xs tracking-wider"
-              placeholder="HSBR-XXXX-XXXX-XXXX-XXXX-XXXX"
+              class="auth-input uppercase font-mono text-[13px] tracking-wider"
+              placeholder="Recovery key"
               bind:value={recoveryKey}
               required
             />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-[var(--text-muted)] mb-1.5" for="rec-new-pass">
-              New Master Password
-            </label>
+          </label>
+          <label class="relative block">
+            <span class="sr-only">New password</span>
             <input
               id="rec-new-pass"
               type={showPass ? 'text' : 'password'}
-              class="input-clean w-full"
-              placeholder="Minimum 8 characters"
+              class="auth-input pr-8"
+              placeholder="New password"
               bind:value={newPassword}
               required
               minlength="8"
+              autocomplete="new-password"
             />
-          </div>
+            <button
+              type="button"
+              class="auth-eye"
+              onclick={() => (showPass = !showPass)}
+              aria-label="Toggle password visibility"
+            >
+              {#if showPass}<EyeOff class="w-4 h-4" />{:else}<Eye class="w-4 h-4" />{/if}
+            </button>
+          </label>
         {:else}
-          <div>
-            <div class="flex items-center justify-between mb-1.5">
-              <label class="block text-xs font-medium text-[var(--text-muted)]" for="auth-pass">
-                Master Password
-              </label>
-              {#if mode === 'register'}
-                <button
-                  type="button"
-                  class="text-[11px] font-medium text-[var(--accent)] hover:underline"
-                  onclick={generateStrongPassword}
-                >
-                  Generate strong password
-                </button>
-              {/if}
-            </div>
-            <div class="relative">
-              <input
-                id="auth-pass"
-                type={showPass ? 'text' : 'password'}
-                class="input-clean w-full pr-10"
-                placeholder={mode === 'register' ? 'Minimum 8 characters' : 'Enter your master password'}
-                bind:value={password}
-                required
-                minlength={mode === 'register' ? 8 : 1}
-                autocomplete={mode === 'register' ? 'new-password' : 'current-password'}
-              />
+          <label class="relative block">
+            <span class="sr-only">Password</span>
+            <input
+              id="auth-pass"
+              type={showPass ? 'text' : 'password'}
+              class="auth-input pr-8"
+              placeholder="Password"
+              bind:value={password}
+              required
+              minlength={mode === 'register' ? 8 : 1}
+              autocomplete={mode === 'register' ? 'new-password' : 'current-password'}
+            />
+            <button
+              type="button"
+              class="auth-eye"
+              onclick={() => (showPass = !showPass)}
+              aria-label="Toggle password visibility"
+            >
+              {#if showPass}<EyeOff class="w-4 h-4" />{:else}<Eye class="w-4 h-4" />{/if}
+            </button>
+          </label>
+
+          {#if mode === 'register'}
+            <div class="flex justify-end mt-2.5">
               <button
                 type="button"
-                class="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--text-faint)] hover:text-[var(--text)]"
-                onclick={() => (showPass = !showPass)}
-                aria-label="Toggle password visibility"
+                class="text-[11px] auth-muted hover:opacity-100 auth-link"
+                onclick={generateStrongPassword}
               >
-                {#if showPass}<EyeOff class="w-4 h-4" />{:else}<Eye class="w-4 h-4" />{/if}
+                Generate password
               </button>
             </div>
-          </div>
+          {/if}
         {/if}
 
         {#if error}
-          <p class="text-xs text-[var(--danger)] bg-[var(--danger-soft)] px-3 py-2.5 rounded-lg">{error}</p>
+          <p class="auth-err mt-3">{error}</p>
         {/if}
 
-        <button type="submit" disabled={busy} class="btn-primary w-full py-3 text-sm flex items-center justify-center gap-2">
+        <button type="submit" disabled={busy} class="auth-submit mt-7">
           {#if busy}
-            Deriving AES-256 keys...
+            {mode === 'register' ? 'Creating...' : mode === 'recover' ? 'Restoring...' : 'Signing in...'}
           {:else if mode === 'register'}
-            {vaultStore.initialized ? 'Create Encrypted Vault' : 'Create Admin Vault'}
+            Create account
           {:else if mode === 'recover'}
-            Restore & Reset Password
+            Reset password
           {:else}
-            Sign In & Decrypt
+            Sign in
           {/if}
-          <ArrowRight class="w-4 h-4" />
         </button>
       </form>
     {/if}
   </main>
 
-  <footer class="max-w-md w-full mx-auto text-center text-[11px] text-[var(--text-faint)]">
-    AES-256-GCM client-side encryption · PBKDF2-SHA256 · Self-hosted open source
+  <footer class="w-full max-w-5xl mx-auto flex items-center justify-end">
+    <a
+      href={REPO_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="auth-oss-btn inline-flex items-center gap-1.5 text-[11px] font-medium"
+    >
+      <span>Self-hosted, open source</span>
+      <ArrowUpRight class="w-3 h-3 opacity-70" />
+    </a>
   </footer>
 </div>
+
+<style>
+  .auth-shell {
+    --auth-bg: #f5f3ee;
+    --auth-ink: #1c1b19;
+    --auth-muted: #8a867e;
+    --auth-line: #d9d5cc;
+    --auth-bad: #a8402f;
+    --auth-pill-hover: #ebe7de;
+    background: var(--auth-bg);
+    color: var(--auth-ink);
+  }
+
+  :global(.dark) .auth-shell {
+    --auth-bg: #131312;
+    --auth-ink: #ecebe7;
+    --auth-muted: #7b7871;
+    --auth-line: #2f2e2b;
+    --auth-bad: #e58a7c;
+    --auth-pill-hover: #1e1d1b;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not(.light)) .auth-shell {
+      --auth-bg: #131312;
+      --auth-ink: #ecebe7;
+      --auth-muted: #7b7871;
+      --auth-line: #2f2e2b;
+      --auth-bad: #e58a7c;
+      --auth-pill-hover: #1e1d1b;
+    }
+  }
+
+  .auth-rise {
+    animation: authRise 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+
+  @keyframes authRise {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .auth-muted {
+    color: var(--auth-muted);
+  }
+
+  .auth-hairline-b {
+    border-bottom: 1px solid var(--auth-line);
+  }
+
+  .auth-tab {
+    position: relative;
+    padding: 0 0 9px;
+    color: var(--auth-muted);
+    transition: color 0.18s ease;
+    cursor: pointer;
+  }
+
+  .auth-tab:hover {
+    color: var(--auth-ink);
+  }
+
+  .auth-tab-active {
+    color: var(--auth-ink);
+    font-weight: 500;
+  }
+
+  .auth-tab-active::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 1.5px;
+    background: var(--auth-ink);
+  }
+
+  .auth-input {
+    display: block;
+    width: 100%;
+    border: 0;
+    border-bottom: 1px solid var(--auth-line);
+    background: transparent;
+    padding: 15px 0 10px;
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--auth-ink);
+    border-radius: 0;
+    transition: border-color 0.2s ease;
+  }
+
+  .auth-input::placeholder {
+    color: var(--auth-muted);
+  }
+
+  .auth-input:focus {
+    outline: none;
+    border-bottom-color: var(--auth-ink);
+  }
+
+  .auth-eye {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-35%);
+    color: var(--auth-muted);
+    padding: 4px;
+    cursor: pointer;
+    transition: color 0.15s ease;
+  }
+
+  .auth-eye:hover {
+    color: var(--auth-ink);
+  }
+
+  .auth-submit {
+    height: 44px;
+    width: 100%;
+    border: 0;
+    border-radius: 4px;
+    background: var(--auth-ink);
+    color: var(--auth-bg);
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    transition: opacity 0.2s ease;
+  }
+
+  .auth-submit:hover:not(:disabled) {
+    opacity: 0.84;
+  }
+
+  .auth-submit:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .auth-err {
+    font-size: 13px;
+    color: var(--auth-bad);
+  }
+
+  .auth-link {
+    color: var(--auth-ink);
+    transition: opacity 0.15s ease;
+    cursor: pointer;
+  }
+
+  .auth-link:hover {
+    opacity: 0.7;
+  }
+
+  .auth-oss-btn {
+    padding: 6px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--auth-line);
+    color: var(--auth-muted);
+    background: transparent;
+    transition:
+      color 0.18s ease,
+      border-color 0.18s ease,
+      background-color 0.18s ease;
+  }
+
+  .auth-oss-btn:hover {
+    color: var(--auth-ink);
+    border-color: var(--auth-ink);
+    background: var(--auth-pill-hover);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .auth-rise {
+      animation: none;
+    }
+  }
+</style>
