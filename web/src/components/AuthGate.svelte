@@ -76,23 +76,33 @@
 </script>
 
 <div class="auth-shell min-h-dvh flex flex-col justify-between px-6 py-7 sm:px-10 sm:py-9">
-  <header class="w-full max-w-5xl mx-auto flex items-center justify-between">
-    <span class="text-[15px] font-medium tracking-[-0.015em]">Hisaably</span>
-    <span class="auth-muted inline-flex items-center gap-1.5 text-xs tracking-tight">
-      <Lock class="w-3 h-3 opacity-75" />
-      End-to-end encrypted
+  <header class="w-full max-w-5xl mx-auto flex items-start justify-between gap-4">
+    <span class="text-[21px] sm:text-[23px] font-semibold tracking-[-0.025em] leading-none pt-0.5">
+      Hisaably
     </span>
+    <div class="flex flex-col items-end gap-1.5 text-right">
+      <span class="auth-muted inline-flex items-center gap-1.5 text-xs tracking-tight">
+        <Lock class="w-3 h-3 opacity-75" />
+        End-to-end encrypted
+      </span>
+      <a
+        href={REPO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="auth-oss-link inline-flex items-center gap-1 text-xs"
+      >
+        <span>Self-hosted, open source</span>
+        <ArrowUpRight class="w-3 h-3 opacity-70" />
+      </a>
+    </div>
   </header>
 
-  <main class="w-full max-w-[332px] mx-auto my-auto py-12 auth-rise">
+  <main class="w-full max-w-[388px] mx-auto my-auto py-12 auth-rise">
     {#if needsUnlockOnly && vaultStore.user}
       <div class="mb-8">
-        <h1 class="text-[26px] font-medium tracking-[-0.02em] leading-tight">
+        <h1 class="text-[30px] font-medium tracking-[-0.02em] leading-tight">
           Welcome back, {vaultStore.user.displayName}
         </h1>
-        <p class="auth-muted text-sm mt-2">
-          Enter your password to continue.
-        </p>
       </div>
 
       <form onsubmit={handleSubmit} class="flex flex-col">
@@ -138,7 +148,7 @@
       </form>
     {:else}
       <div class="mb-7">
-        <h1 class="text-[26px] font-medium tracking-[-0.02em] leading-tight">
+        <h1 class="text-[30px] font-medium tracking-[-0.02em] leading-tight">
           {#if !vaultStore.initialized}
             Set up Hisaably
           {:else if mode === 'login'}
@@ -149,13 +159,10 @@
             Recover account
           {/if}
         </h1>
-        <p class="auth-muted text-sm mt-1.5">
-          Private personal finance.
-        </p>
       </div>
 
       {#if vaultStore.initialized}
-        <div class="flex items-center gap-5 mb-5 text-[13px] auth-hairline-b">
+        <div class="flex items-center gap-6 mb-5 text-[14px] auth-hairline-b">
           <button
             type="button"
             class="auth-tab {mode === 'login' ? 'auth-tab-active' : ''}"
@@ -312,17 +319,7 @@
     {/if}
   </main>
 
-  <footer class="w-full max-w-5xl mx-auto flex items-center justify-end">
-    <a
-      href={REPO_URL}
-      target="_blank"
-      rel="noopener noreferrer"
-      class="auth-oss-btn inline-flex items-center gap-1.5 text-[11px] font-medium"
-    >
-      <span>Self-hosted, open source</span>
-      <ArrowUpRight class="w-3 h-3 opacity-70" />
-    </a>
-  </footer>
+  <div class="h-6" aria-hidden="true"></div>
 </div>
 
 <style>
@@ -413,8 +410,8 @@
     border: 0;
     border-bottom: 1px solid var(--auth-line);
     background: transparent;
-    padding: 15px 0 10px;
-    font-size: 15px;
+    padding: 17px 0 11px;
+    font-size: 16px;
     line-height: 1.45;
     color: var(--auth-ink);
     border-radius: 0;
@@ -446,13 +443,13 @@
   }
 
   .auth-submit {
-    height: 44px;
+    height: 48px;
     width: 100%;
     border: 0;
     border-radius: 4px;
     background: var(--auth-ink);
     color: var(--auth-bg);
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 500;
     letter-spacing: 0.01em;
     cursor: pointer;
@@ -483,22 +480,20 @@
     opacity: 0.7;
   }
 
-  .auth-oss-btn {
-    padding: 6px 11px;
-    border-radius: 999px;
-    border: 1px solid var(--auth-line);
+  .auth-oss-link {
     color: var(--auth-muted);
-    background: transparent;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    text-decoration-thickness: 1px;
+    text-decoration-color: var(--auth-line);
     transition:
       color 0.18s ease,
-      border-color 0.18s ease,
-      background-color 0.18s ease;
+      text-decoration-color 0.18s ease;
   }
 
-  .auth-oss-btn:hover {
+  .auth-oss-link:hover {
     color: var(--auth-ink);
-    border-color: var(--auth-ink);
-    background: var(--auth-pill-hover);
+    text-decoration-color: var(--auth-ink);
   }
 
   @media (prefers-reduced-motion: reduce) {
