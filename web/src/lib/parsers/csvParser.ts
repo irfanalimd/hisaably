@@ -179,9 +179,6 @@ function parseRobinhoodGoldCardCsv(
 
   const drafts: ParsedTransactionDraft[] = [];
   const occCounts = new Map<string, number>();
-  let skippedDeclined = 0;
-  let pendingCount = 0;
-  let paymentCount = 0;
 
   // Determine row order (reverse-chronological vs chronological) so latest posted balance is exact even with multiple same-day rows
   const firstDatedRow = dataRows.find((r) => normalizeDateString(r[iDate] ?? '', new Date().getFullYear(), true));
@@ -203,7 +200,6 @@ function parseRobinhoodGoldCardCsv(
 
     const status = (row[iStatus] ?? 'Posted').trim().toLowerCase();
     if (status === 'declined' || status === 'void' || status === 'cancelled' || status === 'canceled') {
-      skippedDeclined++;
       continue;
     }
 
@@ -238,7 +234,6 @@ function parseRobinhoodGoldCardCsv(
     let merchant = rawMerchant || cleanMerchantName(rawDesc);
     if (isPayment) {
       merchant = 'Robinhood Gold Card Payment';
-      paymentCount++;
     } else if (/^(pro|the old pro)$/i.test(merchant) && /perplexit/i.test(rawDesc)) {
       merchant = 'Perplexity AI';
     } else if (/^roshani enterprises/i.test(merchant) && /gulf oil/i.test(rawDesc)) {
@@ -278,7 +273,6 @@ function parseRobinhoodGoldCardCsv(
     if (rawTime) noteParts.push(rawTime);
     if (status === 'pending') {
       noteParts.push('Pending');
-      pendingCount++;
     }
     if (rawPoints && rawPoints !== '0') noteParts.push(`${rawPoints} pts`);
 
@@ -299,21 +293,6 @@ function parseRobinhoodGoldCardCsv(
     });
   }
 
-  const warnings: string[] = [];
-  const summaryParts: string[] = [];
-  if (skippedDeclined > 0) {
-    summaryParts.push(`${skippedDeclined} declined charge${skippedDeclined === 1 ? '' : 's'} automatically excluded`);
-  }
-  if (paymentCount > 0) {
-    summaryParts.push(`${paymentCount} card bill payment${paymentCount === 1 ? '' : 's'} left unchecked as neutral transfers`);
-  }
-  if (pendingCount > 0) {
-    summaryParts.push(`${pendingCount} pending charge${pendingCount === 1 ? '' : 's'} included (will auto-deduplicate once posted)`);
-  }
-  if (summaryParts.length > 0) {
-    warnings.push(summaryParts.join(' · '));
-  }
-
   const accountHint: DetectedAccountHint = {
     institution: 'Robinhood',
     suggestedName: 'Robinhood Gold Card',
@@ -330,7 +309,7 @@ function parseRobinhoodGoldCardCsv(
     kindLabel: 'Robinhood Gold Card',
     accountHint,
     transactions: drafts,
-    warnings,
+    warnings: [],
   };
 }
 

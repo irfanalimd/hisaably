@@ -633,6 +633,7 @@ describe('Robinhood Gold Card & Generic CSV Statement Parsers', () => {
     const res = parseExtractedText('robinhood_gold_2026.csv', rhCsv, false, 'local:csv');
     expect(res.kind).toBe('robinhood_card_csv');
     expect(res.kindLabel).toBe('Robinhood Gold Card');
+    expect(res.warnings).toHaveLength(0);
     expect(res.accountHint).toMatchObject({
       institution: 'Robinhood',
       suggestedName: 'Robinhood Gold Card',
