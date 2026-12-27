@@ -63,20 +63,23 @@ export function normalizeLine(raw: string): string {
     .trim();
 }
 
+const STRONG_CARD_SIGNALS_RE =
+  /\b(new balance total|total credit line|credit access line|minimum payment due|purchases and adjustments|cash credit line|total amount due|minimum amount due|sapphire preferred|sapphire reserve|freedom unlimited|freedom flex|robinhood gold card|customized cash rewards|unlimited cash rewards|travel rewards|apple card)\b/i;
+
+const STRONG_BANK_HEADER_RE =
+  /\b(adv safebalance|safebalance banking|advantage banking|advantage plus|advantage savings|checking summary|savings summary|deposits and other additions|withdrawals and other subtractions|atm and debit card subtractions|daily ledger balance|txn date\s+value date)\b/i;
+
 export function isCreditCardStatement(text: string): boolean {
-  const head = text.slice(0, 1200);
+  const head = text.slice(0, 1800);
+  // 1. Unambiguous checking/savings header at top of statement wins over transaction text mentioning cards
+  if (STRONG_BANK_HEADER_RE.test(head)) return false;
+  // 2. Unambiguous credit-card summary fields win over page-3 autopay disclosures mentioning "checking or savings account"
+  if (STRONG_CARD_SIGNALS_RE.test(text)) return true;
+
   const hasCardSignals = CREDIT_CARD_SIGNALS_RE.test(text);
-  const hasCheckingSignals = BANK_CHECKING_SIGNALS_RE.test(text);
+  const hasCheckingSignals = BANK_CHECKING_SIGNALS_RE.test(head);
   if (hasCardSignals && !hasCheckingSignals) return true;
   if (hasCheckingSignals) return false;
-  if (
-    /\b(minimum payment due|total credit line|credit access line|purchases and adjustments|new balance total|total amount due|minimum amount due|sapphire|freedom unlimited|customized cash rewards|apple card)\b/i.test(
-      text,
-    ) ||
-    /\brobinhood gold card\b/i.test(head)
-  ) {
-    return true;
-  }
   return false;
 }
 
@@ -175,17 +178,20 @@ export function extractAccountHint(
 
   let last4 = detectedLast4;
   if (!last4) {
-    const acctMatch =
-      norm.match(
-        /account\s*(?:number|no\.?|#)[:\s]+((?:[x*#]{1,4}|[0-9]{1,4})(?:[\s-](?:[x*#]{1,4}|[0-9]{1,4}(?!\/))){1,4}|[x*#0-9]{4,20})\b/i,
-      ) ??
-      norm.match(
-        /card\s*(?:ending in|no\.?|number)[:\s]+((?:[x*#]{1,4}|[0-9]{1,4})(?:[\s-](?:[x*#]{1,4}|[0-9]{1,4}(?!\/))){1,4}|[x*#0-9]{4,20})\b/i,
-      );
-    if (acctMatch) {
-      const digits = acctMatch[1].replace(/\D/g, '');
-      if (digits.length >= 4) last4 = digits.slice(-4);
-    }
+    const extractFromSlice = (slice: string): string | undefined => {
+      const m =
+        slice.match(
+          /(?<!\b(?:to|from)\s+)account\s*(?:number|no\.?|#)[:\s]+((?:[x*#]{1,4}|[0-9]{1,4})(?:[\s-](?:[x*#]{1,4}|[0-9]{1,4}(?!\/))){1,4}|[x*#0-9]{4,20})\b/i,
+        ) ??
+        slice.match(
+          /(?<!\b(?:to|from)\s+)card\s*(?:ending in|no\.?|number)[:\s]+((?:[x*#]{1,4}|[0-9]{1,4})(?:[\s-](?:[x*#]{1,4}|[0-9]{1,4}(?!\/))){1,4}|[x*#0-9]{4,20})\b/i,
+        );
+      if (!m) return undefined;
+      const digits = m[1].replace(/\D/g, '');
+      return digits.length >= 4 ? digits.slice(-4) : undefined;
+    };
+    // Search statement header first so transfer lines ("Payment to ACCT# 1753") never hijack last4
+    last4 = extractFromSlice(norm.slice(0, 1800)) ?? extractFromSlice(norm);
   }
 
   let endingBalance: number | undefined;

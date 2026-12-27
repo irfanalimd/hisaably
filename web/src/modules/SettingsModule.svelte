@@ -42,6 +42,34 @@
   let backupNotice = $state('');
   let backupError = $state('');
 
+  // Vault Reset state
+  let pendingResetMode = $state<'statements' | 'full' | null>(null);
+  let resetBusy = $state(false);
+  let resetNotice = $state('');
+
+  async function runVaultReset(mode: 'statements' | 'full') {
+    resetBusy = true;
+    resetNotice = '';
+    try {
+      if (mode === 'statements') {
+        await vaultStore.resetVaultData({ clearStatementsAndAccounts: true });
+        resetNotice = 'Cleared all imported transactions and accounts. Ready to re-import cleanly.';
+      } else {
+        await vaultStore.resetVaultData({
+          clearStatementsAndAccounts: true,
+          clearInvestments: true,
+          clearSubscriptions: true,
+          clearManualNetWorth: true,
+          clearRulesAndCategories: true,
+        });
+        resetNotice = 'Vault reset to a clean slate. Previous backups remain restorable above.';
+      }
+      pendingResetMode = null;
+    } finally {
+      resetBusy = false;
+    }
+  }
+
   // Active Devices & Sessions state
   let sessions = $state<SessionInfo[]>([]);
   const sessionItems = $derived(
@@ -548,6 +576,75 @@
     {/if}
     {#if backupError}
       <p class="text-xs text-[var(--danger)]">{backupError}</p>
+    {/if}
+  </div>
+
+  <!-- Reset Vault Data -->
+  <div class="surface rounded-2xl p-5 space-y-3.5">
+    <div>
+      <h2 class="text-sm font-semibold">Reset Data</h2>
+      <p class="text-xs text-[var(--text-muted)] mt-0.5">
+        Clear stale imports and start fresh. Your login, keys, and encrypted GitHub backups stay intact.
+      </p>
+    </div>
+
+    {#if pendingResetMode}
+      <div class="surface-subtle rounded-xl p-3.5 border border-[var(--danger)]/35 space-y-2.5 text-xs">
+        <div class="font-medium text-[var(--text)]">
+          {#if pendingResetMode === 'statements'}
+            Clear {vaultStore.vault.transactions.length} transactions and {vaultStore.vault.accounts.length} accounts?
+          {:else}
+            Reset your entire vault (transactions, accounts, investments, subscriptions, rules)?
+          {/if}
+        </div>
+        <p class="text-[11px] text-[var(--text-muted)]">
+          {#if pendingResetMode === 'statements'}
+            Keeps your investments, subscriptions, categories, and rules.
+          {:else}
+            Resets everything to an empty vault. You can restore any earlier encrypted backup above.
+          {/if}
+        </p>
+        <div class="flex flex-wrap items-center gap-2 pt-0.5">
+          <button
+            type="button"
+            disabled={resetBusy}
+            class="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--danger)] text-white hover:opacity-90 disabled:opacity-50"
+            onclick={() => pendingResetMode && runVaultReset(pendingResetMode)}
+          >
+            {resetBusy ? 'Clearing...' : pendingResetMode === 'statements' ? 'Confirm Clear' : 'Confirm Full Reset'}
+          </button>
+          <button
+            type="button"
+            disabled={resetBusy}
+            class="btn-ghost px-3 py-1.5 text-xs"
+            onclick={() => (pendingResetMode = null)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    {:else}
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="btn-ghost surface px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 text-[var(--danger)]"
+          onclick={() => (pendingResetMode = 'statements')}
+        >
+          <Trash2 class="w-3.5 h-3.5" />
+          Clear Transactions & Accounts
+        </button>
+        <button
+          type="button"
+          class="btn-ghost px-3.5 py-2 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--danger)]"
+          onclick={() => (pendingResetMode = 'full')}
+        >
+          Reset Entire Vault
+        </button>
+      </div>
+    {/if}
+
+    {#if resetNotice}
+      <p class="text-xs text-[var(--accent)]">{resetNotice}</p>
     {/if}
   </div>
 

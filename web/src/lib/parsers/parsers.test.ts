@@ -911,4 +911,56 @@ describe('Robinhood Gold Card & Generic CSV Statement Parsers', () => {
     });
     expect(res.transactions).toHaveLength(3);
   });
+
+  it('detects BofA Credit Card PDF as credit_card ···1753 (never Checking ···4400) even when footer disclosures mention checking or savings account', () => {
+    const bofaCardPdf = `
+      Bank of America
+      Account# 4400 1234 5678 1753
+      Account Summary/Payment Information
+      Previous Balance $21.27
+      Payments and Other Credits -$171.27
+      Purchases and Adjustments $206.49
+      New Balance Total $56.49
+      Total Credit Line $10,000.00
+      Total Minimum Payment Due $35.00
+      Statement Closing Date 06/17/2026
+
+      Purchases and Adjustments
+      06/02  06/03  STARBUCKS STORE 9921  4401  1753  6.49
+      AutoPay Disclosure: You may set up automatic payments from your Bank of America checking or savings account.
+    `;
+    const res = parseExtractedText('eStmt_card_2026-06-17.pdf', bofaCardPdf, false, 'local:pdf.js');
+    expect(res.kind).toBe('bofa_statement');
+    expect(res.accountHint).toMatchObject({
+      institution: 'Bank of America',
+      suggestedName: 'BofA Credit Card ···1753',
+      type: 'credit_card',
+      last4: '1753',
+      endingBalance: 56.49,
+      creditLimit: 10000,
+    });
+  });
+
+  it('extracts last4=7825 from spaced BofA Checking Account number 4660 1234 7825 (never 4660 or transfer ACCT# 1753)', () => {
+    const bofaChkPdf = `
+      Bank of America
+      Your Adv SafeBalance Banking
+      Account number: 4660 1234 7825
+      for May 9, 2026 to June 9, 2026
+      Account summary
+      Beginning balance on May 9, 2026 $4,343.66
+      Ending balance on June 9, 2026 $2,128.82
+      Withdrawals and other subtractions
+      05/26/26  Online Banking transfer to SAV 7854 Confirmation# 827559851  -3,800.00
+      06/05/26  Online Scheduled Payment to ACCT# 1753 Confirmation# 999111222  -21.27
+    `;
+    const res = parseExtractedText('eStmt_chk_2026-06-09.pdf', bofaChkPdf, false, 'local:pdf.js');
+    expect(res.accountHint).toMatchObject({
+      institution: 'Bank of America',
+      suggestedName: 'BofA Checking ···7825',
+      type: 'checking',
+      last4: '7825',
+      endingBalance: 2128.82,
+    });
+  });
 });

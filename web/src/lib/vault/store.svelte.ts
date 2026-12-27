@@ -1587,6 +1587,45 @@ class VaultStore {
     if (patch.defaultWindowMode) this.windowMode = patch.defaultWindowMode;
   }
 
+  /**
+   * Cleanly wipes selected sections of the encrypted vault so the user can re-import
+   * statements from scratch without losing their login, encryption keys, or GitHub backups.
+   */
+  async resetVaultData(opts: {
+    clearStatementsAndAccounts?: boolean;
+    clearInvestments?: boolean;
+    clearSubscriptions?: boolean;
+    clearManualNetWorth?: boolean;
+    clearRulesAndCategories?: boolean;
+  }) {
+    this.mutate((v) => {
+      if (opts.clearStatementsAndAccounts) {
+        v.transactions = [];
+        v.accounts = [];
+        v.netWorthHistory = [];
+      }
+      if (opts.clearInvestments) {
+        v.holdings = [];
+        v.investmentActivities = [];
+      }
+      if (opts.clearSubscriptions) {
+        v.subscriptions = [];
+      }
+      if (opts.clearManualNetWorth) {
+        v.netWorthAccounts = [];
+      }
+      if (opts.clearRulesAndCategories) {
+        const fresh = createEmptyVault();
+        v.buckets = fresh.buckets;
+        v.merchantRules = [];
+      }
+    });
+    if (opts.clearStatementsAndAccounts) {
+      this.selectedAccountId = 'all';
+    }
+    await this.flushEncryptedSync();
+  }
+
   // Helper to convert any snapshot value from INR to display currency
   snapshotValue(inrAmount: number): number {
     return convertCurrency(
