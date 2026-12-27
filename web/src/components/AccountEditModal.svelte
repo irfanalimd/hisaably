@@ -340,6 +340,7 @@
               </span>
               <input
                 type="number"
+                inputmode="decimal"
                 step="0.01"
                 min="0"
                 class="input-clean w-full text-xs text-right font-semibold tabular"
@@ -353,6 +354,7 @@
                 <span class="text-[11px] font-medium text-[var(--text-muted)]">Credit Limit</span>
                 <input
                   type="number"
+                  inputmode="decimal"
                   step="0.01"
                   min="0"
                   class="input-clean w-full text-xs text-right tabular"
@@ -365,6 +367,7 @@
                 <span class="text-[11px] font-medium text-[var(--text-muted)]">Original Principal</span>
                 <input
                   type="number"
+                  inputmode="decimal"
                   step="0.01"
                   min="0"
                   class="input-clean w-full text-xs text-right tabular"
@@ -381,6 +384,7 @@
                 <span class="text-[11px] font-medium text-[var(--text-muted)]">APR (%)</span>
                 <input
                   type="number"
+                  inputmode="decimal"
                   step="0.01"
                   min="0"
                   max="100"
@@ -395,6 +399,7 @@
                   <span class="text-[11px] font-medium text-[var(--text-muted)]">Monthly Payment</span>
                   <input
                     type="number"
+                    inputmode="decimal"
                     step="0.01"
                     min="0"
                     class="input-clean w-full text-xs text-right tabular"

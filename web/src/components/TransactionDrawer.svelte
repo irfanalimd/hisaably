@@ -414,6 +414,7 @@
                 <span class="text-[11px] font-medium text-[var(--text-muted)]">Amount</span>
                 <input
                   type="number"
+                  inputmode="decimal"
                   step="0.01"
                   min="0.01"
                   class="input-clean w-full text-right text-sm font-semibold tabular"
@@ -672,6 +673,7 @@
 
                     <input
                       type="number"
+                      inputmode="decimal"
                       step="0.01"
                       min="0.01"
                       class="input-clean col-span-5 py-2 text-right font-semibold tabular text-xs"

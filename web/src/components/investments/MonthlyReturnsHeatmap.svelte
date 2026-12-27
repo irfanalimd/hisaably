@@ -20,6 +20,8 @@
   }
 
   let hovered = $state<CellInfo | null>(null);
+  let pinned = $state<CellInfo | null>(null);
+  const active = $derived(hovered ?? pinned);
 
   const matrix = $derived.by(() => {
     const valid = monthly.filter((m) => m.ret !== null);
@@ -87,21 +89,21 @@
 <div class="space-y-3">
   <div class="flex flex-wrap items-center justify-between gap-2 text-xs min-h-[26px]">
     <p class="text-[var(--text-muted)]">
-      Time-weighted return per month{benchmarkLabel ? ` · hover any cell to compare with ${benchmarkLabel}` : ''}
+      Time-weighted return per month{benchmarkLabel ? ` · tap or hover to compare with ${benchmarkLabel}` : ''}
     </p>
-    {#if hovered}
+    {#if active}
       <div class="inline-flex items-center gap-3 tabular bg-[var(--bg-subtle)] px-3 py-1 rounded-full">
-        <span class="font-semibold text-[var(--text)]">{hovered.label}</span>
+        <span class="font-semibold text-[var(--text)]">{active.label}</span>
         <span>
           Portfolio
-          <strong class={hovered.ret >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}>
-            {fmtSignedPct(hovered.ret, 1)}
+          <strong class={active.ret >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}>
+            {fmtSignedPct(active.ret, 1)}
           </strong>
         </span>
-        {#if hovered.bench !== null && benchmarkLabel}
+        {#if active.bench !== null && benchmarkLabel}
           <span class="text-[var(--text-muted)]">
             {benchmarkLabel}
-            <strong class="text-[var(--text)]">{fmtSignedPct(hovered.bench, 1)}</strong>
+            <strong class="text-[var(--text)]">{fmtSignedPct(active.bench, 1)}</strong>
           </span>
         {/if}
       </div>
@@ -120,55 +122,77 @@
     {/if}
   </div>
 
-  <div class="overflow-x-auto">
-    <table class="w-full min-w-[680px] border-separate border-spacing-1 text-[11.5px] tabular">
-      <thead>
-        <tr>
-          <th class="text-left text-[var(--text-faint)] font-medium px-1.5 py-1 w-12">Year</th>
-          {#each MONTHS as mon}
-            <th class="text-center text-[var(--text-faint)] font-medium py-1">{mon}</th>
-          {/each}
-          <th class="text-center text-[var(--text)] font-semibold py-1">Year</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each matrix.rows as row (row.year)}
+  <div class="relative">
+    <div class="overflow-x-auto no-scrollbar pr-5 sm:pr-0">
+      <table class="w-full min-w-[680px] border-separate border-spacing-1 text-[11.5px] tabular">
+        <thead>
           <tr>
-            <td class="font-semibold text-[var(--text-muted)] px-1.5 py-1">{row.year}</td>
-            {#each row.cells as cell, ci (ci)}
-              <td class="p-0">
-                {#if cell}
-                  <div
-                    role="presentation"
-                    class="hm-cell rounded-md py-2 px-1 text-center font-medium text-[var(--text)] transition-shadow duration-120 hover:ring-1 hover:ring-[var(--text)]/50 cursor-default"
-                    style={cellStyle(cell.ret, matrix.lim)}
-                    onmouseenter={() => (hovered = cell)}
-                    onmouseleave={() => (hovered = null)}
-                  >
-                    {fmtSignedPct(cell.ret, 1)}
-                  </div>
-                {:else}
-                  <div class="rounded-md py-2 px-1 text-center text-[var(--text-faint)] bg-[var(--bg-subtle)]/40">
-                    —
-                  </div>
-                {/if}
-              </td>
+            <th class="sticky left-0 z-10 bg-[var(--bg-elevated)] text-left text-[var(--text-faint)] font-medium px-1.5 py-1 w-12">Year</th>
+            {#each MONTHS as mon}
+              <th class="text-center text-[var(--text-faint)] font-medium py-1">{mon}</th>
             {/each}
-            <td class="p-0">
-              <div
-                role="presentation"
-                class="hm-cell rounded-md py-2 px-1.5 text-center font-semibold text-[var(--text)] transition-shadow duration-120 hover:ring-1 hover:ring-[var(--text)]/50 cursor-default"
-                style={cellStyle(row.yearCell.ret, matrix.lim)}
-                onmouseenter={() => (hovered = row.yearCell)}
-                onmouseleave={() => (hovered = null)}
-              >
-                {fmtSignedPct(row.yearCell.ret, 1)}
-              </div>
-            </td>
+            <th class="text-center text-[var(--text)] font-semibold py-1">Year</th>
           </tr>
-        {/each}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {#each matrix.rows as row (row.year)}
+            <tr>
+              <td class="sticky left-0 z-10 bg-[var(--bg-elevated)] font-semibold text-[var(--text-muted)] px-1.5 py-1">{row.year}</td>
+              {#each row.cells as cell, ci (ci)}
+                <td class="p-0">
+                  {#if cell}
+                    <button
+                      type="button"
+                      class="hm-cell w-full rounded-md py-2 px-1 text-center font-medium text-[var(--text)] transition-shadow duration-120 hover:ring-1 hover:ring-[var(--text)]/50 cursor-pointer {pinned?.label === cell.label ? 'ring-1 ring-[var(--text)]/75' : ''}"
+                      style={cellStyle(cell.ret, matrix.lim)}
+                      aria-pressed={pinned?.label === cell.label}
+                      onpointerenter={(e) => {
+                        if (e.pointerType === 'mouse') hovered = cell;
+                      }}
+                      onpointerleave={(e) => {
+                        if (e.pointerType === 'mouse') hovered = null;
+                      }}
+                      onclick={() => {
+                        pinned = pinned?.label === cell.label ? null : cell;
+                      }}
+                    >
+                      {fmtSignedPct(cell.ret, 1)}
+                    </button>
+                  {:else}
+                    <div class="rounded-md py-2 px-1 text-center text-[var(--text-faint)] bg-[var(--bg-subtle)]/40">
+                      —
+                    </div>
+                  {/if}
+                </td>
+              {/each}
+              <td class="p-0">
+                <button
+                  type="button"
+                  class="hm-cell w-full rounded-md py-2 px-1.5 text-center font-semibold text-[var(--text)] transition-shadow duration-120 hover:ring-1 hover:ring-[var(--text)]/50 cursor-pointer {pinned?.label === row.yearCell.label ? 'ring-1 ring-[var(--text)]/75' : ''}"
+                  style={cellStyle(row.yearCell.ret, matrix.lim)}
+                  aria-pressed={pinned?.label === row.yearCell.label}
+                  onpointerenter={(e) => {
+                    if (e.pointerType === 'mouse') hovered = row.yearCell;
+                  }}
+                  onpointerleave={(e) => {
+                    if (e.pointerType === 'mouse') hovered = null;
+                  }}
+                  onclick={() => {
+                    pinned = pinned?.label === row.yearCell.label ? null : row.yearCell;
+                  }}
+                >
+                  {fmtSignedPct(row.yearCell.ret, 1)}
+                </button>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    <div
+      class="sm:hidden pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-[var(--bg-elevated)] to-transparent"
+      aria-hidden="true"
+    ></div>
   </div>
 </div>
 

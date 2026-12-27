@@ -173,6 +173,7 @@
             </div>
             <input
               type="number"
+              inputmode="decimal"
               min="0"
               class="input-clean w-28 py-1 text-xs tabular text-right"
               placeholder={`Target (${vaultStore.vault.preferences.displayCurrency})`}
@@ -210,6 +211,7 @@
               <div class="flex items-center gap-1.5 shrink-0">
                 <input
                   type="number"
+                  inputmode="decimal"
                   min="0"
                   title="Planned monthly target"
                   placeholder="Target"

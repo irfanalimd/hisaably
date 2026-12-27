@@ -623,9 +623,9 @@
         <option value="INR">₹ INR</option>
       </select>
       <input type="text" class="input-clean text-xs" placeholder="Broker" bind:value={broker} />
-      <input type="number" step="0.0001" class="input-clean text-xs tabular" placeholder="Qty / Units" bind:value={quantity} required />
-      <input type="number" step="0.01" class="input-clean text-xs tabular" placeholder="Avg Cost" bind:value={avgCost} />
-      <input type="number" step="0.01" class="input-clean text-xs tabular" placeholder="Current Price" bind:value={currentPrice} required />
+      <input type="number" inputmode="decimal" step="0.0001" class="input-clean text-xs tabular" placeholder="Qty / Units" bind:value={quantity} required />
+      <input type="number" inputmode="decimal" step="0.01" class="input-clean text-xs tabular" placeholder="Avg Cost" bind:value={avgCost} />
+      <input type="number" inputmode="decimal" step="0.01" class="input-clean text-xs tabular" placeholder="Current Price" bind:value={currentPrice} required />
       <button type="submit" class="btn-primary text-xs py-2 col-span-2 sm:col-span-3">Save Holding</button>
     </form>
   {/if}
@@ -973,7 +973,8 @@
             </span>
           </div>
           <span class="text-[11px] text-[var(--text-faint)]">
-            Hover price to edit
+            <span class="sm:hidden">Tap price to edit</span>
+            <span class="hidden sm:inline">Hover price to edit</span>
           </span>
         </div>
 

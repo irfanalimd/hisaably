@@ -68,6 +68,15 @@
   // Multi-select bulk move (supports Shift+Click range selection!)
   let selectedIds = $state<string[]>([]);
   let lastClickedIdx = $state<number | null>(null);
+  let mobileSelectMode = $state(false);
+
+  function toggleMobileSelectMode() {
+    mobileSelectMode = !mobileSelectMode;
+    if (!mobileSelectMode) {
+      selectedIds = [];
+      lastClickedIdx = null;
+    }
+  }
 
   // Merchant bulk-apply smart toast after moving a single transaction
   let merchantPrompt = $state<{
@@ -361,10 +370,10 @@
       </h1>
     </div>
 
-    <div class="flex flex-wrap items-center gap-2">
+    <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
       <button
         type="button"
-        class="btn-ghost surface px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
+        class="btn-ghost surface min-h-[40px] sm:min-h-0 px-2.5 sm:px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
         onclick={() => (rulesOpen = true)}
         title="Manage merchant auto-categorization rules"
       >
@@ -379,7 +388,7 @@
 
       <button
         type="button"
-        class="btn-ghost surface px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
+        class="btn-ghost surface min-h-[40px] sm:min-h-0 px-2.5 sm:px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
         onclick={() => (managerOpen = true)}
       >
         <FolderTree class="w-3.5 h-3.5" />
@@ -388,7 +397,7 @@
 
       <button
         type="button"
-        class="btn-ghost surface p-2 text-xs font-medium inline-flex items-center justify-center disabled:opacity-40"
+        class="btn-ghost surface min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-2 text-xs font-medium inline-flex items-center justify-center disabled:opacity-40"
         onclick={exportFilteredCsv}
         disabled={filteredRows.length === 0}
         title="Export filtered ledger as CSV"
@@ -399,7 +408,7 @@
 
       <button
         type="button"
-        class="btn-primary px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
+        class="btn-primary min-h-[40px] sm:min-h-0 px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
         onclick={() => (vaultStore.quickAddOpen = true)}
       >
         <Plus class="w-3.5 h-3.5" />
@@ -590,9 +599,14 @@
     </div>
   {:else}
     <div class="surface rounded-2xl overflow-hidden">
-      <!-- Slim Selection Header -->
-      <div class="px-4 py-2 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-        <label class="inline-flex items-center gap-2 cursor-pointer select-none" title="Shift+Click to select a range">
+      <!-- Slim Selection Header (mobile hides checkboxes until Select mode is toggled) -->
+      <div class="px-4 py-1.5 sm:py-2 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+        <label
+          class="items-center gap-2 cursor-pointer select-none min-h-[32px] sm:min-h-0 {mobileSelectMode
+            ? 'inline-flex'
+            : 'hidden sm:inline-flex'}"
+          title="Shift+Click to select a range"
+        >
           <input
             type="checkbox"
             checked={selectedIds.length > 0 && selectedIds.length === filteredRows.length}
@@ -605,6 +619,22 @@
               : 'Select all'}
           </span>
         </label>
+
+        {#if !mobileSelectMode}
+          <span class="sm:hidden tabular">
+            {filteredRows.length} {filteredRows.length === 1 ? 'transaction' : 'transactions'}
+          </span>
+        {/if}
+
+        <button
+          type="button"
+          class="sm:hidden btn-ghost min-h-[32px] px-2.5 -mr-2 text-xs font-semibold {mobileSelectMode
+            ? 'text-[var(--accent)]'
+            : 'text-[var(--text)]'}"
+          onclick={toggleMobileSelectMode}
+        >
+          {mobileSelectMode ? 'Done' : 'Select'}
+        </button>
       </div>
 
       <div class="divide-y divide-[var(--border)]">
@@ -622,7 +652,9 @@
                   e.stopPropagation();
                   toggleRowSelection(idx, row.tx.id, e.shiftKey);
                 }}
-                class="accent-[var(--accent)] shrink-0 cursor-pointer"
+                class="accent-[var(--accent)] shrink-0 cursor-pointer w-4 h-4 sm:w-auto sm:h-auto {mobileSelectMode
+                  ? ''
+                  : 'hidden sm:block'}"
                 aria-label={`Select ${row.tx.merchant}`}
               />
 
@@ -649,10 +681,10 @@
                     {/if}
                   </div>
                 </button>
-                <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)] mt-0.5 tabular">
+                <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] text-[var(--text-muted)] mt-1 tabular">
                   <button
                     type="button"
-                    class="sm:hidden text-[10px] font-medium rounded-full px-2 py-0.5 surface-subtle inline-flex items-center gap-1 max-w-[160px] text-[var(--text)]"
+                    class="sm:hidden min-h-[28px] text-[11px] font-medium rounded-full px-2.5 py-1 surface-subtle inline-flex items-center gap-1.5 max-w-[175px] text-[var(--text)]"
                     onclick={() => openRowPicker(row.tx)}
                     aria-label={`Change category for ${row.tx.merchant}`}
                   >
