@@ -9,6 +9,7 @@
     Trash2,
     X,
   } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import type { Bucket, Currency, SubscriptionItem } from '../lib/types';
   import {
     convertCurrency,
@@ -140,6 +141,12 @@
   });
 
   const selectedDayBills = $derived(monthBillsMap.get(selectedDayIso) ?? []);
+  const selectedDayTotal = $derived(
+    selectedDayBills.reduce(
+      (sum, b) => sum + convertCurrency(b.amount, b.currency, currency, prefs.usdToInrRate),
+      0,
+    ),
+  );
   const selectedDayLabel = $derived(
     selectedDayIso
       ? parseISODate(selectedDayIso).toLocaleDateString('en-US', {
@@ -148,6 +155,9 @@
           day: 'numeric',
         })
       : '',
+  );
+  const editingSub = $derived(
+    editingId ? (vaultStore.vault.subscriptions.find((s) => s.id === editingId) ?? null) : null,
   );
 
   interface DetectedRecurring {
@@ -340,6 +350,15 @@
     editCadence = sub.cadence;
     editNextBillDate = sub.nextBillDate;
     editBucketId = sub.bucketId || 'subscriptions';
+  }
+
+  function openBillEdit(bill: SubscriptionItem) {
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches) {
+      startEdit(bill);
+      return;
+    }
+    viewMode = 'list';
+    startEdit(bill);
   }
 
   function cancelEdit() {
@@ -631,11 +650,19 @@
 
       <!-- Selected Day Detail Strip -->
       <div class="p-4 hairline-t bg-[var(--bg-subtle)] space-y-2.5">
-        <div class="flex items-center justify-between text-xs">
+        <div class="flex items-center justify-between gap-2 text-xs">
           <span class="font-semibold">{selectedDayLabel}</span>
-          <span class="text-[11px] text-[var(--text-muted)] tabular">
-            {selectedDayBills.length} {selectedDayBills.length === 1 ? 'item' : 'items'}
-          </span>
+          <div class="flex items-center gap-2 tabular shrink-0">
+            {#if selectedDayBills.length > 0}
+              <span class="font-semibold text-[var(--text)]">
+                {formatMoney(selectedDayTotal, currency)}
+              </span>
+              <span class="text-[var(--text-faint)]">·</span>
+            {/if}
+            <span class="text-[11px] text-[var(--text-muted)]">
+              {selectedDayBills.length} {selectedDayBills.length === 1 ? 'item' : 'items'}
+            </span>
+          </div>
         </div>
 
         {#if selectedDayBills.length === 0}
@@ -643,7 +670,12 @@
         {:else}
           <div class="divide-y divide-[var(--border)] hairline-t">
             {#each selectedDayBills as bill (bill.id)}
-              <div class="py-2.5 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                class="w-full py-2.5 flex items-center justify-between gap-3 text-left transition-colors active:bg-[var(--bg-elevated)]/60"
+                onclick={() => openBillEdit(bill)}
+                aria-label={`Edit ${bill.name}`}
+              >
                 <div class="flex items-center gap-2.5 min-w-0">
                   <span
                     class="w-2.5 h-2.5 rounded-full shrink-0"
@@ -651,29 +683,19 @@
                   ></span>
                   <div class="min-w-0">
                     <div class="text-xs font-semibold truncate">{bill.name}</div>
-                    <div class="text-[11px] text-[var(--text-muted)]">
+                    <div class="text-[11px] text-[var(--text-muted)] truncate">
                       {bucketLabel(bill.bucketId)} · <span class="capitalize">{bill.cadence}</span>
                     </div>
                   </div>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
+                <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   <span class="text-xs font-semibold tabular">
                     {formatMoney(bill.amount, bill.currency)}
                   </span>
-                  <button
-                    type="button"
-                    class="btn-ghost p-1"
-                    title="Edit recurring bill"
-                    onclick={() => {
-                      viewMode = 'list';
-                      startEdit(bill);
-                    }}
-                    aria-label={`Edit ${bill.name}`}
-                  >
-                    <Pencil class="w-3.5 h-3.5" />
-                  </button>
+                  <ChevronRight class="sm:hidden w-4 h-4 text-[var(--text-faint)]" />
+                  <Pencil class="hidden sm:block w-3.5 h-3.5 text-[var(--text-muted)]" />
                 </div>
-              </div>
+              </button>
             {/each}
           </div>
         {/if}
@@ -723,11 +745,50 @@
     {:else}
       <div class="surface rounded-2xl divide-y divide-[var(--border)]">
         {#each vaultStore.vault.subscriptions as sub (sub.id)}
+          <!-- Mobile 1-tap row (opens iOS bottom sheet editor) -->
+          <button
+            type="button"
+            class="sm:hidden w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left transition-colors active:bg-[var(--bg-subtle)]/70 {sub.active
+              ? ''
+              : 'opacity-55'}"
+            onclick={() => startEdit(sub)}
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 min-w-0">
+                <span
+                  class="w-2 h-2 rounded-full shrink-0"
+                  style={`background:${sub.active ? bucketColor(sub.bucketId) : 'var(--border-strong)'}`}
+                ></span>
+                <span class="text-sm font-medium truncate">{sub.name}</span>
+                {#if !sub.active}
+                  <span class="text-[10px] px-1.5 py-0.5 rounded-full surface-subtle text-[var(--text-muted)] shrink-0">
+                    Paused
+                  </span>
+                {/if}
+              </div>
+              <div class="text-[11px] text-[var(--text-muted)] mt-1 tabular truncate">
+                {bucketLabel(sub.bucketId)} · <span class="capitalize">{sub.cadence}</span> · Next {sub.nextBillDate}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              <div class="text-right tabular">
+                <div class="text-sm font-semibold">{formatMoney(sub.amount, sub.currency)}</div>
+                {#if sub.currency !== currency}
+                  <div class="text-[10px] text-[var(--text-faint)]">
+                    ≈ {formatMoney(convertCurrency(sub.amount, sub.currency, currency, prefs.usdToInrRate), currency)}
+                  </div>
+                {/if}
+              </div>
+              <ChevronRight class="w-4 h-4 text-[var(--text-faint)] shrink-0" />
+            </div>
+          </button>
+
           {#if editingId === sub.id}
-            <!-- Inline Edit Form -->
+            <!-- Desktop Inline Edit Form -->
             <form
               onsubmit={(e) => saveEdit(e, sub)}
-              class="p-4 bg-[var(--bg-subtle)] space-y-3 text-xs"
+              class="hidden sm:block p-4 bg-[var(--bg-subtle)] space-y-3 text-xs"
             >
               <div class="flex items-center justify-between">
                 <span class="text-[11px] font-semibold text-[var(--text-muted)]">
@@ -794,7 +855,7 @@
             </form>
           {:else}
             <div
-              class="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 group hover:bg-[var(--bg-subtle)]/40 transition-colors {sub.active
+              class="hidden sm:flex px-4 py-3.5 items-center justify-between gap-3 group hover:bg-[var(--bg-subtle)]/40 transition-colors {sub.active
                 ? ''
                 : 'opacity-50'}"
             >
@@ -825,8 +886,8 @@
                 </div>
               </button>
 
-              <div class="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 pt-2 hairline-t sm:pt-0 sm:border-t-0">
-                <div class="text-left sm:text-right tabular">
+              <div class="flex items-center justify-end gap-2.5 shrink-0">
+                <div class="text-right tabular">
                   <div class="text-sm font-semibold">{formatMoney(sub.amount, sub.currency)}</div>
                   {#if sub.currency !== currency}
                     <div class="text-[10px] text-[var(--text-faint)]">
@@ -835,10 +896,10 @@
                   {/if}
                 </div>
 
-                <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <div class="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    class="btn-ghost p-2 sm:p-1.5"
+                    class="btn-ghost p-1.5"
                     onclick={() => startEdit(sub)}
                     aria-label={`Edit ${sub.name}`}
                     title="Edit"
@@ -848,7 +909,7 @@
 
                   <button
                     type="button"
-                    class="text-[11px] font-medium px-2.5 py-1.5 sm:py-1 rounded-full surface-subtle hover:text-[var(--text)]"
+                    class="text-[11px] font-medium px-2.5 py-1 rounded-full surface-subtle hover:text-[var(--text)]"
                     onclick={() => toggleActive(sub)}
                   >
                     {sub.active ? 'Pause' : 'Resume'}
@@ -856,7 +917,7 @@
 
                   <button
                     type="button"
-                    class="btn-ghost p-2 sm:p-1.5 hover:text-[var(--danger)]"
+                    class="btn-ghost p-1.5 hover:text-[var(--danger)]"
                     onclick={() => vaultStore.deleteSubscription(sub.id)}
                     aria-label="Delete subscription"
                   >
@@ -916,3 +977,142 @@
     </section>
   {/if}
 </div>
+
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && editingSub) cancelEdit();
+  }}
+/>
+
+<!-- Mobile Bottom Sheet Editor for Subscriptions & Recurring Bills -->
+{#if editingSub}
+  <div
+    class="sm:hidden fixed inset-0 z-50 flex items-end justify-center animate-backdrop"
+    role="dialog"
+    aria-modal="true"
+    aria-label={`Edit ${editingSub.name}`}
+  >
+    <button
+      type="button"
+      class="fixed inset-0 bg-black/45 backdrop-blur-xs cursor-default"
+      aria-label="Close subscription editor"
+      onclick={cancelEdit}
+    ></button>
+
+    <div
+      {@attach swipeToDismiss(cancelEdit)}
+      class="relative z-10 surface animate-sheet w-full rounded-t-[20px] max-h-[88dvh] flex flex-col overflow-hidden safe-bottom"
+    >
+      <div class="sheet-grab" aria-hidden="true"></div>
+
+      <div class="px-5 pt-1.5 pb-3 hairline-b flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <h2 class="text-[15px] font-semibold tracking-tight truncate">Edit Recurring</h2>
+          <p class="text-[11px] text-[var(--text-muted)] truncate">
+            {editingSub.active ? 'Active' : 'Paused'} · {bucketLabel(editingSub.bucketId)}
+          </p>
+        </div>
+        <button
+          type="button"
+          class="btn-ghost min-w-[40px] min-h-[40px] -mr-2 inline-flex items-center justify-center shrink-0"
+          onclick={cancelEdit}
+          aria-label="Close"
+        >
+          <X class="w-4 h-4" />
+        </button>
+      </div>
+
+      <form onsubmit={(e) => editingSub && saveEdit(e, editingSub)} class="overflow-y-auto overscroll-contain p-5 space-y-4">
+        <label class="block">
+          <span class="block text-xs font-medium text-[var(--text-muted)] mb-1.5">Merchant</span>
+          <input
+            type="text"
+            class="input-clean w-full"
+            placeholder="Name"
+            bind:value={editName}
+            required
+          />
+        </label>
+
+        <div class="grid grid-cols-3 gap-2.5">
+          <label class="block col-span-2">
+            <span class="block text-xs font-medium text-[var(--text-muted)] mb-1.5">Amount</span>
+            <input
+              type="number"
+              inputmode="decimal"
+              step="0.01"
+              min="0.01"
+              class="input-clean w-full tabular"
+              bind:value={editAmount}
+              required
+            />
+          </label>
+          <label class="block">
+            <span class="block text-xs font-medium text-[var(--text-muted)] mb-1.5">Currency</span>
+            <select class="input-clean w-full" bind:value={editCurrency}>
+              <option value="USD">USD</option>
+              <option value="INR">INR</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <label class="block">
+            <span class="block text-xs font-medium text-[var(--text-muted)] mb-1.5">Cadence</span>
+            <select class="input-clean w-full" bind:value={editCadence}>
+              <option value="monthly">Monthly</option>
+              <option value="yearly">Yearly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="weekly">Weekly</option>
+            </select>
+          </label>
+          <label class="block">
+            <span class="block text-xs font-medium text-[var(--text-muted)] mb-1.5">Next Bill Date</span>
+            <input
+              type="date"
+              class="input-clean w-full tabular"
+              bind:value={editNextBillDate}
+              required
+            />
+          </label>
+        </div>
+
+        <label class="block">
+          <span class="block text-xs font-medium text-[var(--text-muted)] mb-1.5">Category</span>
+          <select class="input-clean w-full" bind:value={editBucketId}>
+            {#each categoryOptions as opt (opt.id)}
+              <option value={opt.id}>{opt.label}</option>
+            {/each}
+          </select>
+        </label>
+
+        <div class="pt-2 hairline-t flex items-center justify-between gap-2">
+          <button
+            type="button"
+            class="surface-subtle min-h-[44px] px-4 rounded-full text-xs font-medium text-[var(--text)]"
+            onclick={() => editingSub && toggleActive(editingSub)}
+          >
+            {editingSub.active ? 'Pause' : 'Resume'}
+          </button>
+
+          <button
+            type="button"
+            class="btn-ghost min-h-[44px] px-3.5 text-xs font-medium text-[var(--danger)] inline-flex items-center gap-1.5"
+            onclick={() => {
+              if (!editingSub) return;
+              vaultStore.deleteSubscription(editingSub.id);
+              cancelEdit();
+            }}
+          >
+            <Trash2 class="w-4 h-4" />
+            Delete
+          </button>
+        </div>
+
+        <button type="submit" class="btn-primary w-full min-h-[44px] text-sm">
+          Save Changes
+        </button>
+      </form>
+    </div>
+  </div>
+{/if}

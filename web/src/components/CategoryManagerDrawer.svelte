@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ArrowRightLeft, CornerDownRight, Plus, Trash2, X } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import type { Bucket } from '../lib/types';
   import { vaultStore } from '../lib/vault/store.svelte';
 
@@ -114,7 +115,10 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface sm:hairline-l animate-sheet-drawer w-full sm:max-w-lg rounded-t-[20px] sm:rounded-none max-h-[88dvh] sm:max-h-none sm:h-dvh flex flex-col overflow-hidden safe-bottom sm:pb-0">
+    <div
+      {@attach swipeToDismiss(() => (open = false))}
+      class="relative z-10 surface sm:hairline-l animate-sheet-drawer w-full sm:max-w-lg rounded-t-[20px] sm:rounded-none max-h-[88dvh] sm:max-h-none sm:h-dvh flex flex-col overflow-hidden safe-bottom sm:pb-0"
+    >
       <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <div class="px-5 pt-2 pb-4 sm:py-4 hairline-b flex items-center justify-between gap-2">
         <div>

@@ -52,7 +52,6 @@ import {
   resolveQuoteCurrency,
   writeLocalMarketCache,
 } from './marketPrices';
-import { deriveHoldingsFromActivities } from './portfolioAnalytics';
 import {
   applyMerchantRulesToTransactions,
   applyTransactionPatch,
@@ -167,6 +166,12 @@ async function readEncryptedCache(
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
 
+export type HoldingsDeriver = (
+  activities: InvestmentActivity[],
+  existingHoldings?: InvestmentHolding[],
+  marketPrices?: Record<string, MarketPriceSeries>,
+) => Omit<InvestmentHolding, 'id' | 'updatedAt'>[];
+
 class VaultStore {
   // Auth & server state
   booting = $state(true);
@@ -238,6 +243,13 @@ class VaultStore {
   // In-memory only DEK (never persisted to localStorage/cookies)
   private dek: CryptoKey | null = null;
   private syncTimer: ReturnType<typeof setTimeout> | null = null;
+  private holdingsDeriver: HoldingsDeriver | null = null;
+  private holdingsDeriverLoading: Promise<HoldingsDeriver> | null = null;
+  private pendingDeriveBrokers = new Set<string>();
+
+  registerHoldingsDeriver(fn: HoldingsDeriver) {
+    this.holdingsDeriver = fn;
+  }
 
   async init() {
     this.booting = true;
@@ -642,7 +654,7 @@ class VaultStore {
     const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
     const effectiveDark = theme === 'dark' || (theme === 'system' && prefersDark);
     root.classList.toggle('dark', effectiveDark);
-    root.classList.toggle('light', theme === 'light' || (theme === 'system' && !prefersDark));
+    root.classList.toggle('light', theme === 'light');
 
     const metaList = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
     if (metaList.length > 0) {
@@ -1398,12 +1410,32 @@ class VaultStore {
   }
 
   private syncBrokerHoldingsFromActivities(v: VaultData, brokers: Set<string>) {
+    if (!this.holdingsDeriver) {
+      for (const b of brokers) this.pendingDeriveBrokers.add(b);
+      if (!this.holdingsDeriverLoading) {
+        this.holdingsDeriverLoading = import('./portfolioAnalytics').then((m) => {
+          this.registerHoldingsDeriver(m.deriveHoldingsFromActivities);
+          const pending = new Set(this.pendingDeriveBrokers);
+          this.pendingDeriveBrokers.clear();
+          this.holdingsDeriverLoading = null;
+          if (pending.size > 0 && this.unlocked) {
+            this.mutate((draft) => {
+              this.syncBrokerHoldingsFromActivities(draft, pending);
+            });
+            this.recordNetWorthSnapshot();
+          }
+          return m.deriveHoldingsFromActivities;
+        });
+      }
+      return;
+    }
+
     const now = new Date().toISOString();
     const brokerLower = new Set(Array.from(brokers).map((b) => b.trim().toLowerCase()));
     const scopedActs = v.investmentActivities.filter((a) =>
       brokerLower.has((a.broker || 'Robinhood').trim().toLowerCase()),
     );
-    const derived = deriveHoldingsFromActivities(scopedActs, v.holdings, this.marketPrices);
+    const derived = this.holdingsDeriver(scopedActs, v.holdings, this.marketPrices);
 
     // Keep holdings from other brokers intact; replace holdings for affected brokers with derived open positions
     const retained: InvestmentHolding[] = v.holdings.filter(

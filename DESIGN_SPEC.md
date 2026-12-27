@@ -178,3 +178,35 @@ Focused on calm, high-frequency mobile workflows on **`390×844` (iOS Safari & M
 - **`HoldingsTable.svelte`:** Added dedicated mobile card list (`md:hidden`) with mobile sort selector + direction toggle, Row 1 (dot, ticker, type pill, market value), Row 2 (name, total return), Row 3 (shares · avg · tappable mark price, weight %, `40×40px` pencil edit trigger with `inputmode="decimal"` inline edit). Desktop `<table>` remains unchanged on `md:`+.
 - **`NetWorthModule.svelte`:** On `<640px`, replaced inline balance `<input>` on account rows with a single-line tappable balance + chevron button (`min-h-[40px]`) opening `AccountEditModal`, preserving full account names and keeping desktop inline editing on `sm:`+.
 - **`SubscriptionsModule.svelte`:** Added `<640px` right-edge fade hint on the horizontal `Upcoming in 30 Days` scroll strip matching the editorial scroll cue pattern.
+
+---
+
+## 10. Native Sheet Gestures, Keychain Auth & Cold-Boot Trim (Cycle 3)
+
+Focused on native iOS feel, password-manager compatibility, and leaner initial mobile parse on **`390×844` (iOS Safari & Mobile Chrome)**.
+
+### Swipe-Down-to-Dismiss Bottom Sheets (`web/src/lib/ui/sheetSwipe.ts`)
+- Zero-dependency Svelte 5 attachment `swipeToDismiss(onClose)` mounted via `{@attach ...}` on the **sheet panel element** (never the backdrop) across all **12** existing mobile sheets (`MobileMoreSheet`, `QuickAddModal`, `AskDrawer`, `CategoryPickerModal`, `TransactionDrawer`, `AccountEditModal`, `BudgetPacingModal`, `CategoryManagerDrawer`, `MerchantRulesDrawer`, `TriageDrawer`, `AccountSwitcher`, `NotificationBell`) plus the new mobile `SubscriptionsModule` edit bottom sheet.
+- Active only on `(max-width: 639px)`; ignores `input`/`textarea`/`select`/`[contenteditable]`/`[data-no-sheet-swipe]` touches; starts from `.sheet-grab` / top 44px handle OR when the closest scrollable ancestor has `scrollTop <= 0`.
+- Commits vertically only after `dy > 6` and `dy > |dx| * 1.15` (preserving horizontal chip rails and inner upward scrolling); clears inline `animation`/`transition` and drives compositor-only `translate3d(0, dy, 0)` (keeping `animation: none` after drag so snap-back never replays the mount keyframe).
+- Dismisses when `dy > 96` or downward velocity `> 0.55 px/ms` (with `dy > 32`); otherwise snaps back with `transform 220ms cubic-bezier(0.32, 0.72, 0, 1)`, skipping snap-back under `prefers-reduced-motion: reduce`.
+
+### Face ID / iCloud Keychain Auth Polish (`AuthGate.svelte`)
+- Added `action="/api/v1/auth/login" method="post"` (preserving `onsubmit` + `preventDefault()`) so iOS Safari, iCloud Keychain, and 1Password reliably offer Face ID autofill and save prompts.
+- Added semantic `name`, `autocomplete`, `autocorrect="off"`, and `enterkeyhint` attributes across `#auth-email`, `#auth-pass`, `#reg-name`, `#reg-invite`, `#rec-key`, and `#rec-new-pass`, enlarged `#auth-pass` right padding `pr-8` → `pr-10` to clear the `44×44px` eye toggle, and added explicit safe-area top/bottom padding with flexible header wrapping.
+
+### 1-Tap Mobile `Ask Vault` (`AskDrawer.svelte` & `queryEngine.ts`)
+- Auto-focuses the search input on desktop (`min-width: 640px`) only so mobile opens directly to tappable insight chips without the keyboard covering half the sheet.
+- Added inline clear (`×`) button when `query.trim().length > 0`, `min-h-[34px] px-3 text-xs` chips with active-state contrast highlight, and a right-edge fade hint on the horizontal rail.
+- Added combined `Food & Coffee` branch in `queryEngine.ts` (non-double-counting) so `'Food & Coffee YTD'` matches both Food and Coffee alongside `'This month spend'`, `'Where did my money go?'`, institution chips, `'Subscriptions'`, and `'Net worth snapshot'`.
+
+### Mobile `Subscriptions` Edit Sheet & Calendar Detail (`SubscriptionsModule.svelte`)
+- Replaced cramped `<640px` inline row actions with clean 1-tap rows (merchant, category/cadence/next bill date, bold amount, trailing `ChevronRight`) opening an iOS bottom sheet editor with `.sheet-grab`, `swipeToDismiss`, `safe-bottom`, `inputmode="decimal"`, Pause/Resume, Delete, and Save — keeping desktop inline controls intact on `sm:`+.
+- Enhanced the **Bill Calendar** day-detail strip with the selected day's converted total and full-row tap-to-edit (opening the bottom sheet in-place on `<640px` without losing calendar scroll position).
+
+### Mobile `Settings` Tap-Target Polish (`SettingsModule.svelte`)
+- Upgraded preference toggles, save/action buttons, session refresh/revoke, backup restore, reset controls, repo sync actions, and invite controls to `min-h-[40px]` (`42px` on primary submits) on `<640px`, with `p-4 sm:p-5` card padding, `inputmode="numeric"` on integer fields, and `break-words`/`break-all` wrapping for long emails, repo names, and session timestamps.
+
+### Cold Mobile Boot Trim (`store.svelte.ts`, `InvestmentsModule.svelte`, `IngestModule.svelte`)
+- Replaced static `deriveHoldingsFromActivities` import in `store.svelte.ts` with `registerHoldingsDeriver(fn)` hook + lazy async `import('./portfolioAnalytics')` fallback (zero edits to `portfolioAnalytics.ts` or `brokerageCsvParser.ts`). Both `InvestmentsModule.svelte` and `IngestModule.svelte` register the deriver at module init.
+- Entry chunk `index-*.js` trimmed from **`215.92 kB` (`70.30 kB` gzip)** → **`196.23 kB` (`62.67 kB` gzip)** (**−19.69 kB / −7.63 kB gzip**).

@@ -75,12 +75,12 @@
   }
 </script>
 
-<div class="auth-shell min-h-dvh flex flex-col justify-between px-6 py-7 sm:px-10 sm:py-9">
-  <header class="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">
+<div class="auth-shell min-h-dvh flex flex-col justify-between px-6 pt-[max(1.75rem,calc(env(safe-area-inset-top)+0.75rem))] pb-[max(1.75rem,calc(env(safe-area-inset-bottom)+0.75rem))] sm:px-10 sm:py-9">
+  <header class="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
     <span class="text-[26px] sm:text-[30px] font-semibold tracking-[-0.03em] leading-none">
       Hisaably
     </span>
-    <div class="flex items-center gap-3.5 text-[12.5px] font-medium auth-meta">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] sm:text-[12.5px] font-medium auth-meta">
       <span class="inline-flex items-center gap-1.5 tracking-[-0.005em]">
         <span>End-to-end encrypted</span>
         <Lock class="w-3.5 h-3.5 opacity-80" />
@@ -188,17 +188,20 @@
         </div>
       {/if}
 
-      <form onsubmit={handleSubmit} class="flex flex-col">
+      <form action="/api/v1/auth/login" method="post" onsubmit={handleSubmit} class="flex flex-col">
         {#if mode === 'register'}
           <label class="block">
             <span class="sr-only">Name</span>
             <input
               id="reg-name"
+              name="name"
               type="text"
               class="auth-input"
               placeholder="Name"
               bind:value={displayName}
               required
+              autocomplete="name"
+              enterkeyhint="next"
             />
           </label>
         {/if}
@@ -207,6 +210,7 @@
           <span class="sr-only">Username or email</span>
           <input
             id="auth-email"
+            name="username"
             type="text"
             class="auth-input"
             placeholder="Username or email"
@@ -214,7 +218,9 @@
             required
             autocomplete="username"
             autocapitalize="none"
+            autocorrect="off"
             spellcheck="false"
+            enterkeyhint="next"
           />
         </label>
 
@@ -223,11 +229,14 @@
             <span class="sr-only">Invite code</span>
             <input
               id="reg-invite"
+              name="invite"
               type="text"
               class="auth-input uppercase font-mono text-[14px] tracking-wider"
               placeholder="Invite code"
               bind:value={inviteCode}
               required
+              autocomplete="one-time-code"
+              autocorrect="off"
             />
           </label>
         {/if}
@@ -237,17 +246,21 @@
             <span class="sr-only">Recovery key</span>
             <input
               id="rec-key"
+              name="recovery"
               type="text"
               class="auth-input uppercase font-mono text-[13px] tracking-wider"
               placeholder="Recovery key"
               bind:value={recoveryKey}
               required
+              autocomplete="one-time-code"
+              autocorrect="off"
             />
           </label>
           <label class="relative block">
             <span class="sr-only">New password</span>
             <input
               id="rec-new-pass"
+              name="new-password"
               type={showPass ? 'text' : 'password'}
               class="auth-input pr-10"
               placeholder="New password"
@@ -255,6 +268,7 @@
               required
               minlength="8"
               autocomplete="new-password"
+              enterkeyhint="go"
             />
             <button
               type="button"
@@ -270,13 +284,15 @@
             <span class="sr-only">Password</span>
             <input
               id="auth-pass"
+              name="password"
               type={showPass ? 'text' : 'password'}
-              class="auth-input pr-8"
+              class="auth-input pr-10"
               placeholder="Password"
               bind:value={password}
               required
               minlength={mode === 'register' ? 8 : 1}
               autocomplete={mode === 'register' ? 'new-password' : 'current-password'}
+              enterkeyhint={mode === 'register' ? 'done' : 'go'}
             />
             <button
               type="button"

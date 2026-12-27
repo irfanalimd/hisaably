@@ -40,10 +40,13 @@
   } from '../lib/vault/analytics';
   import {
     analyzePortfolio,
+    deriveHoldingsFromActivities,
     getRangeStartIndex,
     type PortfolioRangeKey,
   } from '../lib/vault/portfolioAnalytics';
   import { vaultStore } from '../lib/vault/store.svelte';
+
+  vaultStore.registerHoldingsDeriver(deriveHoldingsFromActivities);
 
   const prefs = $derived(vaultStore.vault.preferences);
   const currency = $derived(prefs.displayCurrency);

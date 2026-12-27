@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Plus, ScanLine, X } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import type { Currency } from '../lib/types';
   import { classifyMerchant } from '../lib/parsers/categorizer';
   import { formatMoney, isTransferBucket, toISODate } from '../lib/vault/analytics';
@@ -236,7 +237,10 @@
       aria-label="Close quick entry"
       onclick={() => (open = false)}
     ></button>
-    <div class="relative z-10 surface animate-sheet w-full sm:max-w-md rounded-t-[20px] sm:rounded-2xl max-h-[88dvh] flex flex-col overflow-hidden safe-bottom">
+    <div
+      {@attach swipeToDismiss(() => (open = false))}
+      class="relative z-10 surface animate-sheet w-full sm:max-w-md rounded-t-[20px] sm:rounded-2xl max-h-[88dvh] flex flex-col overflow-hidden safe-bottom"
+    >
       <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <div class="overflow-y-auto overscroll-contain p-5 pt-2 sm:p-6">
         <div class="flex items-center justify-between mb-4">

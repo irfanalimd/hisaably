@@ -1,12 +1,13 @@
 <script lang="ts">
   import { Search, Sparkles, X } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import { answerVaultQueryLocal, type QueryAnswer } from '../lib/vault/queryEngine';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   let { open = $bindable(false) }: { open: boolean } = $props();
 
   const suggestions = $derived.by(() => {
-    const base = ['Where did my money go?', 'Top expenses YTD'];
+    const base = ['This month spend', 'Where did my money go?', 'Food & Coffee YTD'];
     const insts = Array.from(
       new Set(vaultStore.vault.accounts.filter((a) => !a.archived).map((a) => a.institution)),
     );
@@ -14,7 +15,7 @@
     if (insts.some((i) => /chase/i.test(i))) base.push('Chase spending YTD');
     if (insts.some((i) => /america/i.test(i))) base.push('BofA spending');
     base.push('Subscriptions', 'Net worth snapshot');
-    return base.slice(0, 6);
+    return base;
   });
 
   let query = $state('');
@@ -23,7 +24,9 @@
 
   $effect(() => {
     if (open) {
-      queueMicrotask(() => inputEl?.focus());
+      if (typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches) {
+        queueMicrotask(() => inputEl?.focus());
+      }
       answer = answerVaultQueryLocal(
         query || 'Where did my money go?',
         vaultStore.vault,
@@ -59,41 +62,64 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface animate-sheet-instant w-full sm:max-w-lg rounded-t-[20px] sm:rounded-2xl overflow-hidden flex flex-col max-h-[88dvh] sm:max-h-[80dvh] safe-bottom sm:pb-0">
+    <div
+      {@attach swipeToDismiss(() => (open = false))}
+      class="relative z-10 surface animate-sheet-instant w-full sm:max-w-lg rounded-t-[20px] sm:rounded-2xl overflow-hidden flex flex-col max-h-[88dvh] sm:max-h-[80dvh] safe-bottom sm:pb-0"
+    >
       <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <form
         onsubmit={(e) => {
           e.preventDefault();
           runQuery(query);
         }}
-        class="px-4 py-3 hairline-b flex items-center gap-2.5"
+        class="px-4 py-3 hairline-b flex items-center gap-2"
       >
         <Search class="w-4 h-4 text-[var(--accent)] shrink-0" />
         <input
           bind:this={inputEl}
           type="text"
-          class="flex-1 bg-transparent text-sm focus:outline-none"
-          placeholder="Ask your encrypted vault (e.g. How much on coffee YTD?)"
+          class="flex-1 min-w-0 bg-transparent text-sm focus:outline-none"
+          placeholder="Ask your vault (e.g. coffee YTD)"
           bind:value={query}
           oninput={() => runQuery(query)}
           onkeydown={handleKey}
         />
+        {#if query.trim().length > 0}
+          <button
+            type="button"
+            class="btn-ghost min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-full shrink-0 text-[var(--text-muted)]"
+            onclick={() => runQuery('')}
+            aria-label="Clear search"
+          >
+            <X class="w-3.5 h-3.5" />
+          </button>
+        {/if}
         <button type="button" class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1 inline-flex items-center justify-center shrink-0" onclick={() => (open = false)} aria-label="Close">
           <X class="w-4 h-4" />
         </button>
       </form>
 
       <!-- Suggestion chips -->
-      <div class="px-4 py-2 hairline-b bg-[var(--bg-subtle)] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-        {#each suggestions as s}
-          <button
-            type="button"
-            class="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border)] hover:border-[var(--border-strong)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] transition-[border-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] shrink-0"
-            onclick={() => runQuery(s)}
-          >
-            {s}
-          </button>
-        {/each}
+      <div class="relative hairline-b bg-[var(--bg-subtle)]">
+        <div class="px-4 pr-8 py-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          {#each suggestions as s (s)}
+            <button
+              type="button"
+              class="min-h-[34px] px-3 rounded-full border text-xs whitespace-nowrap transition-[border-color,background-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] shrink-0 {query
+                .trim()
+                .toLowerCase() === s.toLowerCase()
+                ? 'bg-[var(--text)] text-[var(--bg)] border-[var(--text)] font-medium'
+                : 'bg-[var(--bg-elevated)] border-[var(--border)] hover:border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)]'}"
+              onclick={() => runQuery(s)}
+            >
+              {s}
+            </button>
+          {/each}
+        </div>
+        <div
+          class="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[var(--bg-subtle)] to-transparent"
+          aria-hidden="true"
+        ></div>
       </div>
 
       <!-- Instant Local Answer -->

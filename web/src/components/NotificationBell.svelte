@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Bell, Check, ChevronRight, X } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import {
     buildSmartInsights,
     filterTransactionsByAccount,
@@ -247,7 +248,10 @@
         aria-label="Close notifications"
         onclick={() => (open = false)}
       ></button>
-      <div class="relative z-10 w-full rounded-t-[20px] surface animate-sheet max-h-[82dvh] flex flex-col overflow-hidden safe-bottom">
+      <div
+        {@attach swipeToDismiss(() => (open = false))}
+        class="relative z-10 w-full rounded-t-[20px] surface animate-sheet max-h-[82dvh] flex flex-col overflow-hidden safe-bottom"
+      >
         <div class="sheet-grab" aria-hidden="true"></div>
         {@render notificationPanelBody()}
       </div>

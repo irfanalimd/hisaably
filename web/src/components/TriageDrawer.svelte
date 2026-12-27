@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CheckCircle2, RotateCcw, SkipForward, Sparkles, X } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import { matchesRulePattern } from '../lib/parsers/categorizer';
   import type { Bucket, Transaction } from '../lib/types';
   import { formatMoney, getBucketDisplayPath } from '../lib/vault/analytics';
@@ -249,6 +250,7 @@
     ></button>
 
     <div
+      {@attach swipeToDismiss(() => (open = false))}
       class="relative z-10 surface animate-sheet w-full sm:max-w-xl rounded-t-[20px] sm:rounded-2xl overflow-hidden flex flex-col max-h-[88dvh]"
     >
       <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
