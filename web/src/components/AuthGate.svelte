@@ -76,23 +76,24 @@
 </script>
 
 <div class="auth-shell min-h-dvh flex flex-col justify-between px-6 py-7 sm:px-10 sm:py-9">
-  <header class="w-full max-w-5xl mx-auto flex items-start justify-between gap-4">
-    <span class="text-[21px] sm:text-[23px] font-semibold tracking-[-0.025em] leading-none pt-0.5">
+  <header class="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">
+    <span class="text-[26px] sm:text-[30px] font-semibold tracking-[-0.03em] leading-none">
       Hisaably
     </span>
-    <div class="flex flex-col items-end gap-1.5 text-right">
-      <span class="auth-muted inline-flex items-center gap-1.5 text-xs tracking-tight">
-        <Lock class="w-3 h-3 opacity-75" />
-        End-to-end encrypted
+    <div class="flex items-center gap-3.5 text-[12.5px] font-medium auth-meta">
+      <span class="inline-flex items-center gap-1.5 tracking-[-0.005em]">
+        <span>End-to-end encrypted</span>
+        <Lock class="w-3.5 h-3.5 opacity-80" />
       </span>
+      <span class="h-3.5 w-px bg-[var(--auth-line)]" aria-hidden="true"></span>
       <a
         href={REPO_URL}
         target="_blank"
         rel="noopener noreferrer"
-        class="auth-oss-link inline-flex items-center gap-1 text-xs"
+        class="auth-oss-link inline-flex items-center gap-1 tracking-[-0.005em]"
       >
         <span>Self-hosted, open source</span>
-        <ArrowUpRight class="w-3 h-3 opacity-70" />
+        <ArrowUpRight class="w-3.5 h-3.5 opacity-80" />
       </a>
     </div>
   </header>
@@ -326,6 +327,7 @@
   .auth-shell {
     --auth-bg: #f5f3ee;
     --auth-ink: #1c1b19;
+    --auth-meta: #4f4c46;
     --auth-muted: #8a867e;
     --auth-line: #d9d5cc;
     --auth-bad: #a8402f;
@@ -337,6 +339,7 @@
   :global(.dark) .auth-shell {
     --auth-bg: #131312;
     --auth-ink: #ecebe7;
+    --auth-meta: #bab6ad;
     --auth-muted: #7b7871;
     --auth-line: #2f2e2b;
     --auth-bad: #e58a7c;
@@ -347,6 +350,7 @@
     :global(:root:not(.light)) .auth-shell {
       --auth-bg: #131312;
       --auth-ink: #ecebe7;
+      --auth-meta: #bab6ad;
       --auth-muted: #7b7871;
       --auth-line: #2f2e2b;
       --auth-bad: #e58a7c;
@@ -367,6 +371,10 @@
       opacity: 1;
       transform: none;
     }
+  }
+
+  .auth-meta {
+    color: var(--auth-meta);
   }
 
   .auth-muted {
@@ -481,7 +489,7 @@
   }
 
   .auth-oss-link {
-    color: var(--auth-muted);
+    color: var(--auth-meta);
     text-decoration: underline;
     text-underline-offset: 4px;
     text-decoration-thickness: 1px;
