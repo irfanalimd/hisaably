@@ -176,9 +176,16 @@ export function extractAccountHint(
   let last4 = detectedLast4;
   if (!last4) {
     const acctMatch =
-      norm.match(/account\s*(?:number|no\.?|#)[:\s]*(?:[x*#\d\s-]*?)(\d{4})\b/i) ??
-      norm.match(/card\s*(?:ending in|no\.?|number)[:\s]*(?:[x*#\d\s-]*?)(\d{4})\b/i);
-    if (acctMatch) last4 = acctMatch[1];
+      norm.match(
+        /account\s*(?:number|no\.?|#)[:\s]+((?:[x*#]{1,4}|[0-9]{1,4})(?:[\s-](?:[x*#]{1,4}|[0-9]{1,4}(?!\/))){1,4}|[x*#0-9]{4,20})\b/i,
+      ) ??
+      norm.match(
+        /card\s*(?:ending in|no\.?|number)[:\s]+((?:[x*#]{1,4}|[0-9]{1,4})(?:[\s-](?:[x*#]{1,4}|[0-9]{1,4}(?!\/))){1,4}|[x*#0-9]{4,20})\b/i,
+      );
+    if (acctMatch) {
+      const digits = acctMatch[1].replace(/\D/g, '');
+      if (digits.length >= 4) last4 = digits.slice(-4);
+    }
   }
 
   let endingBalance: number | undefined;

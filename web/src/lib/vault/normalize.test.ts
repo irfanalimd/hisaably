@@ -137,4 +137,128 @@ describe('Vault Normalizer & Ecosystem Account Linking', () => {
     expect(findMatchingAccountInList(normalized.accounts, hints[2])?.id).toBe(chaseCardAcc.id);
     expect(findMatchingAccountInList(normalized.accounts, hints[3])?.id).toBe(rhAcc.id);
   });
+
+  it('auto-heals misclassified BofA Savings (previously typed as Checking) and merges orphan BofA Checking into 3 clean BofA accounts', () => {
+    const brokenBofaVault = {
+      accounts: [
+        {
+          id: 'acc-bofa-orphan',
+          name: 'BofA Checking',
+          institution: 'Bank of America',
+          type: 'checking' as const,
+          currency: 'USD' as const,
+          color: '#10B981',
+          aliases: ['BofA Checking PDF', 'bankofamerica:checking:default'],
+          includeInNetWorth: true,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+        {
+          id: 'acc-bofa-7825',
+          name: 'BofA Checking ···7825',
+          institution: 'Bank of America',
+          type: 'checking' as const,
+          last4: '7825',
+          currency: 'USD' as const,
+          color: '#10B981',
+          currentBalance: 2128.82,
+          balanceAsOf: '2026-06-09',
+          aliases: ['bankofamerica:checking:7825'],
+          includeInNetWorth: true,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-06-09T00:00:00Z',
+        },
+        {
+          id: 'acc-bofa-7854-wrong',
+          name: 'BofA Checking ···7854',
+          institution: 'Bank of America',
+          type: 'checking' as const,
+          last4: '7854',
+          currency: 'USD' as const,
+          color: '#10B981',
+          currentBalance: 4982.24,
+          balanceAsOf: '2026-06-16',
+          aliases: ['bankofamerica:checking:7854'],
+          includeInNetWorth: true,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-06-16T00:00:00Z',
+        },
+        {
+          id: 'acc-bofa-card-1753',
+          name: 'BofA Credit Card ···1753',
+          institution: 'Bank of America',
+          type: 'credit_card' as const,
+          last4: '1753',
+          currency: 'USD' as const,
+          color: '#3B82F6',
+          currentBalance: 56.49,
+          balanceAsOf: '2026-06-17',
+          aliases: ['bankofamerica:credit_card:1753'],
+          includeInNetWorth: true,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-06-17T00:00:00Z',
+        },
+      ],
+      transactions: [
+        {
+          id: 'tx-chk-1',
+          date: '2026-05-26',
+          merchant: 'Online Banking transfer to SAV 7854',
+          note: 'Online Banking transfer to SAV 7854 Confirmation# 827559851',
+          amount: 3800,
+          currency: 'USD' as const,
+          direction: 'debit' as const,
+          bucketId: 'transfers',
+          isSubscription: false,
+          source: 'BofA Checking PDF',
+          accountId: 'acc-bofa-7825',
+          createdAt: '2026-05-26T00:00:00Z',
+        },
+        {
+          id: 'tx-orphan-1',
+          date: '2026-05-22',
+          merchant: 'Acme Payroll',
+          amount: 1931.65,
+          currency: 'USD' as const,
+          direction: 'credit' as const,
+          bucketId: 'income-salary',
+          isSubscription: false,
+          source: 'BofA Checking PDF',
+          accountId: 'acc-bofa-orphan',
+          createdAt: '2026-05-22T00:00:00Z',
+        },
+        {
+          id: 'tx-sav-1',
+          date: '2026-06-16',
+          merchant: 'Interest Earned',
+          amount: 0.13,
+          currency: 'USD' as const,
+          direction: 'credit' as const,
+          bucketId: 'income-other',
+          isSubscription: false,
+          source: 'BofA Checking PDF',
+          accountId: 'acc-bofa-7854-wrong',
+          createdAt: '2026-06-16T00:00:00Z',
+        },
+      ],
+    };
+
+    const healed = normalizeVaultData(brokenBofaVault);
+    const bofa = healed.accounts.filter((a) => a.institution === 'Bank of America');
+    expect(bofa).toHaveLength(3);
+
+    const chk = bofa.find((a) => a.type === 'checking')!;
+    const sav = bofa.find((a) => a.type === 'savings')!;
+    const card = bofa.find((a) => a.type === 'credit_card')!;
+
+    expect(chk.last4).toBe('7825');
+    expect(sav.last4).toBe('7854');
+    expect(sav.name).toBe('BofA Savings ···7854');
+    expect(card.last4).toBe('1753');
+
+    // Orphan checking tx reassigned to numbered checking account
+    expect(healed.transactions.find((t) => t.id === 'tx-orphan-1')!.accountId).toBe(chk.id);
+    // Savings tx remains on healed savings account
+    expect(healed.transactions.find((t) => t.id === 'tx-sav-1')!.accountId).toBe(sav.id);
+  });
 });

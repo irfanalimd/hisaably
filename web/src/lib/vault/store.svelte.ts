@@ -392,6 +392,11 @@ class VaultStore {
         const decrypted = await decryptVault(this.dek, rec.ciphertext, rec.iv);
         const normalized = this.normalizeVault(decrypted);
         const healedOrDeduped =
+          normalized.accounts.length !== (decrypted.accounts?.length ?? 0) ||
+          normalized.accounts.some((acc, idx) => {
+            const orig = decrypted.accounts?.[idx];
+            return !orig || orig.type !== acc.type || orig.name !== acc.name;
+          }) ||
           normalized.transactions.length !== (decrypted.transactions?.length ?? 0) ||
           normalized.investmentActivities.length !== (decrypted.investmentActivities?.length ?? 0) ||
           normalized.holdings.length !== (decrypted.holdings?.length ?? 0) ||
@@ -402,6 +407,7 @@ class VaultStore {
               !orig ||
               orig.direction !== tx.direction ||
               orig.bucketId !== tx.bucketId ||
+              orig.accountId !== tx.accountId ||
               orig.note !== tx.note ||
               orig.date !== tx.date
             );

@@ -877,4 +877,38 @@ describe('Robinhood Gold Card & Generic CSV Statement Parsers', () => {
     expect(savRes.transactions[1]).toMatchObject({ amount: 21.27, bucketId: 'transfers', selected: false });
     expect(savRes.transactions[2]).toMatchObject({ amount: 0.13, direction: 'credit', bucketId: 'income-other', selected: true });
   });
+
+  it('detects BofA Savings PDF as savings even when page disclosures mention checking or transfer from CHK', () => {
+    const bofaSavingsPdf = `
+      Bank of America
+      Account number: 4650 1234 7854
+      for May 16, 2026 to June 16, 2026
+      Account summary
+      Beginning balance on May 16, 2026 $1,203.38
+      Deposits and other additions 3,800.13
+      ATM and debit card subtractions -0.00
+      Other subtractions -21.27
+      Service fees -0.00
+      Ending balance on June 16, 2026 $4,982.24
+      Annual Percentage Yield Earned this statement period: 0.04%.
+      Interest Paid Year To Date: $0.21.
+
+      Deposits and other additions
+      05/26/26  Online Banking transfer from CHK 7825 Confirmation# 827559851  3,800.00
+      06/16/26  Interest Earned  0.13
+      Withdrawals and other subtractions
+      06/12/26  Online Scheduled Payment to ACCT# 1753 Confirmation# 2113090832  -21.27
+      Disclosure: Link your Advantage Savings with an eligible Bank of America checking account to waive monthly maintenance fees.
+    `;
+    const res = parseExtractedText('eStmt_savings_2026-06-16.pdf', bofaSavingsPdf, false, 'local:pdf.js');
+    expect(res.kind).toBe('bofa_statement');
+    expect(res.accountHint).toMatchObject({
+      institution: 'Bank of America',
+      suggestedName: 'BofA Savings ···7854',
+      type: 'savings',
+      last4: '7854',
+      endingBalance: 4982.24,
+    });
+    expect(res.transactions).toHaveLength(3);
+  });
 });

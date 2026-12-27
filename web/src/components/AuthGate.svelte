@@ -76,12 +76,7 @@
 
 <div class="min-h-dvh flex flex-col justify-between px-5 py-8 sm:py-12">
   <header class="max-w-md w-full mx-auto flex items-center justify-between">
-    <div class="flex items-center gap-2.5">
-      <div class="w-8 h-8 rounded-xl bg-[var(--text)] text-[var(--bg)] flex items-center justify-center font-bold text-sm tracking-tight">
-        H<span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] ml-0.5 mt-1.5"></span>
-      </div>
-      <span class="font-semibold tracking-tight text-[15px]">Hisably</span>
-    </div>
+    <span class="font-semibold tracking-tight text-[16px]">Hisably</span>
     <span class="inline-flex items-center gap-1.5 text-xs text-[var(--text-muted)] px-2.5 py-1 rounded-full surface-subtle">
       <ShieldCheck class="w-3.5 h-3.5 text-[var(--accent)]" />
       Zero-Knowledge E2EE

@@ -193,12 +193,7 @@
   <aside class="hidden md:flex md:w-[232px] md:shrink-0 md:flex-col hairline-r sticky top-0 h-dvh px-3.5 py-5 justify-between">
     <div class="space-y-6">
       <div class="flex items-center justify-between px-2">
-        <div class="flex items-center gap-2.5">
-          <div class="w-7 h-7 rounded-lg bg-[var(--text)] text-[var(--bg)] flex items-center justify-center font-bold text-xs tracking-tight">
-            H<span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] ml-0.5 mt-1"></span>
-          </div>
-          <span class="font-semibold tracking-tight text-[15px]">Hisably</span>
-        </div>
+        <span class="font-semibold tracking-tight text-[16px]">Hisably</span>
 
         <button
           type="button"
@@ -305,12 +300,7 @@
 
   <!-- Mobile iOS Sticky Top Header -->
   <header class="md:hidden sticky top-0 z-30 backdrop-blur-md bg-[var(--bg)]/85 hairline-b px-4 py-2.5 flex items-center justify-between">
-    <div class="flex items-center gap-2">
-      <div class="w-6 h-6 rounded-lg bg-[var(--text)] text-[var(--bg)] flex items-center justify-center font-bold text-[11px]">
-        H<span class="w-1 h-1 rounded-full bg-[var(--accent)] ml-0.5 mt-1"></span>
-      </div>
-      <span class="font-semibold text-sm tracking-tight">Hisably</span>
-    </div>
+    <span class="font-semibold text-[15px] tracking-tight">Hisably</span>
 
     <div class="flex items-center gap-1.5">
       <NotificationBell compact />

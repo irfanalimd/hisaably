@@ -328,9 +328,132 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
     return inferredId ? { ...tx, accountId: inferredId } : tx;
   });
 
+  // Auto-heal misclassified savings accounts (e.g., BofA Savings ···7854 previously parsed as Checking)
+  // and merge orphan un-numbered duplicate accounts (e.g., default "BofA Checking" + "BofA Checking ···7825")
+  const knownSavingsLast4 = new Set<string>();
+  const knownCheckingLast4 = new Set<string>();
+  for (const tx of linkedTransactions) {
+    const hay = `${tx.merchant} ${tx.note ?? ''}`;
+    for (const m of hay.matchAll(/\b(?:sav|savings)\s*(?:acct|account|#|\.\.\.|···)?\s*(\d{4})\b/gi)) {
+      knownSavingsLast4.add(m[1]);
+    }
+    for (const m of hay.matchAll(/\b(?:chk|checking)\s*(?:acct|account|#|\.\.\.|···)?\s*(\d{4})\b/gi)) {
+      knownCheckingLast4.add(m[1]);
+    }
+  }
+
+  for (const acc of accounts) {
+    if (acc.type !== 'checking') continue;
+    const accTxs = linkedTransactions.filter((t) => t.accountId === acc.id);
+    const explicitlySavingsByRef =
+      Boolean(acc.last4) && knownSavingsLast4.has(acc.last4!) && !knownCheckingLast4.has(acc.last4!);
+    const hasSiblingChecking = accounts.some(
+      (o) =>
+        o.id !== acc.id &&
+        !o.archived &&
+        o.type === 'checking' &&
+        o.institution.toLowerCase() === acc.institution.toLowerCase() &&
+        o.currency === acc.currency,
+    );
+    const looksSavingsOnly =
+      hasSiblingChecking &&
+      accTxs.length > 0 &&
+      accTxs.some((t) => /\b(interest earned|interest payment|transfer from chk)\b/i.test(`${t.merchant} ${t.note ?? ''}`)) &&
+      !accTxs.some((t) => /\b(payroll|direct deposit|purchase|atm|debit card)\b/i.test(`${t.merchant} ${t.note ?? ''}`));
+
+    if (explicitlySavingsByRef || looksSavingsOnly) {
+      const instSlug = acc.institution.toLowerCase().replace(/\s+/g, '');
+      const newFp = `${instSlug}:savings:${acc.last4 ?? 'default'}`;
+      acc.type = 'savings';
+      acc.name = /\bchecking\b/i.test(acc.name)
+        ? acc.name.replace(/\bchecking\b/gi, 'Savings')
+        : `${acc.name} Savings`;
+      acc.color = ACCOUNT_COLORS.savings;
+      acc.aliases = Array.from(new Set([...(acc.aliases ?? []), newFp]));
+    }
+  }
+
+  // Merge duplicate accounts within the same (institution, type, currency):
+  // 1) Same last4 duplicates, and 2) orphan un-numbered default account when exactly 1 numbered account exists
+  const idRemap = new Map<string, string>();
+  const mergeAccountInto = (target: Account, dup: Account) => {
+    idRemap.set(dup.id, target.id);
+    target.aliases = Array.from(new Set([...(target.aliases ?? []), ...(dup.aliases ?? [])]));
+    if (!target.last4 && dup.last4) target.last4 = dup.last4;
+    if (typeof dup.currentBalance === 'number') {
+      const targetDate = target.balanceAsOf ?? '';
+      const dupDate = dup.balanceAsOf ?? '';
+      if (typeof target.currentBalance !== 'number' || (dupDate && dupDate > targetDate)) {
+        target.currentBalance = dup.currentBalance;
+        if (dup.balanceAsOf) target.balanceAsOf = dup.balanceAsOf;
+      }
+    }
+    if (!target.creditLimit && dup.creditLimit) target.creditLimit = dup.creditLimit;
+    if (!target.statementCloseDay && dup.statementCloseDay) {
+      target.statementCloseDay = dup.statementCloseDay;
+    }
+  };
+
+  const mergedAccounts: Account[] = [];
+  const groups = new Map<string, Account[]>();
+  for (const acc of accounts) {
+    if (acc.archived) {
+      mergedAccounts.push(acc);
+      continue;
+    }
+    const key = `${acc.institution.toLowerCase()}::${acc.type}::${acc.currency}`;
+    const list = groups.get(key) ?? [];
+    list.push(acc);
+    groups.set(key, list);
+  }
+
+  for (const list of groups.values()) {
+    // Pass 1: collapse exact same last4 within the group
+    const byLast4 = new Map<string, Account>();
+    const dedupedGroup: Account[] = [];
+    for (const acc of list) {
+      if (acc.last4) {
+        const existing = byLast4.get(acc.last4);
+        if (existing) {
+          mergeAccountInto(existing, acc);
+          continue;
+        }
+        byLast4.set(acc.last4, acc);
+      }
+      dedupedGroup.push(acc);
+    }
+
+    // Pass 2: if there is exactly ONE numbered account and >=1 un-numbered orphan(s), fold orphans into it
+    const numbered = dedupedGroup.filter((a) => Boolean(a.last4));
+    const unnumbered = dedupedGroup.filter((a) => !a.last4);
+    if (numbered.length === 1 && unnumbered.length > 0) {
+      const primary = numbered[0];
+      for (const orphan of unnumbered) {
+        mergeAccountInto(primary, orphan);
+      }
+      mergedAccounts.push(primary);
+    } else if (numbered.length === 0 && unnumbered.length > 1) {
+      const primary = unnumbered[0];
+      for (const orphan of unnumbered.slice(1)) {
+        mergeAccountInto(primary, orphan);
+      }
+      mergedAccounts.push(primary);
+    } else {
+      mergedAccounts.push(...dedupedGroup);
+    }
+  }
+
+  const healedTransactions =
+    idRemap.size > 0
+      ? linkedTransactions.map((tx) => {
+          const nextId = tx.accountId ? idRemap.get(tx.accountId) : undefined;
+          return nextId ? { ...tx, accountId: nextId } : tx;
+        })
+      : linkedTransactions;
+
   // Automatically collapse accidental duplicate transactions on vault load
   // (preserves split legs, opposite-direction purchase+refund pairs, consecutive days, and same-statement #2 occurrences!)
-  const { transactions: dedupedTransactions } = deduplicateTransactions(linkedTransactions);
+  const { transactions: dedupedTransactions } = deduplicateTransactions(healedTransactions);
 
   // Deduplicate investment activities & holdings losslessly (normalizing precision/whitespace/casing & preserving #2 repeats)
   const { activities: investmentActivities } = deduplicateInvestmentActivities(
@@ -343,7 +466,7 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
     ...raw,
     schemaVersion: 2,
     preferences: { ...base.preferences, ...(raw.preferences ?? {}) },
-    accounts,
+    accounts: mergedAccounts,
     buckets,
     transactions: dedupedTransactions,
     subscriptions: raw.subscriptions ?? [],

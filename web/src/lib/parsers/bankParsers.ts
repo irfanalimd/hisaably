@@ -35,8 +35,13 @@ export { isCreditCardStatement, normalizeDateString, type ParseOptions };
 export function detectBankKind(text: string): BankDetectionMeta {
   const lower = text.toLowerCase();
   const headLower = text.slice(0, 1000).toLowerCase();
+  const headExtended = text.slice(0, 2000);
   const isCard = isCreditCardStatement(text);
-  const isSavings = !isCard && SAVINGS_SIGNALS_RE.test(text) && !/safebalance|checking/i.test(lower);
+  const hasCheckingHeader =
+    /\b(adv safebalance|safebalance banking|advantage plus banking|advantage relationship banking|core checking|chase total checking|checking summary)\b/i.test(
+      headLower,
+    );
+  const isSavings = !isCard && SAVINGS_SIGNALS_RE.test(headExtended) && !hasCheckingHeader;
 
   const usPriority = detectUSPriorityBankKind(headLower, lower, isCard);
   if (usPriority) return usPriority;
