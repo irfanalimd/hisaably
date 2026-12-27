@@ -34,7 +34,10 @@
     classifyIncomingTransactions,
   } from '../lib/vault/dedup';
   import { suggestMerchantPattern } from '../lib/vault/ledger';
+  import { deriveHoldingsFromActivities } from '../lib/vault/portfolioAnalytics';
   import { vaultStore } from '../lib/vault/store.svelte';
+
+  vaultStore.registerHoldingsDeriver(deriveHoldingsFromActivities);
 
   const PAGE_SIZE = 60;
 

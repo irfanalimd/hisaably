@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Check, Pencil, Play, Plus, Search, Sparkles, Trash2, X } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import type { Bucket, MerchantRule } from '../lib/types';
   import { getBucketDisplayPath } from '../lib/vault/analytics';
   import { countRuleMatches, normalizeMerchantPattern } from '../lib/vault/ledger';
@@ -141,7 +142,10 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface sm:hairline-l animate-sheet-drawer w-full sm:max-w-lg rounded-t-[20px] sm:rounded-none max-h-[88dvh] sm:max-h-none sm:h-dvh flex flex-col overflow-hidden safe-bottom sm:pb-0">
+    <div
+      {@attach swipeToDismiss(() => (open = false))}
+      class="relative z-10 surface sm:hairline-l animate-sheet-drawer w-full sm:max-w-lg rounded-t-[20px] sm:rounded-none max-h-[88dvh] sm:max-h-none sm:h-dvh flex flex-col overflow-hidden safe-bottom sm:pb-0"
+    >
       <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <!-- Header -->
       <div class="px-5 pt-2 pb-4 sm:py-4 hairline-b flex items-start justify-between gap-3">

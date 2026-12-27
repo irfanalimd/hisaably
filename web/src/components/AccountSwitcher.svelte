@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Building2, Check, ChevronDown, CreditCard, Layers, X } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import type { Account } from '../lib/types';
   import { formatMoney } from '../lib/vault/analytics';
   import { vaultStore } from '../lib/vault/store.svelte';
@@ -183,6 +184,7 @@
       ></button>
 
       <div
+        {@attach swipeToDismiss(() => (open = false))}
         class="fixed inset-x-0 bottom-0 z-50 w-full max-h-[82dvh] rounded-t-[20px] pb-[max(0.5rem,env(safe-area-inset-bottom))] animate-sheet sm:absolute sm:inset-auto sm:left-0 sm:top-full sm:mt-2 sm:z-40 sm:w-[330px] sm:max-h-[70dvh] sm:rounded-2xl sm:animate-popover sm:origin-top-left sm:py-1.5 surface flex flex-col overflow-hidden"
         role="listbox"
         aria-label="Select bank account or credit card"

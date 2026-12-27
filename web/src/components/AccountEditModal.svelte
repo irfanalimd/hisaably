@@ -1,5 +1,6 @@
 <script lang="ts">
   import { AlertTriangle, Archive, GitMerge, Trash2, X } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import type { Account, AccountType, Currency } from '../lib/types';
   import { calculateLoanAmortization, formatMoney, parseISODate } from '../lib/vault/analytics';
   import { vaultStore } from '../lib/vault/store.svelte';
@@ -230,7 +231,10 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface animate-sheet w-full sm:max-w-lg rounded-t-[20px] sm:rounded-2xl overflow-hidden flex flex-col max-h-[88dvh]">
+    <div
+      {@attach swipeToDismiss(() => (open = false))}
+      class="relative z-10 surface animate-sheet w-full sm:max-w-lg rounded-t-[20px] sm:rounded-2xl overflow-hidden flex flex-col max-h-[88dvh]"
+    >
       <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <!-- Header -->
       <div class="px-5 pt-2 pb-4 sm:py-4 hairline-b flex items-center justify-between gap-3">

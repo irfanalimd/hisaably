@@ -9,6 +9,7 @@
     Sun,
     X,
   } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   let {
@@ -71,7 +72,10 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div class="relative z-10 surface animate-sheet w-full rounded-t-[20px] max-h-[88dvh] flex flex-col overflow-hidden safe-bottom">
+    <div
+      {@attach swipeToDismiss(() => (open = false))}
+      class="relative z-10 surface animate-sheet w-full rounded-t-[20px] max-h-[88dvh] flex flex-col overflow-hidden safe-bottom"
+    >
       <div class="sheet-grab" aria-hidden="true"></div>
 
       <div class="px-5 pt-1.5 pb-3 hairline-b flex items-center justify-between gap-2">

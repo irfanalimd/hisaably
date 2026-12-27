@@ -61,6 +61,11 @@ describe('Local-First Ask Hisaably Query Engine', () => {
 
     const subs = answerVaultQueryLocal('Which subscriptions am I paying for?', vault, '30d', oct20);
     expect(subs.rows[0].label).toBe('ChatGPT Plus');
+
+    const combo = answerVaultQueryLocal('Food & Coffee YTD', vault, '30d', oct20);
+    expect(combo.headline).toContain('Food & Coffee');
+    expect(combo.metric).toContain('900');
+    expect(combo.rows).toHaveLength(2);
   });
 
   it('answers institution, card, and account queries (Robinhood, Chase, BofA) without double-counting transfers', () => {

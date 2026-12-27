@@ -223,6 +223,40 @@ export function answerVaultQueryLocal(
     : fullRangeTxs;
   const scopePrefix = accountScope ? `${accountScope.label} · ` : '';
 
+  // 4a. Combined Food & Coffee query (ensures both Food and Coffee hits count once)
+  if (/\bfood\b/.test(lower) && /\bcoffee\b/.test(lower)) {
+    let foodTotal = 0;
+    let coffeeTotal = 0;
+    const hits: { tx: (typeof scopedTxs)[number]; val: number }[] = [];
+
+    for (const tx of scopedTxs) {
+      if (tx.direction !== 'debit' || isTransferBucket(tx.bucketId, bucketMap)) continue;
+      const mFood = matchTransactionBucket(tx, 'food', bucketMap);
+      const mCoffee = matchTransactionBucket(tx, 'beverages-coffee', bucketMap);
+      if (!mFood.matched && !mCoffee.matched) continue;
+      const val = convertCurrency(tx.amount, tx.currency, cur, prefs.usdToInrRate);
+      if (mCoffee.matched && !mFood.matched) coffeeTotal += val;
+      else foodTotal += val;
+      hits.push({ tx, val });
+    }
+
+    const total = foodTotal + coffeeTotal;
+    return {
+      headline: `${scopePrefix}Food & Coffee · ${range.label}`,
+      metric: formatMoney(total, cur),
+      detail: `${hits.length} expense${hits.length === 1 ? '' : 's'} (${formatMoney(foodTotal, cur)} food · ${formatMoney(coffeeTotal, cur)} coffee).`,
+      rows: hits
+        .sort((a, b) => b.val - a.val)
+        .slice(0, 8)
+        .map((h) => ({
+          label: h.tx.merchant,
+          meta: `${h.tx.date} · ${bucketMap.get(h.tx.bucketId)?.name ?? h.tx.source}`,
+          value: formatMoney(h.tx.amount, h.tx.currency),
+        })),
+      engine: 'local',
+    };
+  }
+
   // 4. Match a specific Category or Subcategory (prefer more specific subcategory match first!)
   const sortedBuckets = [...vault.buckets].sort((a, b) => {
     if (Boolean(a.parentId) !== Boolean(b.parentId)) return a.parentId ? -1 : 1;

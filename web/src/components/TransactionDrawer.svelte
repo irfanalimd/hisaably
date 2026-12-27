@@ -9,6 +9,7 @@
     Trash2,
     X,
   } from 'lucide-svelte';
+  import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import type { Bucket, Currency } from '../lib/types';
   import { formatMoney, getBucketDisplayPath } from '../lib/vault/analytics';
   import { suggestMerchantPattern } from '../lib/vault/ledger';
@@ -297,7 +298,10 @@
       onclick={closeDrawer}
     ></button>
 
-    <div class="relative z-10 surface sm:hairline-l animate-sheet-drawer w-full sm:max-w-lg rounded-t-[20px] sm:rounded-none max-h-[88dvh] sm:max-h-none sm:h-dvh flex flex-col overflow-hidden">
+    <div
+      {@attach swipeToDismiss(closeDrawer)}
+      class="relative z-10 surface sm:hairline-l animate-sheet-drawer w-full sm:max-w-lg rounded-t-[20px] sm:rounded-none max-h-[88dvh] sm:max-h-none sm:h-dvh flex flex-col overflow-hidden"
+    >
       <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <!-- Header -->
       <div class="px-5 pt-2 pb-4 sm:py-4 hairline-b space-y-3">

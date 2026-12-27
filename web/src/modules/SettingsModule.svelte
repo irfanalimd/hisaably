@@ -283,8 +283,8 @@
   </div>
 
   <!-- Personal Finance Preferences -->
-  <form onsubmit={savePreferences} class="surface rounded-2xl p-5 space-y-5">
-    <div class="flex items-center justify-between">
+  <form onsubmit={savePreferences} class="surface rounded-2xl p-4 sm:p-5 space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-sm font-semibold">Preferences</h2>
       {#if savedPrefsNotice}
         <span class="text-xs text-[var(--accent)] font-medium">{savedPrefsNotice}</span>
@@ -298,7 +298,7 @@
           {#each ['INR', 'USD'] as cur}
             <button
               type="button"
-              class="py-1.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {prefs.displayCurrency === cur ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+              class="min-h-[40px] sm:min-h-0 py-2 sm:py-1.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {prefs.displayCurrency === cur ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
               onclick={() => vaultStore.updatePreferences({ displayCurrency: cur as Currency })}
             >
               {cur === 'INR' ? '₹ INR' : '$ USD'}
@@ -313,7 +313,7 @@
           {#each ['system', 'light', 'dark'] as t}
             <button
               type="button"
-              class="py-1.5 rounded-full capitalize transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {prefs.theme === t ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+              class="min-h-[40px] sm:min-h-0 py-2 sm:py-1.5 rounded-full capitalize transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {prefs.theme === t ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
               onclick={() => vaultStore.updatePreferences({ theme: t as 'system' | 'light' | 'dark' })}
             >
               {t}
@@ -347,12 +347,12 @@
 
       <label class="block">
         <span class="block text-[var(--text-muted)] mb-1.5">Billing Cycle Start Day (1–28)</span>
-        <input type="number" min="1" max="28" class="input-clean w-full tabular" bind:value={cycleDay} />
+        <input type="number" inputmode="numeric" min="1" max="28" class="input-clean w-full tabular" bind:value={cycleDay} />
       </label>
 
       <label class="block">
         <span class="block text-[var(--text-muted)] mb-1.5">Custom Rolling Window (Days)</span>
-        <input type="number" min="2" max="365" class="input-clean w-full tabular" bind:value={customDays} />
+        <input type="number" inputmode="numeric" min="2" max="365" class="input-clean w-full tabular" bind:value={customDays} />
       </label>
     </div>
 
@@ -381,15 +381,15 @@
     </div>
 
     <div class="flex justify-end">
-      <button type="submit" class="btn-primary px-5 py-2 text-xs">Save Preferences</button>
+      <button type="submit" class="btn-primary w-full sm:w-auto min-h-[42px] sm:min-h-0 px-5 py-2 text-xs">Save Preferences</button>
     </div>
   </form>
 
   <!-- Merchant Auto-Rules -->
-  <div class="surface rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-    <div>
+  <div class="surface rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+    <div class="min-w-0">
       <div class="text-sm font-semibold flex items-center gap-2">
-        <Sparkles class="w-4 h-4 text-[var(--accent)]" />
+        <Sparkles class="w-4 h-4 text-[var(--accent)] shrink-0" />
         Merchant Auto-Rules
       </div>
       <p class="text-xs text-[var(--text-muted)] mt-0.5 tabular">
@@ -398,7 +398,7 @@
     </div>
     <button
       type="button"
-      class="bg-[var(--bg-elevated)] border border-[var(--border)] px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--border-strong)] transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97]"
+      class="bg-[var(--bg-elevated)] border border-[var(--border)] min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--border-strong)] transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] shrink-0"
       onclick={() => (rulesOpen = true)}
     >
       Manage Rules
@@ -406,21 +406,21 @@
   </div>
 
   <!-- Vault Security Controls -->
-  <div class="surface rounded-2xl p-5 space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <div class="text-sm font-semibold flex items-center gap-2">
-          <KeyRound class="w-4 h-4 text-[var(--accent)]" />
-          Vault Session ({vaultStore.user?.email})
+  <div class="surface rounded-2xl p-4 sm:p-5 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="min-w-0 flex-1">
+        <div class="text-sm font-semibold flex items-start sm:items-center gap-2 min-w-0">
+          <KeyRound class="w-4 h-4 text-[var(--accent)] shrink-0 mt-0.5 sm:mt-0" />
+          <span class="min-w-0 break-words">Vault Session ({vaultStore.user?.email})</span>
         </div>
         <p class="text-xs text-[var(--text-muted)] mt-0.5">
           Keys stay in memory only; Lock clears them.
         </p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          class="surface px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
+          class="surface min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
           onclick={() => vaultStore.lockVault()}
         >
           <Lock class="w-3.5 h-3.5" />
@@ -428,7 +428,7 @@
         </button>
         <button
           type="button"
-          class="btn-ghost px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 text-[var(--danger)]"
+          class="btn-ghost min-h-[40px] sm:min-h-0 px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 text-[var(--danger)]"
           onclick={() => vaultStore.logout()}
         >
           <LogOut class="w-3.5 h-3.5" />
@@ -451,7 +451,7 @@
         <button
           type="button"
           disabled={sessionsLoading}
-          class="btn-ghost px-2 py-1 text-[11px] inline-flex items-center gap-1 text-[var(--text-muted)]"
+          class="btn-ghost min-h-[36px] sm:min-h-0 px-2.5 py-1 text-[11px] inline-flex items-center gap-1 text-[var(--text-muted)] shrink-0"
           onclick={loadSessions}
         >
           <RefreshCw class="w-3 h-3 {sessionsLoading ? 'animate-spin' : ''}" />
@@ -471,16 +471,16 @@
                 {/if}
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="font-medium truncate" title={session.userAgent || device.label}>
+                    <span class="font-medium truncate max-w-full" title={session.userAgent || device.label}>
                       {device.label}
                     </span>
                     {#if session.isCurrent}
-                      <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
+                      <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
                         Current device
                       </span>
                     {/if}
                   </div>
-                  <div class="text-[11px] text-[var(--text-faint)] tabular mt-0.5">
+                  <div class="text-[11px] text-[var(--text-faint)] tabular mt-0.5 break-words">
                     Signed in {formatSessionDate(session.createdAt)} · Expires {formatSessionDate(session.expiresAt)}
                   </div>
                 </div>
@@ -489,7 +489,7 @@
                 <button
                   type="button"
                   disabled={revokingSessionId === session.id}
-                  class="btn-ghost px-2.5 py-1 text-[11px] text-[var(--danger)] surface shrink-0"
+                  class="btn-ghost min-h-[40px] sm:min-h-0 px-3 sm:px-2.5 py-1 text-[11px] text-[var(--danger)] surface shrink-0"
                   onclick={() => revokeSession(session.id)}
                 >
                   {revokingSessionId === session.id ? 'Revoking...' : 'Revoke'}
@@ -511,11 +511,11 @@
   </div>
 
   <!-- Encrypted Backups & Recovery-Key Restore (Available to Every User) -->
-  <div class="surface rounded-2xl p-5 space-y-4">
+  <div class="surface rounded-2xl p-4 sm:p-5 space-y-4">
     <div class="flex flex-wrap items-start justify-between gap-3">
-      <div>
+      <div class="min-w-0">
         <div class="text-sm font-semibold flex items-center gap-2">
-          <CloudDownload class="w-4 h-4 text-[var(--accent)]" />
+          <CloudDownload class="w-4 h-4 text-[var(--accent)] shrink-0" />
           Encrypted Backups
         </div>
         <p class="text-xs text-[var(--text-muted)] mt-0.5">
@@ -524,7 +524,7 @@
       </div>
       <button
         type="button"
-        class="surface px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
+        class="surface min-h-[40px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)] shrink-0"
         onclick={downloadEncryptedFile}
       >
         <Download class="w-3.5 h-3.5" />
@@ -554,7 +554,7 @@
               <button
                 type="button"
                 disabled={backupBusy}
-                class="btn-ghost px-2.5 py-1 text-[11px] surface shrink-0"
+                class="btn-ghost min-h-[40px] sm:min-h-0 px-3 sm:px-2.5 py-1 text-[11px] surface shrink-0"
                 onclick={() => restoreBackup(bk.id)}
               >
                 {backupBusy ? 'Restoring...' : 'Restore'}
@@ -580,7 +580,7 @@
   </div>
 
   <!-- Reset Vault Data -->
-  <div class="surface rounded-2xl p-5 space-y-3.5">
+  <div class="surface rounded-2xl p-4 sm:p-5 space-y-3.5">
     <div>
       <h2 class="text-sm font-semibold">Reset Data</h2>
       <p class="text-xs text-[var(--text-muted)] mt-0.5">
@@ -608,7 +608,7 @@
           <button
             type="button"
             disabled={resetBusy}
-            class="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--danger)] text-[#FCFBF8] dark:text-[#160D0B] hover:opacity-90 disabled:opacity-50 transition-[opacity,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97]"
+            class="min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--danger)] text-[#FCFBF8] dark:text-[#160D0B] hover:opacity-90 disabled:opacity-50 transition-[opacity,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97]"
             onclick={() => pendingResetMode && runVaultReset(pendingResetMode)}
           >
             {resetBusy ? 'Clearing...' : pendingResetMode === 'statements' ? 'Confirm Clear' : 'Confirm Full Reset'}
@@ -616,7 +616,7 @@
           <button
             type="button"
             disabled={resetBusy}
-            class="btn-ghost px-3 py-1.5 text-xs"
+            class="btn-ghost min-h-[40px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 text-xs"
             onclick={() => (pendingResetMode = null)}
           >
             Cancel
@@ -627,7 +627,7 @@
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          class="btn-ghost surface px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 text-[var(--danger)]"
+          class="btn-ghost surface min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 text-[var(--danger)]"
           onclick={() => (pendingResetMode = 'statements')}
         >
           <Trash2 class="w-3.5 h-3.5" />
@@ -635,7 +635,7 @@
         </button>
         <button
           type="button"
-          class="btn-ghost px-3.5 py-2 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--danger)]"
+          class="btn-ghost min-h-[40px] sm:min-h-0 px-3.5 py-2 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--danger)]"
           onclick={() => (pendingResetMode = 'full')}
         >
           Reset Entire Vault
@@ -657,11 +657,11 @@
       </div>
 
       <!-- Private Encrypted GitHub Vault Repo -->
-      <div class="surface rounded-2xl p-5 space-y-4">
+      <div class="surface rounded-2xl p-4 sm:p-5 space-y-4">
         <div class="flex flex-wrap items-start justify-between gap-3">
-          <div>
+          <div class="min-w-0">
             <div class="text-sm font-semibold flex items-center gap-2">
-              <GitBranch class="w-4 h-4" />
+              <GitBranch class="w-4 h-4 shrink-0" />
               Backup Repository
             </div>
             <p class="text-xs text-[var(--text-muted)] mt-0.5">
@@ -669,7 +669,7 @@
             </p>
           </div>
           <span
-            class="text-[11px] font-semibold px-2.5 py-1 rounded-full {gitSync.configured
+            class="text-[11px] font-semibold px-2.5 py-1 rounded-full shrink-0 {gitSync.configured
               ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
               : 'bg-[var(--danger-soft)] text-[var(--danger)]'}"
           >
@@ -679,9 +679,9 @@
 
         {#if gitSync.configured}
           <div class="surface-subtle rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div>
-              <div class="font-mono font-medium">{gitSync.repo}</div>
-              <div class="text-[var(--text-muted)] mt-0.5">
+            <div class="min-w-0 flex-1">
+              <div class="font-mono font-medium break-all sm:break-normal">{gitSync.repo}</div>
+              <div class="text-[var(--text-muted)] mt-0.5 break-words">
                 Branch: {gitSync.branch || 'main'} · Schedule: {gitSync.nightlySchedule || 'Daily 03:00 UTC'}
                 {#if gitSync.lastSyncAt} · Last sync: {new Date(gitSync.lastSyncAt).toLocaleString()}{/if}
                 {#if gitSync.lastNightlyBackupAt} · Last nightly: {new Date(gitSync.lastNightlyBackupAt).toLocaleString()}{/if}
@@ -691,7 +691,7 @@
               <button
                 type="button"
                 disabled={ghBusy}
-                class="surface px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
+                class="surface min-h-[40px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
                 onclick={syncAllNow}
               >
                 <RefreshCw class="w-3.5 h-3.5 {ghBusy ? 'animate-spin' : ''}" />
@@ -700,7 +700,7 @@
               <button
                 type="button"
                 disabled={ghBusy}
-                class="btn-primary px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
+                class="btn-primary min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
                 onclick={runNightlyBackupNow}
               >
                 Run Backup Now
@@ -724,7 +724,7 @@
             bind:value={ghRepo}
             required
           />
-          <button type="submit" disabled={ghBusy} class="btn-primary sm:col-span-3 py-2 text-xs">
+          <button type="submit" disabled={ghBusy} class="btn-primary sm:col-span-3 min-h-[42px] sm:min-h-0 py-2 text-xs">
             {ghBusy ? 'Connecting...' : gitSync.configured ? 'Update Repo' : 'Create / Connect Repo'}
           </button>
         </form>
@@ -738,7 +738,7 @@
       </div>
 
       <!-- Invite-Only Codes -->
-      <div class="surface rounded-2xl p-5 space-y-4">
+      <div class="surface rounded-2xl p-4 sm:p-5 space-y-4">
         <div>
           <div class="text-sm font-semibold">Invite Codes</div>
           <p class="text-xs text-[var(--text-muted)] mt-0.5">
@@ -755,19 +755,20 @@
           />
           <input
             type="number"
+            inputmode="numeric"
             min="1"
             max="50"
             class="input-clean w-20 text-center tabular"
             bind:value={inviteMaxUses}
             title="Max uses"
           />
-          <button type="submit" class="btn-primary px-4 py-2 text-xs">Generate Code</button>
+          <button type="submit" class="btn-primary w-full sm:w-auto min-h-[42px] sm:min-h-0 px-4 py-2 text-xs">Generate Code</button>
         </form>
 
         {#if invites.length > 0}
           <div class="divide-y divide-[var(--border)] surface-subtle rounded-xl">
             {#each invites as inv}
-              <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs {inv.revoked ? 'opacity-45' : ''}">
+              <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs {inv.revoked ? 'opacity-45' : ''}">
                 <div class="min-w-0 flex-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <span class="font-mono font-semibold tracking-wider truncate max-w-full">{inv.code}</span>
                   {#if inv.note}
@@ -777,10 +778,10 @@
                     ({inv.uses}/{inv.maxUses} used)
                   </span>
                 </div>
-                <div class="flex items-center gap-1.5 shrink-0">
+                <div class="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
-                    class="btn-ghost px-2 py-1 text-[11px] inline-flex items-center gap-1"
+                    class="btn-ghost min-h-[40px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-[11px] inline-flex items-center gap-1"
                     onclick={() => copyCode(inv.code)}
                   >
                     {#if copiedCode === inv.code}
@@ -792,7 +793,7 @@
                   {#if !inv.revoked}
                     <button
                       type="button"
-                      class="btn-ghost p-1 hover:text-[var(--danger)]"
+                      class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1 inline-flex items-center justify-center hover:text-[var(--danger)]"
                       onclick={() => revokeInvite(inv.code)}
                       aria-label="Revoke invite"
                     >
@@ -807,7 +808,7 @@
       </div>
 
       <!-- Users List (Zero-Knowledge Metadata Only) -->
-      <div class="surface rounded-2xl p-5 space-y-3">
+      <div class="surface rounded-2xl p-4 sm:p-5 space-y-3">
         <div class="flex items-center justify-between">
           <div class="text-sm font-semibold flex items-center gap-2">
             <Users class="w-4 h-4" />
