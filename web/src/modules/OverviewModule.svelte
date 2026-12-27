@@ -4,6 +4,7 @@
   import BudgetPacingModal from '../components/BudgetPacingModal.svelte';
   import CashflowChart from '../components/CashflowChart.svelte';
   import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
+  import NotificationBell from '../components/NotificationBell.svelte';
   import type { Transaction, WindowMode } from '../lib/types';
   import {
     buildBucketBreakdown,
@@ -12,7 +13,6 @@
     buildCashflowSummary,
     buildInstitutionEcosystem,
     buildPeriodDelta,
-    buildSmartInsights,
     buildSpendStructure,
     buildTopMerchants,
     classifyCashflowRole,
@@ -25,7 +25,6 @@
     resolveDateRange,
     summarizeNetWorth,
     type CashflowBucketPoint,
-    type SmartInsight,
   } from '../lib/vault/analytics';
   import { buildMonthlyCashflowTable } from '../lib/vault/audit';
   import { vaultStore } from '../lib/vault/store.svelte';
@@ -98,15 +97,6 @@
       ? (activeAccount.currentBalance / activeAccount.creditLimit) * 100
       : null,
   );
-  const insights = $derived(
-    buildSmartInsights(
-      accountFilteredTxs,
-      vaultStore.vault.buckets,
-      vaultStore.vault.subscriptions,
-      range,
-      prefs,
-    ),
-  );
 
   // Monarch-style 1-bar Income Flow allocation (Fixed + Variable + Invested + Saved)
   const incomeFlowSegments = $derived.by(() => {
@@ -124,22 +114,6 @@
       { id: 'saved', label: 'Saved', amount: savedAmt, pct: (savedAmt / total) * 100, color: 'var(--accent)' },
     ].filter((s) => s.amount > 0);
   });
-
-  function handleInsightClick(ins: SmartInsight) {
-    if (!ins.action) return;
-    if (ins.action.openBudgets) {
-      budgetModalOpen = true;
-      return;
-    }
-    if (ins.action.module === 'expenses') {
-      vaultStore.navigateToExpenses({
-        bucketId: ins.action.filterBucket ?? 'all',
-        query: ins.action.searchQuery ?? '',
-      });
-    } else {
-      vaultStore.activeModule = ins.action.module;
-    }
-  }
 
   const monthlySubBurn = $derived(
     vaultStore.vault.subscriptions
@@ -217,7 +191,14 @@
 </script>
 
 <div class="space-y-7">
-  <AccountSwitcher />
+  <div class="flex items-center justify-between gap-3">
+    <div class="min-w-0">
+      <AccountSwitcher />
+    </div>
+    <div class="hidden md:flex items-center shrink-0 ml-auto">
+      <NotificationBell />
+    </div>
+  </div>
 
   <!-- Hero Cashflow Header + Single Diverging Cashflow Plot -->
   <section>
@@ -630,28 +611,6 @@
             </span>
           {/each}
         </div>
-      </div>
-    {/if}
-
-    {#if insights.length > 0}
-      <div class="mt-3 flex flex-wrap items-center gap-2">
-        {#each insights as ins (ins.id)}
-          <button
-            type="button"
-            class="surface-subtle hover:border-[var(--text)] rounded-full px-3 py-1.5 text-[11px] inline-flex items-center gap-1.5 transition-colors"
-            onclick={() => handleInsightClick(ins)}
-          >
-            <span
-              class="w-1.5 h-1.5 rounded-full shrink-0 {ins.tone === 'positive'
-                ? 'bg-[var(--accent)]'
-                : ins.tone === 'warning'
-                  ? 'bg-[var(--danger)]'
-                  : 'bg-[var(--text-muted)]'}"
-            ></span>
-            <span class="font-semibold text-[var(--text)]">{ins.label}</span>
-            <span class="text-[var(--text-muted)] hidden sm:inline">· {ins.detail}</span>
-          </button>
-        {/each}
       </div>
     {/if}
   </section>

@@ -21,6 +21,7 @@
   import { MODULE_REGISTRY, type HisablyModuleMeta } from '../lib/modules/registry';
   import { vaultStore } from '../lib/vault/store.svelte';
   import AskDrawer from './AskDrawer.svelte';
+  import NotificationBell from './NotificationBell.svelte';
   import ShortcutsModal from './ShortcutsModal.svelte';
   import ExpensesModule from '../modules/ExpensesModule.svelte';
   import IngestModule from '../modules/IngestModule.svelte';
@@ -312,6 +313,7 @@
     </div>
 
     <div class="flex items-center gap-1.5">
+      <NotificationBell compact />
       <button
         type="button"
         class="btn-ghost p-1.5"
