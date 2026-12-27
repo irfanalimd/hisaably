@@ -128,9 +128,15 @@ export function answerVaultQueryLocal(
   const range = resolveDateRange(mode, prefs, now);
   const fullRangeTxs = filterTransactionsInRange(vault.transactions, range);
 
-  // 1. Net worth query (includes linked BofA / Chase / Robinhood account balances)
+  // 1. Net worth query (includes linked BofA / Chase / Robinhood accounts + investments & brokerage cash)
   if (/\b(net\s*worth|wealth|assets|liabilities|debt)\b/i.test(lower)) {
-    const nw = summarizeNetWorth(vault.netWorthAccounts, vault.holdings, prefs, vault.accounts);
+    const nw = summarizeNetWorth(
+      vault.netWorthAccounts,
+      vault.holdings,
+      prefs,
+      vault.accounts,
+      vault.investmentActivities,
+    );
     const linkedRows = vault.accounts
       .filter((a) => !a.archived && a.includeInNetWorth !== false && typeof a.currentBalance === 'number')
       .slice(0, 6)
@@ -152,11 +158,14 @@ export function answerVaultQueryLocal(
       metric: formatMoney(nw.netWorth, cur),
       detail: `Assets ${formatMoney(nw.assets, cur)} minus Liabilities ${formatMoney(nw.liabilities, cur)}.`,
       rows: [
-        ...(vault.holdings.length > 0
+        ...(nw.investmentsValue > 0
           ? [
               {
                 label: 'Investments Portfolio',
-                meta: `${vault.holdings.length} holdings`,
+                meta:
+                  nw.brokerageCash > 0.01
+                    ? `${vault.holdings.length} holdings · ${formatMoney(nw.brokerageCash, cur)} cash`
+                    : `${vault.holdings.length} holdings`,
                 value: formatMoney(nw.investmentsValue, cur),
               },
             ]

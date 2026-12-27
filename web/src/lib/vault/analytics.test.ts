@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { Account, InvestmentHolding, NetWorthAccount, Transaction } from '../types';
+import type {
+  Account,
+  InvestmentActivity,
+  InvestmentHolding,
+  NetWorthAccount,
+  Transaction,
+} from '../types';
 import {
   buildBucketBreakdown,
   buildBudgetPacing,
@@ -15,6 +21,7 @@ import {
   matchTransactionBucket,
   resolveDateRange,
   resolvePreviousDateRange,
+  summarizeNetWorth,
   summarizeWealthComposition,
 } from './analytics';
 import { DEFAULT_BUCKETS } from './defaults';
@@ -501,5 +508,110 @@ describe('Loan Amortization & Wealth Composition', () => {
     expect(comp.segments.reduce((s, x) => s + x.share, 0)).toBeCloseTo(100, 4);
     expect(comp.assetSegments.map((s) => s.id)).toEqual(['cash_banking', 'investments', 'other_assets']);
     expect(comp.liabilitySegments.map((s) => s.id)).toEqual(['credit_cards', 'loans']);
+  });
+
+  it('includes holdings and uninvested brokerage cash in Total Net Worth, Wealth Composition, and Robinhood Ecosystem without double-counting', () => {
+    const linked: Account[] = [
+      {
+        id: 'bofa-chk',
+        name: 'BofA Checking',
+        institution: 'Bank of America',
+        type: 'checking',
+        currency: 'USD',
+        color: '#E31837',
+        currentBalance: 4000,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'rh-card',
+        name: 'Robinhood Gold Card',
+        institution: 'Robinhood',
+        type: 'credit_card',
+        currency: 'USD',
+        color: '#D97706',
+        currentBalance: 1000,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'rh-brok-legacy',
+        name: 'Robinhood Brokerage',
+        institution: 'Robinhood',
+        type: 'brokerage',
+        currency: 'USD',
+        color: '#10B981',
+        currentBalance: 99999, // Must NOT double-count when Robinhood holdings/activities exist
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const holdings: InvestmentHolding[] = [
+      {
+        id: 'h1',
+        symbol: 'VOO',
+        name: 'Vanguard S&P 500',
+        assetClass: 'etf',
+        quantity: 20,
+        avgCost: 450,
+        currentPrice: 500,
+        costBasis: 9000,
+        marketValue: 10000,
+        currency: 'USD',
+        broker: 'Robinhood',
+        updatedAt: '2026-06-01T00:00:00Z',
+      },
+    ];
+    const activities: InvestmentActivity[] = [
+      {
+        id: 'a1',
+        date: '2026-01-10',
+        kind: 'deposit',
+        ticker: '',
+        name: 'ACH Deposit',
+        quantity: 0,
+        amount: 11500,
+        currency: 'USD',
+        broker: 'Robinhood',
+        transCode: 'ACH',
+        importedHash: 'inv-a1',
+        createdAt: '2026-01-10T00:00:00Z',
+      },
+      {
+        id: 'a2',
+        date: '2026-01-11',
+        kind: 'buy',
+        ticker: 'VOO',
+        name: 'Vanguard S&P 500',
+        quantity: 20,
+        price: 450,
+        amount: -9000,
+        currency: 'USD',
+        broker: 'Robinhood',
+        transCode: 'BUY',
+        importedHash: 'inv-a2',
+        createdAt: '2026-01-11T00:00:00Z',
+      },
+    ]; // Uninvested brokerage cash = 11500 - 9000 = $2,500
+
+    const prefs = { displayCurrency: 'USD' as const, usdToInrRate: 85.5 };
+    const nw = summarizeNetWorth([], holdings, prefs, linked, activities);
+    expect(nw.holdingsValue).toBe(10000);
+    expect(nw.brokerageCash).toBe(2500);
+    expect(nw.investmentsValue).toBe(12500);
+    expect(nw.assets).toBe(16500); // 4000 checking + 10000 holdings + 2500 brokerage cash
+    expect(nw.liabilities).toBe(1000); // 1000 RH Gold Card
+    expect(nw.netWorth).toBe(15500);
+
+    const comp = summarizeWealthComposition([], holdings, prefs, linked, activities);
+    expect(comp.totalAssets).toBe(16500);
+    expect(comp.totalLiabilities).toBe(1000);
+    expect(comp.assetSegments.find((s) => s.id === 'investments')?.amount).toBe(12500);
+
+    const eco = buildInstitutionEcosystem(linked, [], DEFAULT_BUCKETS, prefs, holdings, activities);
+    const rh = eco.find((e) => e.institution === 'Robinhood');
+    expect(rh?.investmentsValue).toBe(12500);
+    expect(rh?.cardLiabilities).toBe(1000);
+    expect(rh?.netPosition).toBe(11500);
   });
 });

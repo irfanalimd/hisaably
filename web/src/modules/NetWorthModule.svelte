@@ -24,6 +24,7 @@
       vaultStore.vault.holdings,
       prefs,
       vaultStore.vault.accounts,
+      vaultStore.vault.investmentActivities,
     ),
   );
 
@@ -33,6 +34,7 @@
       vaultStore.vault.holdings,
       prefs,
       vaultStore.vault.accounts,
+      vaultStore.vault.investmentActivities,
     ),
   );
 
@@ -46,6 +48,8 @@
       ytdTxs,
       vaultStore.vault.buckets,
       prefs,
+      vaultStore.vault.holdings,
+      vaultStore.vault.investmentActivities,
     ),
   );
 
@@ -139,19 +143,28 @@
 
   const chartPoints = $derived.by<ChartPoint[]>(() => {
     const hist = vaultStore.vault.netWorthHistory;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const livePoint: ChartPoint = {
+      label: todayIso,
+      value: summary.netWorth,
+      sublabel: `Assets ${formatMoney(summary.assets, currency)} · Debt ${formatMoney(summary.liabilities, currency)}`,
+    };
     if (hist.length === 0) {
       return [
-        { label: 'Today', value: summary.netWorth },
-        { label: 'Now', value: summary.netWorth },
+        { ...livePoint, label: 'Today' },
+        { ...livePoint, label: 'Now' },
       ];
     }
-    const pts = hist.map((s) => ({
-      label: s.date,
-      value: vaultStore.snapshotValue(s.netWorthINR),
-      sublabel: `Assets ${formatMoney(vaultStore.snapshotValue(s.totalAssetsINR), currency)} · Debt ${formatMoney(vaultStore.snapshotValue(s.totalLiabilitiesINR), currency)}`,
-    }));
+    const pts: ChartPoint[] = hist
+      .filter((s) => s.date !== todayIso)
+      .map((s) => ({
+        label: s.date,
+        value: vaultStore.snapshotValue(s.netWorthINR),
+        sublabel: `Assets ${formatMoney(vaultStore.snapshotValue(s.totalAssetsINR), currency)} · Debt ${formatMoney(vaultStore.snapshotValue(s.totalLiabilitiesINR), currency)}`,
+      }));
+    pts.push(livePoint);
     if (pts.length === 1) {
-      pts.push({ ...pts[0], label: 'Current' });
+      pts.push({ ...livePoint, label: 'Current' });
     }
     return pts;
   });
@@ -397,20 +410,42 @@
                     <div class="font-semibold text-[var(--accent)]">{formatMoney(group.inst.cashAssets, currency)}</div>
                   </div>
                 {/if}
+                {#if group.inst.investmentsValue > 0}
+                  <button
+                    type="button"
+                    class="text-right hover:opacity-80 transition-opacity"
+                    onclick={() => (vaultStore.activeModule = 'investments')}
+                    title="Open Investments portfolio"
+                  >
+                    <div class="text-[10px] text-[var(--text-faint)]">Investments</div>
+                    <div class="font-semibold text-[#3B82F6]">{formatMoney(group.inst.investmentsValue, currency)}</div>
+                  </button>
+                {/if}
                 {#if group.inst.cardLiabilities > 0}
                   <div class="text-right">
                     <div class="text-[10px] text-[var(--text-faint)]">{group.hasLoan ? 'Debt Owed' : 'Card Owed'}</div>
                     <div class="font-semibold text-[var(--danger)]">-{formatMoney(group.inst.cardLiabilities, currency)}</div>
                   </div>
                 {/if}
-                <button
-                  type="button"
-                  class="btn-ghost px-2.5 py-1 text-[11px] inline-flex items-center gap-1 surface"
-                  onclick={() => viewAccountActivity(group.inst.id)}
-                >
-                  Activity
-                  <ArrowUpRight class="w-3 h-3" />
-                </button>
+                {#if group.inst.accounts.length > 0}
+                  <button
+                    type="button"
+                    class="btn-ghost px-2.5 py-1 text-[11px] inline-flex items-center gap-1 surface"
+                    onclick={() => viewAccountActivity(group.inst.id)}
+                  >
+                    Activity
+                    <ArrowUpRight class="w-3 h-3" />
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="btn-ghost px-2.5 py-1 text-[11px] inline-flex items-center gap-1 surface"
+                    onclick={() => (vaultStore.activeModule = 'investments')}
+                  >
+                    Portfolio
+                    <ArrowUpRight class="w-3 h-3" />
+                  </button>
+                {/if}
               </div>
             </div>
 
@@ -542,7 +577,7 @@
           <div>
             <div class="text-sm font-medium">Investments Portfolio</div>
             <div class="text-[11px] text-[var(--text-muted)]">
-              Auto-synced · {vaultStore.vault.holdings.length} holdings
+              Auto-synced · {vaultStore.vault.holdings.length} holding{vaultStore.vault.holdings.length === 1 ? '' : 's'}{#if summary.brokerageCash > 0.01} · {formatMoney(summary.brokerageCash, currency)} uninvested cash{/if}
             </div>
           </div>
           <div class="text-sm font-semibold tabular">

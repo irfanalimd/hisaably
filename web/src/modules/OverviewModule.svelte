@@ -66,6 +66,8 @@
       fullRangeTxs,
       vaultStore.vault.buckets,
       prefs,
+      vaultStore.vault.holdings,
+      vaultStore.vault.investmentActivities,
     ),
   );
 
@@ -131,6 +133,7 @@
       vaultStore.vault.holdings,
       prefs,
       vaultStore.vault.accounts,
+      vaultStore.vault.investmentActivities,
     ),
   );
 
@@ -639,7 +642,13 @@
           <button
             type="button"
             class="surface rounded-2xl p-3.5 text-left hover:border-[var(--text)] transition-colors space-y-2"
-            onclick={() => (vaultStore.selectedAccountId = inst.id)}
+            onclick={() => {
+              if (inst.accounts.length === 0 && inst.investmentsValue > 0) {
+                vaultStore.activeModule = 'investments';
+              } else {
+                vaultStore.selectedAccountId = inst.id;
+              }
+            }}
           >
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2 min-w-0">
@@ -647,7 +656,13 @@
                 <span class="text-sm font-semibold truncate">{inst.institution}</span>
               </div>
               <span class="text-[10px] font-medium px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)] shrink-0">
-                {inst.accounts.length} {inst.accounts.length === 1 ? 'acct' : 'accts'}
+                {#if inst.accounts.length > 0 && inst.investmentsValue > 0}
+                  {inst.accounts.length} {inst.accounts.length === 1 ? 'acct' : 'accts'} + inv
+                {:else if inst.accounts.length > 0}
+                  {inst.accounts.length} {inst.accounts.length === 1 ? 'acct' : 'accts'}
+                {:else}
+                  Portfolio
+                {/if}
               </span>
             </div>
 
@@ -657,15 +672,20 @@
 
             <div class="pt-1.5 hairline-t flex items-center justify-between text-xs tabular">
               <div>
-                <div class="text-[10px] text-[var(--text-faint)]">Spent ({range.label.split(' ')[0]})</div>
-                <div class="font-semibold">{formatMoney(inst.windowSpent, currency)}</div>
+                {#if inst.accounts.length === 0 && inst.investmentsValue > 0}
+                  <div class="text-[10px] text-[var(--text-faint)]">Portfolio</div>
+                  <div class="font-semibold text-[#3B82F6]">{formatMoney(inst.investmentsValue, currency)}</div>
+                {:else}
+                  <div class="text-[10px] text-[var(--text-faint)]">Spent ({range.label.split(' ')[0]})</div>
+                  <div class="font-semibold">{formatMoney(inst.windowSpent, currency)}</div>
+                {/if}
               </div>
               <div class="text-right">
                 <div class="text-[10px] text-[var(--text-faint)]">
-                  {inst.cashAssets > 0 ? 'Net Position' : 'Card Owed'}
+                  {inst.cashAssets + inst.investmentsValue > 0 ? 'Net Position' : 'Card Owed'}
                 </div>
                 <div class="font-semibold {inst.netPosition < 0 ? 'text-[var(--danger)]' : 'text-[var(--accent)]'}">
-                  {inst.cashAssets > 0
+                  {inst.cashAssets + inst.investmentsValue > 0
                     ? formatMoney(inst.netPosition, currency)
                     : inst.cardLiabilities > 0
                       ? `-${formatMoney(inst.cardLiabilities, currency)}`

@@ -1304,6 +1304,7 @@ class VaultStore {
           usdToInrRate: v.preferences.usdToInrRate,
         },
         v.accounts,
+        v.investmentActivities,
       );
       const snap = {
         date: today,

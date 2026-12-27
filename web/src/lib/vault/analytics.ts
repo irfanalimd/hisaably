@@ -2,6 +2,7 @@ import type {
   Account,
   Bucket,
   Currency,
+  InvestmentActivity,
   InvestmentHolding,
   NetWorthAccount,
   SubscriptionItem,
@@ -833,14 +834,56 @@ export function summarizePortfolio(
   return { marketValue, costBasis, gain, gainPct, allocation };
 }
 
+/**
+ * Computes ending uninvested cash balance per broker from imported brokerage activity logs,
+ * matching analyzePortfolio() exactly (including implied deposits for trade-only CSVs).
+ */
+export function computeBrokerageCashByBroker(
+  activities: InvestmentActivity[],
+  prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+): Map<string, number> {
+  const byBroker = new Map<string, InvestmentActivity[]>();
+  for (const act of activities) {
+    const key = (act.broker || 'Robinhood').trim() || 'Robinhood';
+    const list = byBroker.get(key);
+    if (list) list.push(act);
+    else byBroker.set(key, [act]);
+  }
+
+  const cashByBroker = new Map<string, number>();
+  for (const [broker, acts] of byBroker.entries()) {
+    const hasExplicitDeposits = acts.some((e) => e.kind === 'deposit');
+    let cash = 0;
+    for (const e of acts) {
+      if (e.kind === 'shares_in' || e.kind === 'split') continue;
+      if (!hasExplicitDeposits && (e.kind === 'buy' || e.kind === 'sell')) {
+        // Trade-only CSVs synthesize an opposing deposit for each buy/sell, netting cash to 0 for trades
+        continue;
+      }
+      cash += convertCurrency(e.amount, e.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    }
+    cashByBroker.set(broker, Math.round(cash * 100) / 100);
+  }
+  return cashByBroker;
+}
+
 export function summarizeNetWorth(
   manualAccounts: NetWorthAccount[],
   holdings: InvestmentHolding[],
   prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
   linkedAccounts: Account[] = [],
+  investmentActivities: InvestmentActivity[] = [],
 ) {
   let assets = 0;
   let liabilities = 0;
+
+  const trackedBrokers = new Set<string>();
+  for (const h of holdings) {
+    if (h.broker) trackedBrokers.add(h.broker.trim().toLowerCase());
+  }
+  for (const a of investmentActivities) {
+    if (a.broker) trackedBrokers.add(a.broker.trim().toLowerCase());
+  }
 
   for (const a of manualAccounts) {
     const val = convertCurrency(a.balance, a.currency, prefs.displayCurrency, prefs.usdToInrRate);
@@ -848,6 +891,7 @@ export function summarizeNetWorth(
     else liabilities += val;
   }
 
+  let unrepresentedBrokerageAssets = 0;
   for (const acc of linkedAccounts) {
     if (acc.archived || acc.includeInNetWorth === false || typeof acc.currentBalance !== 'number') {
       continue;
@@ -855,18 +899,35 @@ export function summarizeNetWorth(
     const val = convertCurrency(acc.currentBalance, acc.currency, prefs.displayCurrency, prefs.usdToInrRate);
     if (acc.type === 'credit_card' || acc.type === 'loan') {
       liabilities += val;
-    } else if (acc.type !== 'brokerage') {
+    } else if (acc.type === 'brokerage') {
+      // Include manual brokerage account balance only if that broker isn't already tracked via holdings/activities
+      const instKey = (acc.institution || acc.name).trim().toLowerCase();
+      if (!trackedBrokers.has(instKey)) {
+        unrepresentedBrokerageAssets += val;
+      }
+    } else {
       assets += val;
     }
   }
 
   const portfolio = summarizePortfolio(holdings, prefs);
-  assets += portfolio.marketValue;
+  const cashByBroker = computeBrokerageCashByBroker(investmentActivities, prefs);
+  let brokerageCash = 0;
+  for (const c of cashByBroker.values()) brokerageCash += c;
+
+  const positiveBrokerageCash = Math.max(0, brokerageCash);
+  const marginDebt = brokerageCash < 0 ? Math.abs(brokerageCash) : 0;
+  const investmentsValue = portfolio.marketValue + positiveBrokerageCash + unrepresentedBrokerageAssets;
+
+  assets += investmentsValue;
+  liabilities += marginDebt;
 
   return {
     assets,
     liabilities,
-    investmentsValue: portfolio.marketValue,
+    investmentsValue,
+    holdingsValue: portfolio.marketValue,
+    brokerageCash,
     netWorth: assets - liabilities,
   };
 }
@@ -898,12 +959,27 @@ export function summarizeWealthComposition(
   holdings: InvestmentHolding[],
   prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
   linkedAccounts: Account[] = [],
+  investmentActivities: InvestmentActivity[] = [],
 ): WealthCompositionSummary {
   let cashBanking = 0;
   let investments = summarizePortfolio(holdings, prefs).marketValue;
   let otherAssets = 0;
   let creditCards = 0;
   let loans = 0;
+
+  const trackedBrokers = new Set<string>();
+  for (const h of holdings) {
+    if (h.broker) trackedBrokers.add(h.broker.trim().toLowerCase());
+  }
+  for (const a of investmentActivities) {
+    if (a.broker) trackedBrokers.add(a.broker.trim().toLowerCase());
+  }
+
+  const cashByBroker = computeBrokerageCashByBroker(investmentActivities, prefs);
+  for (const c of cashByBroker.values()) {
+    if (c >= 0) investments += c;
+    else loans += Math.abs(c);
+  }
 
   for (const a of manualAccounts) {
     const val = Math.max(
@@ -932,7 +1008,12 @@ export function summarizeWealthComposition(
       creditCards += val;
     } else if (acc.type === 'loan') {
       loans += val;
-    } else if (acc.type !== 'brokerage') {
+    } else if (acc.type === 'brokerage') {
+      const instKey = (acc.institution || acc.name).trim().toLowerCase();
+      if (!trackedBrokers.has(instKey)) {
+        investments += val;
+      }
+    } else {
       cashBanking += val;
     }
   }
@@ -1064,6 +1145,7 @@ export interface InstitutionEcosystemSummary {
   roleSummary: string;
   accounts: Account[];
   cashAssets: number;
+  investmentsValue: number;
   cardLiabilities: number;
   netPosition: number;
   windowEarned: number;
@@ -1084,27 +1166,52 @@ export function buildInstitutionEcosystem(
   rangeTransactions: Transaction[],
   buckets: Bucket[],
   prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
+  holdings: InvestmentHolding[] = [],
+  investmentActivities: InvestmentActivity[] = [],
 ): InstitutionEcosystemSummary[] {
   const activeAccounts = accounts.filter((a) => !a.archived);
-  const byInst = new Map<string, Account[]>();
+  const byInstLower = new Map<string, { displayName: string; accounts: Account[] }>();
 
   for (const acc of activeAccounts) {
-    const key = acc.institution.trim() || 'Other';
-    const list = byInst.get(key) ?? [];
-    list.push(acc);
-    byInst.set(key, list);
+    const name = acc.institution.trim() || 'Other';
+    const key = name.toLowerCase();
+    const entry = byInstLower.get(key);
+    if (entry) entry.accounts.push(acc);
+    else byInstLower.set(key, { displayName: name, accounts: [acc] });
+  }
+
+  // Group holdings & brokerage cash by broker/institution (merges seamlessly into Robinhood, etc.)
+  const invByInstLower = new Map<string, { displayName: string; value: number }>();
+  const addInv = (brokerRaw: string, delta: number) => {
+    const name = brokerRaw.trim() || 'Brokerage';
+    const key = name.toLowerCase();
+    const prev = invByInstLower.get(key);
+    if (prev) prev.value += delta;
+    else invByInstLower.set(key, { displayName: name, value: delta });
+    if (!byInstLower.has(key)) {
+      byInstLower.set(key, { displayName: name, accounts: [] });
+    }
+  };
+
+  for (const h of holdings) {
+    const mv = convertCurrency(h.marketValue, h.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    if (mv > 0) addInv(h.broker || 'Brokerage', mv);
+  }
+  const cashByBroker = computeBrokerageCashByBroker(investmentActivities, prefs);
+  for (const [broker, c] of cashByBroker.entries()) {
+    if (c > 0) addInv(broker, c);
   }
 
   const summaries: InstitutionEcosystemSummary[] = [];
-  for (const [institution, instAccounts] of byInst.entries()) {
-    const lower = institution.toLowerCase();
+  for (const [lower, { displayName: institution, accounts: instAccounts }] of byInstLower.entries()) {
     const style = INSTITUTION_STYLE[lower] ?? {
       short: institution,
-      color: instAccounts[0]?.color ?? '#71717A',
+      color: instAccounts[0]?.color ?? '#3B82F6',
     };
 
     let cashAssets = 0;
     let cardLiabilities = 0;
+    let investmentsValue = invByInstLower.get(lower)?.value ?? 0;
     const typeSet = new Set(instAccounts.map((a) => a.type));
 
     for (const acc of instAccounts) {
@@ -1112,7 +1219,11 @@ export function buildInstitutionEcosystem(
       const val = convertCurrency(acc.currentBalance, acc.currency, prefs.displayCurrency, prefs.usdToInrRate);
       if (acc.type === 'credit_card' || acc.type === 'loan') {
         cardLiabilities += val;
-      } else if (acc.type !== 'brokerage') {
+      } else if (acc.type === 'brokerage') {
+        if (!invByInstLower.has(lower)) {
+          investmentsValue += val;
+        }
+      } else {
         cashAssets += val;
       }
     }
@@ -1129,9 +1240,12 @@ export function buildInstitutionEcosystem(
     } else if (typeSet.has('savings')) {
       roleParts.push('Savings reserve');
     }
+    if (investmentsValue > 0) {
+      roleParts.push('Investments portfolio');
+    }
     if (typeSet.has('credit_card')) {
       roleParts.push(
-        typeSet.size === 1
+        typeSet.size === 1 && investmentsValue <= 0
           ? 'Credit card spend (balance counts as liability)'
           : 'Credit card liability',
       );
@@ -1150,8 +1264,9 @@ export function buildInstitutionEcosystem(
         return (order[a.type] ?? 9) - (order[b.type] ?? 9);
       }),
       cashAssets,
+      investmentsValue,
       cardLiabilities,
-      netPosition: cashAssets - cardLiabilities,
+      netPosition: cashAssets + investmentsValue - cardLiabilities,
       windowEarned: cf.earned,
       windowSpent: cf.spent,
       windowInvested: cf.invested,
