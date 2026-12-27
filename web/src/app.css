@@ -4,54 +4,124 @@
 
 @layer base {
   :root {
-    --bg: #ffffff;
-    --bg-subtle: #f6f7f9;
-    --bg-elevated: #ffffff;
-    --border: #e7e9ee;
-    --border-strong: #d5d9e2;
-    --text: #0a0b0d;
-    --text-muted: #5d6574;
-    --text-faint: #8c95a6;
-    --accent: #00c805;
-    --accent-soft: rgba(0, 200, 5, 0.1);
-    --danger: #ff5000;
-    --danger-soft: rgba(255, 80, 0, 0.1);
-    --shadow-surface: 0 1px 2px rgba(10, 11, 13, 0.045), 0 0 0 0.5px rgba(10, 11, 13, 0.025);
-    --shadow-modal: 0 22px 48px -12px rgba(10, 11, 13, 0.18), 0 4px 12px -2px rgba(10, 11, 13, 0.08);
+    --bg: #f5f3ee;
+    --bg-rail: #efece5;
+    --bg-subtle: #ece8df;
+    --bg-active: #e5e0d5;
+    --bg-elevated: #fcfbf8;
+    --border: #e2ddd3;
+    --border-strong: #cec8bc;
+    --text: #1c1b19;
+    --text-muted: #67635b;
+    --text-faint: #8f8a80;
+    --accent: #147d55;
+    --accent-soft: rgba(20, 125, 85, 0.1);
+    --danger: #c2412d;
+    --danger-soft: rgba(194, 65, 45, 0.1);
+    --info: #2b5ea7;
+    --info-soft: rgba(43, 94, 167, 0.1);
+    --warning: #b57a18;
+    --warning-soft: rgba(181, 122, 24, 0.12);
+    --fixed: #5a55a6;
+    --fixed-soft: rgba(90, 85, 166, 0.1);
+
+    --shadow-surface: 0 1px 2px rgba(28, 27, 25, 0.04), 0 0 0 0.5px rgba(28, 27, 25, 0.02);
+    --shadow-modal: 0 22px 48px -14px rgba(28, 27, 25, 0.18), 0 4px 12px -2px rgba(28, 27, 25, 0.08);
+
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+    --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+    --font-sans: "Instrument Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+      Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+
+    color-scheme: light;
   }
 
   .dark {
-    --bg: #090a0c;
-    --bg-subtle: #111317;
-    --bg-elevated: #15181e;
-    --border: #20242d;
-    --border-strong: #2e3440;
-    --text: #f5f7fa;
-    --text-muted: #949dae;
-    --text-faint: #636c7e;
-    --accent: #00d64b;
-    --accent-soft: rgba(0, 214, 75, 0.12);
-    --danger: #ff5e2b;
-    --danger-soft: rgba(255, 94, 43, 0.13);
-    --shadow-surface: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.025);
-    --shadow-modal: 0 24px 60px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04);
+    --bg: #131312;
+    --bg-rail: #171614;
+    --bg-subtle: #23211e;
+    --bg-active: #2b2925;
+    --bg-elevated: #1b1a18;
+    --border: #2b2925;
+    --border-strong: #3b3833;
+    --text: #ecebe7;
+    --text-muted: #98938a;
+    --text-faint: #6d6961;
+    --accent: #34c78a;
+    --accent-soft: rgba(52, 199, 138, 0.13);
+    --danger: #e86f5a;
+    --danger-soft: rgba(232, 111, 90, 0.14);
+    --info: #6ea0e8;
+    --info-soft: rgba(110, 160, 232, 0.14);
+    --warning: #dda33c;
+    --warning-soft: rgba(221, 163, 60, 0.14);
+    --fixed: #8b85d6;
+    --fixed-soft: rgba(139, 133, 214, 0.14);
+
+    --shadow-surface: 0 1px 2px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.025);
+    --shadow-modal: 0 24px 60px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.05);
+
+    color-scheme: dark;
   }
 
   html,
   body {
     background-color: var(--bg);
     color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter",
-      "Segoe UI", Roboto, sans-serif;
+    font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     overscroll-behavior-y: none;
   }
 
+  code,
+  kbd,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--text);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--accent);
+  }
+
   :where(button, a, select, textarea, input, [tabindex]):focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  /* Subtle palette-matched scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border-radius: 999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--text-faint);
   }
 
   .tabular {
@@ -76,7 +146,18 @@
 @keyframes hisaably-modal-in {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.985);
+    transform: translateY(6px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes hisaably-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -96,7 +177,6 @@
 }
 
 @layer components {
-  /* Custom hairline inputs & tactile surfaces */
   .surface {
     background-color: var(--bg-elevated);
     border: 1px solid var(--border);
@@ -125,33 +205,42 @@
   }
 
   .animate-backdrop {
-    animation: hisaably-fade-in 160ms ease-out both;
+    animation: hisaably-fade-in 150ms var(--ease-out) both;
   }
 
   .animate-modal {
     box-shadow: var(--shadow-modal);
-    animation: hisaably-modal-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: hisaably-modal-in 180ms var(--ease-out) both;
+  }
+
+  .animate-popover {
+    box-shadow: var(--shadow-modal);
+    animation: hisaably-popover-in 150ms var(--ease-out) both;
   }
 
   .animate-drawer {
     box-shadow: var(--shadow-modal);
-    animation: hisaably-drawer-in 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: hisaably-drawer-in 210ms var(--ease-drawer) both;
   }
 
   .input-clean {
-    background-color: var(--bg);
+    background-color: var(--bg-elevated);
     border: 1px solid var(--border);
     color: var(--text);
     border-radius: 10px;
     padding: 0.625rem 0.875rem;
     font-size: 0.9rem;
-    transition: border-color 140ms ease, box-shadow 140ms ease;
+    transition: border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+  }
+
+  .input-clean::placeholder {
+    color: var(--text-faint);
   }
 
   .input-clean:focus {
     outline: none;
     border-color: var(--text);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 8%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 7%, transparent);
   }
 
   .input-clean:focus-visible {
@@ -163,15 +252,17 @@
     color: var(--bg);
     font-weight: 600;
     border-radius: 9999px;
-    transition: opacity 120ms ease, transform 120ms ease;
+    transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out);
   }
 
-  .btn-primary:hover:not(:disabled) {
-    opacity: 0.88;
+  @media (hover: hover) and (pointer: fine) {
+    .btn-primary:hover:not(:disabled) {
+      opacity: 0.88;
+    }
   }
 
   .btn-primary:active:not(:disabled) {
-    transform: scale(0.985);
+    transform: scale(0.97);
   }
 
   .btn-primary:disabled {
@@ -181,25 +272,42 @@
 
   .btn-accent {
     background-color: var(--accent);
-    color: #051107;
+    color: #fcfbf8;
     font-weight: 600;
     border-radius: 9999px;
-    transition: opacity 120ms ease, transform 120ms ease;
+    transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out);
   }
 
-  .btn-accent:hover:not(:disabled) {
-    opacity: 0.9;
+  .dark .btn-accent {
+    color: #0b1611;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn-accent:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+  }
+
+  .btn-accent:active:not(:disabled) {
+    transform: scale(0.97);
   }
 
   .btn-ghost {
     color: var(--text-muted);
     border-radius: 9999px;
-    transition: background-color 120ms ease, color 120ms ease;
+    transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out),
+      transform 120ms var(--ease-out);
   }
 
-  .btn-ghost:hover {
-    background-color: var(--bg-subtle);
-    color: var(--text);
+  @media (hover: hover) and (pointer: fine) {
+    .btn-ghost:hover {
+      background-color: var(--bg-subtle);
+      color: var(--text);
+    }
+  }
+
+  .btn-ghost:active {
+    transform: scale(0.97);
   }
 
   .safe-bottom {
@@ -210,8 +318,16 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-backdrop,
   .animate-modal,
+  .animate-popover,
   .animate-drawer {
-    animation: none;
+    animation-name: hisaably-fade-in;
+    animation-duration: 120ms;
+  }
+
+  .btn-primary:active,
+  .btn-accent:active,
+  .btn-ghost:active {
+    transform: none;
   }
 }
 

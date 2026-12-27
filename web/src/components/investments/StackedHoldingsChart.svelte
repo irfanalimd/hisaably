@@ -24,6 +24,7 @@
   let svgEl: SVGSVGElement | undefined = $state();
   let containerWidth = $state(0);
   let hoverIdx = $state<number | null>(null);
+  let hoverLayer = $state<string | null>(null);
 
   const width = $derived(containerWidth > 0 ? containerWidth : 640);
   const padLeft = 52;
@@ -41,6 +42,7 @@
         xTicks: [] as { x: number; label: string }[],
         areas: [] as { name: string; color: string; path: string }[],
         totals: [] as number[],
+        yOf: null as ((v: number) => number) | null,
       };
     }
 
@@ -99,10 +101,10 @@
         d += `L ${xOf(i).toFixed(1)} ${yOf(bot[i]).toFixed(1)} `;
       }
       d += 'Z';
-      return { name: layer.name, color: layer.color, path: d };
+      return { name: layer.name, color: layer.color, path: d, top };
     });
 
-    return { yTicks, xTicks, areas, totals };
+    return { yTicks, xTicks, areas, totals, yOf };
   });
 
   function updateHoverFromPointer(e: PointerEvent) {
@@ -166,7 +168,14 @@
       {/each}
     {:else}
       {#each layers as layer (layer.name)}
-        <span class="inline-flex items-center gap-1.5 text-[var(--text-muted)]">
+        <span
+          role="presentation"
+          class="inline-flex items-center gap-1.5 text-[var(--text-muted)] cursor-default transition-opacity duration-120 {hoverLayer !== null && hoverLayer !== layer.name
+            ? 'opacity-35'
+            : ''}"
+          onmouseenter={() => (hoverLayer = layer.name)}
+          onmouseleave={() => (hoverLayer = null)}
+        >
           <span class="w-2 h-2 rounded-full" style={`background:${layer.color}`}></span>
           <span>{layer.name}</span>
         </span>
@@ -195,6 +204,7 @@
           y2={tick.y}
           stroke="var(--border)"
           stroke-width="1"
+          stroke-dasharray="2 4"
           vector-effect="non-scaling-stroke"
         />
         <text
@@ -204,6 +214,7 @@
           fill="var(--text-faint)"
           font-size="10.5"
           font-family="inherit"
+          style="font-variant-numeric: tabular-nums"
         >
           {tick.label}
         </text>
@@ -213,24 +224,56 @@
         <path
           d={area.path}
           fill={area.color}
-          fill-opacity="0.88"
+          fill-opacity={hoverLayer === null || hoverLayer === area.name ? 0.84 : 0.2}
           stroke="var(--bg-elevated)"
-          stroke-width="1"
+          stroke-width="1.2"
           vector-effect="non-scaling-stroke"
+          style="transition: fill-opacity 120ms ease"
         />
       {/each}
 
-      {#if hoverX !== null}
+      <!-- Zero baseline -->
+      <line
+        x1={padLeft}
+        x2={padLeft + innerW}
+        y1={padTop + innerH}
+        y2={padTop + innerH}
+        stroke="var(--border-strong)"
+        stroke-width="1"
+        vector-effect="non-scaling-stroke"
+      />
+
+      {#if hoverX !== null && hoverIdx !== null}
+        <rect
+          x={hoverX - 6}
+          y={padTop}
+          width="12"
+          height={innerH}
+          rx="3"
+          fill="var(--text)"
+          fill-opacity="0.045"
+        />
         <line
           x1={hoverX}
           x2={hoverX}
           y1={padTop}
           y2={padTop + innerH}
-          stroke="var(--text)"
-          stroke-opacity="0.45"
-          stroke-width="1.25"
+          stroke="var(--text-faint)"
+          stroke-opacity="0.6"
+          stroke-width="1"
+          stroke-dasharray="2 2"
           vector-effect="non-scaling-stroke"
         />
+        {#if geometry.totals[hoverIdx] > 0.5 && geometry.yOf}
+          <circle
+            cx={hoverX}
+            cy={geometry.yOf(geometry.totals[hoverIdx])}
+            r="3.75"
+            fill="var(--text)"
+            stroke="var(--bg-elevated)"
+            stroke-width="2"
+          />
+        {/if}
       {/if}
 
       {#each geometry.xTicks as tick}
@@ -241,6 +284,7 @@
           fill="var(--text-faint)"
           font-size="10.5"
           font-family="inherit"
+          style="font-variant-numeric: tabular-nums"
         >
           {tick.label}
         </text>

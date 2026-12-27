@@ -271,7 +271,7 @@
   });
 
   function bucketColor(id: string): string {
-    return bucketMap.get(id)?.color ?? '#8B5CF6';
+    return bucketMap.get(id)?.color ?? 'var(--fixed)';
   }
 
   function bucketLabel(id: string): string {
@@ -368,7 +368,7 @@
   }
 </script>
 
-<div class="space-y-6">
+<div class="space-y-8">
   <!-- Header + Segmented View Toggle -->
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
@@ -386,8 +386,8 @@
       <div class="flex rounded-full surface-subtle p-0.5 text-xs font-medium">
         <button
           type="button"
-          class="px-3 py-1.5 rounded-full inline-flex items-center gap-1.5 transition-colors {viewMode === 'list'
-            ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+          class="px-3 py-1.5 rounded-full inline-flex items-center gap-1.5 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {viewMode === 'list'
+            ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
             : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
           onclick={() => (viewMode = 'list')}
         >
@@ -396,8 +396,8 @@
         </button>
         <button
           type="button"
-          class="px-3 py-1.5 rounded-full inline-flex items-center gap-1.5 transition-colors {viewMode === 'calendar'
-            ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+          class="px-3 py-1.5 rounded-full inline-flex items-center gap-1.5 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {viewMode === 'calendar'
+            ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
             : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
           onclick={() => (viewMode = 'calendar')}
         >
@@ -421,7 +421,7 @@
   <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
     <div class="surface rounded-2xl p-4">
       <div class="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
-        <span class="w-2 h-2 rounded-full bg-[#8B5CF6]"></span>
+        <span class="w-2 h-2 rounded-full bg-[var(--fixed)]"></span>
         Subscriptions
       </div>
       <div class="text-xl font-semibold tabular mt-1">
@@ -434,7 +434,7 @@
 
     <div class="surface rounded-2xl p-4">
       <div class="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
-        <span class="w-2 h-2 rounded-full bg-[#4F46E5]"></span>
+        <span class="w-2 h-2 rounded-full bg-[var(--info)]"></span>
         Bills & EMIs
       </div>
       <div class="text-xl font-semibold tabular mt-1">
@@ -628,7 +628,7 @@
         {/each}
       </div>
 
-      <!-- Selected Day Detail Drawer / Strip -->
+      <!-- Selected Day Detail Strip -->
       <div class="p-4 hairline-t bg-[var(--bg-subtle)] space-y-2.5">
         <div class="flex items-center justify-between text-xs">
           <span class="font-semibold">{selectedDayLabel}</span>
@@ -640,9 +640,9 @@
         {#if selectedDayBills.length === 0}
           <p class="text-xs text-[var(--text-faint)]">No bills due.</p>
         {:else}
-          <div class="surface rounded-xl divide-y divide-[var(--border)]">
+          <div class="divide-y divide-[var(--border)] hairline-t">
             {#each selectedDayBills as bill (bill.id)}
-              <div class="px-3.5 py-2.5 flex items-center justify-between gap-3">
+              <div class="py-2.5 flex items-center justify-between gap-3">
                 <div class="flex items-center gap-2.5 min-w-0">
                   <span
                     class="w-2.5 h-2.5 rounded-full shrink-0"
@@ -690,7 +690,7 @@
           {#each upcoming30d as item (item.sub.id)}
             <button
               type="button"
-              class="surface-subtle rounded-xl px-3 py-2 shrink-0 min-w-[146px] text-left hover:border-[var(--text)] transition-colors"
+              class="rounded-xl bg-[var(--bg-subtle)] border border-transparent hover:border-[var(--border-strong)] px-3 py-2 shrink-0 min-w-[146px] text-left transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
               onclick={() => startEdit(item.sub)}
             >
               <div class="text-[11px] text-[var(--accent)] font-semibold tabular">

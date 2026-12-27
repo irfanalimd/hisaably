@@ -139,6 +139,7 @@
           y2={height - padBottom}
           stroke="var(--border)"
           stroke-width="1"
+          stroke-dasharray="2 4"
           vector-effect="non-scaling-stroke"
         />
         <text
@@ -148,6 +149,7 @@
           fill="var(--text-faint)"
           font-size="10.5"
           font-family="inherit"
+          style="font-variant-numeric: tabular-nums"
         >
           {tick.label}
         </text>
@@ -160,7 +162,7 @@
         y1={padTop}
         y2={height - padBottom}
         stroke="var(--border-strong)"
-        stroke-width="1.2"
+        stroke-width="1"
         vector-effect="non-scaling-stroke"
       />
 
@@ -173,6 +175,7 @@
             height={rowH - 2}
             rx="6"
             fill="var(--bg-subtle)"
+            fill-opacity="0.8"
           />
         {/if}
 
@@ -181,9 +184,11 @@
           y={b.y + rowH / 2 + 4}
           text-anchor="end"
           fill={hoverIdx === i ? 'var(--text)' : 'var(--text-muted)'}
-          font-size="11.5"
+          font-size="11"
           font-weight={hoverIdx === i ? '600' : '500'}
           font-family="inherit"
+          style="transition: opacity 120ms ease"
+          opacity={hoverIdx === null || hoverIdx === i ? 1 : 0.45}
         >
           {b.h.ticker}
         </text>
@@ -193,18 +198,22 @@
           y={b.y + 7}
           width={b.barW}
           height={rowH - 14}
-          rx="4"
+          rx="3.5"
           fill={b.positive ? 'var(--accent)' : 'var(--danger)'}
-          opacity={hoverIdx === null || hoverIdx === i ? 0.9 : 0.35}
+          opacity={hoverIdx === null || hoverIdx === i ? 0.9 : 0.28}
+          style="transition: opacity 120ms ease"
         />
 
         <text
           x={Math.min(width - 4, b.labelX)}
           y={b.y + rowH / 2 + 4}
           text-anchor="start"
-          fill="var(--text-muted)"
-          font-size="11"
+          fill={hoverIdx === i ? 'var(--text)' : 'var(--text-muted)'}
+          font-size="10.5"
+          font-weight={hoverIdx === i ? '600' : '400'}
           font-family="inherit"
+          style="font-variant-numeric: tabular-nums; transition: opacity 120ms ease"
+          opacity={hoverIdx === null || hoverIdx === i ? 1 : 0.4}
         >
           {fmtSignedMoney(b.h.totalPl, currency, 0)}
         </text>

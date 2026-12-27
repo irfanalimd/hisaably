@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Currency } from '../../lib/types';
-  import { fmtAxisMonth, fmtCompactAxis, fmtPct, fmtShortDate } from './palette';
+  import { formatMoney } from '../../lib/vault/analytics';
+  import { fmtAxisMonth, fmtCompactAxis, fmtPct, fmtShortDate, fmtSignedPct } from './palette';
 
   export interface LineSeriesDef {
     id: string;
@@ -217,10 +218,6 @@
       : null,
   );
 
-  const hoverDateLabel = $derived(
-    hoverIdx !== null && dates[hoverIdx] ? fmtShortDate(dates[hoverIdx]) : null,
-  );
-
   const hoverDots = $derived.by(() => {
     if (hoverIdx === null) return [];
     const out: { id: string; x: number; y: number; color: string }[] = [];
@@ -229,6 +226,35 @@
       if (pt) out.push({ id: p.def.id, x: pt.x, y: pt.y, color: p.def.color });
     }
     return out;
+  });
+  const hoverTooltip = $derived.by(() => {
+    if (hoverIdx === null || !dates[hoverIdx] || hoverX === null) return null;
+    const rows = series
+      .map((s) => {
+        const val = s.values[hoverIdx!];
+        if (val === null || !Number.isFinite(val)) return null;
+        return {
+          id: s.id,
+          label: s.label,
+          color: s.color,
+          formatted:
+            mode === 'currency'
+              ? formatMoney(val, currency, { decimals: 0 })
+              : yMaxOverride === 0
+                ? fmtPct(val, 1)
+                : fmtSignedPct(val, 1),
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+    if (rows.length === 0) return null;
+    const alignRight = hoverX > width * 0.62;
+    return {
+      date: fmtShortDate(dates[hoverIdx]),
+      rows,
+      style: alignRight
+        ? `right: ${Math.max(8, width - hoverX + 12).toFixed(1)}px; top: ${padTop + 4}px;`
+        : `left: ${Math.max(padLeft + 4, hoverX + 12).toFixed(1)}px; top: ${padTop + 4}px;`,
+    };
   });
 </script>
 
@@ -250,11 +276,11 @@
         {#if p.def.area}
           <linearGradient id={`${gradUid}-${p.def.id}`} x1="0" y1="0" x2="0" y2="1">
             {#if p.def.area === 'top'}
-              <stop offset="0%" stop-color={p.def.color} stop-opacity="0.06" />
-              <stop offset="100%" stop-color={p.def.color} stop-opacity="0.22" />
+              <stop offset="0%" stop-color={p.def.color} stop-opacity="0.02" />
+              <stop offset="100%" stop-color={p.def.color} stop-opacity="0.15" />
             {:else}
-              <stop offset="0%" stop-color={p.def.color} stop-opacity="0.18" />
-              <stop offset="100%" stop-color={p.def.color} stop-opacity="0.01" />
+              <stop offset="0%" stop-color={p.def.color} stop-opacity="0.13" />
+              <stop offset="100%" stop-color={p.def.color} stop-opacity="0" />
             {/if}
           </linearGradient>
         {/if}
@@ -270,6 +296,7 @@
         y2={tick.y}
         stroke="var(--border)"
         stroke-width="1"
+        stroke-dasharray="2 4"
         vector-effect="non-scaling-stroke"
       />
       <text
@@ -279,6 +306,7 @@
         fill="var(--text-faint)"
         font-size="10.5"
         font-family="inherit"
+        style="font-variant-numeric: tabular-nums"
       >
         {tick.label}
       </text>
@@ -292,7 +320,7 @@
         y1={geometry.zeroY}
         y2={geometry.zeroY}
         stroke="var(--border-strong)"
-        stroke-width="1.2"
+        stroke-width="1"
         vector-effect="non-scaling-stroke"
       />
     {/if}
@@ -320,40 +348,30 @@
       {/if}
     {/each}
 
-    <!-- Hover hairline & snapped points -->
+    <!-- Hover hairline & ringed dots -->
     {#if hoverX !== null && hoverIdx !== null}
       <line
         x1={hoverX}
         x2={hoverX}
         y1={padTop}
         y2={padTop + innerH}
-        stroke="var(--border-strong)"
+        stroke="var(--text-faint)"
+        stroke-opacity="0.55"
         stroke-width="1"
+        stroke-dasharray="2 2"
         vector-effect="non-scaling-stroke"
       />
       {#each hoverDots as dot (dot.id)}
+        <circle cx={dot.x} cy={dot.y} r="7" fill={dot.color} fill-opacity="0.16" />
         <circle
           cx={dot.x}
           cy={dot.y}
-          r="4.25"
+          r="4"
           fill={dot.color}
           stroke="var(--bg-elevated)"
           stroke-width="2"
         />
       {/each}
-      {#if hoverDateLabel}
-        <text
-          x={Math.max(padLeft + 34, Math.min(padLeft + innerW - 34, hoverX))}
-          y={padTop - 3}
-          text-anchor="middle"
-          fill="var(--text-muted)"
-          font-size="10.5"
-          font-weight="600"
-          font-family="inherit"
-        >
-          {hoverDateLabel}
-        </text>
-      {/if}
     {/if}
 
     <!-- X-Axis labels -->
@@ -365,9 +383,30 @@
         fill="var(--text-faint)"
         font-size="10.5"
         font-family="inherit"
+        style="font-variant-numeric: tabular-nums"
       >
         {tick.label}
       </text>
     {/each}
   </svg>
+
+  {#if hoverTooltip}
+    <div
+      class="pointer-events-none absolute z-10 surface shadow-[var(--shadow-modal)] rounded-xl px-3 py-2 text-[11px] tabular min-w-[148px] space-y-1"
+      style={hoverTooltip.style}
+    >
+      <div class="font-semibold text-[var(--text-muted)] text-[10.5px] pb-0.5">
+        {hoverTooltip.date}
+      </div>
+      {#each hoverTooltip.rows as row (row.id)}
+        <div class="flex items-center justify-between gap-4">
+          <span class="inline-flex items-center gap-1.5 text-[var(--text-muted)] whitespace-nowrap">
+            <span class="w-2 h-2 rounded-full shrink-0" style={`background:${row.color}`}></span>
+            {row.label}
+          </span>
+          <span class="font-semibold text-[var(--text)] whitespace-nowrap">{row.formatted}</span>
+        </div>
+      {/each}
+    </div>
+  {/if}
 </div>

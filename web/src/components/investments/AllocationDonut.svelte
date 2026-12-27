@@ -34,17 +34,21 @@
   let boxWidth = $state(0);
   let hoverIdx = $state<number | null>(null);
 
-  const size = $derived(boxWidth > 0 ? Math.min(200, boxWidth) : 184);
+  const size = $derived(boxWidth > 0 ? Math.min(204, boxWidth) : 188);
   const cx = $derived(size / 2);
   const cy = $derived(size / 2);
-  const outerR = $derived(size * 0.45);
-  const innerR = $derived(size * 0.305);
+  const outerR = $derived(size * 0.46);
+  const innerR = $derived(size * 0.34);
+
+  const maxItemValue = $derived(
+    items.reduce((mx, it) => Math.max(mx, it.value), 0) || 1,
+  );
 
   const arcs = $derived.by(() => {
     const sum = items.reduce((s, it) => s + Math.max(0, it.value), 0);
     if (sum <= 0) return [];
     let angle = -Math.PI / 2;
-    const gap = items.length > 1 ? 0.025 : 0;
+    const gap = items.length > 1 ? 0.022 : 0;
 
     return items.map((it, idx) => {
       const frac = Math.max(0, it.value) / sum;
@@ -109,9 +113,9 @@
 </script>
 
 <div class="space-y-4">
-  <div class="grid grid-cols-1 sm:grid-cols-[190px_1fr] gap-5 items-center">
+  <div class="flex flex-col gap-5 items-center">
     <div
-      class="w-full max-w-[200px] mx-auto select-none touch-none"
+      class="w-full max-w-[180px] mx-auto select-none touch-none"
       bind:clientWidth={boxWidth}
     >
       <svg
@@ -139,82 +143,106 @@
         {#if hovered}
           <text
             x={cx}
-            y={cy - 6}
+            y={cy - 10}
             text-anchor="middle"
-            fill="var(--text)"
-            font-size="13"
-            font-weight="700"
+            fill="var(--text-muted)"
+            font-size="11"
+            font-weight="600"
             font-family="inherit"
           >
             {hovered.name}
           </text>
           <text
             x={cx}
-            y={cy + 12}
+            y={cy + 9}
             text-anchor="middle"
-            fill="var(--text-muted)"
-            font-size="11.5"
+            fill="var(--text)"
+            font-size="17"
+            font-weight="600"
+            letter-spacing="-0.02em"
             font-family="inherit"
+            style="font-variant-numeric: tabular-nums"
           >
             {total > 0 ? fmtPct(hovered.value / total) : '0%'}
+          </text>
+          <text
+            x={cx}
+            y={cy + 24}
+            text-anchor="middle"
+            fill="var(--text-faint)"
+            font-size="10.5"
+            font-family="inherit"
+            style="font-variant-numeric: tabular-nums"
+          >
+            {formatMoney(hovered.value, currency, { decimals: 0 })}
           </text>
         {:else}
           <text
             x={cx}
-            y={cy - 4}
+            y={cy - 1}
             text-anchor="middle"
             fill="var(--text)"
-            font-size="16"
-            font-weight="700"
+            font-size="22"
+            font-weight="600"
+            letter-spacing="-0.03em"
             font-family="inherit"
+            style="font-variant-numeric: tabular-nums"
           >
             {positionsCount}
           </text>
           <text
             x={cx}
-            y={cy + 13}
+            y={cy + 16}
             text-anchor="middle"
-            fill="var(--text-muted)"
+            fill="var(--text-faint)"
             font-size="11"
             font-family="inherit"
           >
-            positions
+            {positionsCount === 1 ? 'position' : 'positions'}
           </text>
         {/if}
       </svg>
     </div>
 
-    <div class="divide-y divide-[var(--border)] text-xs min-w-0">
-      {#each items as it, idx (it.name)}
-        <div
-          class="py-1.5 flex items-center gap-2.5 transition-opacity {hoverIdx !== null && hoverIdx !== idx
-            ? 'opacity-45'
-            : ''}"
-          role="presentation"
-          onmouseenter={() => (hoverIdx = idx)}
-          onmouseleave={() => (hoverIdx = null)}
-        >
-          <span class="w-2.5 h-2.5 rounded-[3px] shrink-0" style={`background:${it.color}`}></span>
-          <span class="font-medium truncate flex-1" title={it.sub || it.name}>
-            {it.name}
-            {#if it.sub && it.sub !== it.name}
-              <span class="text-[var(--text-faint)] font-normal ml-1 hidden xl:inline">{it.sub}</span>
-            {/if}
-          </span>
-          <span class="tabular text-[var(--text-muted)] shrink-0">
-            {formatMoney(it.value, currency, { decimals: 0 })}
-          </span>
-          <span class="tabular font-semibold w-12 text-right shrink-0">
-            {total > 0 ? fmtPct(it.value / total) : '0%'}
-          </span>
+        <div class="w-full space-y-2.5 text-xs min-w-0">
+          {#each items as it, idx (it.name)}
+            <div
+              class="space-y-1 transition-opacity duration-120 cursor-default {hoverIdx !== null && hoverIdx !== idx
+                ? 'opacity-40'
+                : ''}"
+              role="presentation"
+              onmouseenter={() => (hoverIdx = idx)}
+              onmouseleave={() => (hoverIdx = null)}
+            >
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full shrink-0" style={`background:${it.color}`}></span>
+                <span class="font-semibold text-[var(--text)] truncate flex-1 min-w-0" title={it.sub || it.name}>
+                  {it.name}
+                  {#if it.sub && it.sub !== it.name}
+                    <span class="text-[var(--text-faint)] font-normal ml-1.5">{it.sub}</span>
+                  {/if}
+                </span>
+                <span class="tabular text-[var(--text-muted)] shrink-0">
+                  {formatMoney(it.value, currency, { decimals: 0 })}
+                </span>
+                <span class="tabular font-semibold text-[var(--text)] w-11 text-right shrink-0">
+                  {total > 0 ? fmtPct(it.value / total) : '0%'}
+                </span>
+              </div>
+              <div class="h-[3px] w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                <div
+                  class="h-full rounded-full"
+                  style={`width:${Math.max(2, (it.value / maxItemValue) * 100).toFixed(1)}%; background:${it.color}`}
+                ></div>
+          </div>
         </div>
       {/each}
     </div>
   </div>
 
   {#if assetSplit.length > 0 && total > 0}
-    <div class="space-y-2 pt-1">
-      <div class="flex gap-0.5 h-2 w-full rounded-full overflow-hidden bg-[var(--bg-subtle)]">
+    <div class="space-y-2.5 pt-3 border-t border-[var(--border)]">
+      <div class="flex gap-0.5 h-1.5 w-full rounded-full overflow-hidden bg-[var(--bg-subtle)]">
         {#each assetSplit as part (part.label)}
           <div
             style={`flex:${part.value}; background:${part.color}`}
@@ -225,7 +253,7 @@
       <div class="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[var(--text-muted)]">
         {#each assetSplit as part (part.label)}
           <span class="inline-flex items-center gap-1.5 tabular">
-            <span class="w-2 h-2 rounded-[2px]" style={`background:${part.color}`}></span>
+            <span class="w-2 h-2 rounded-full" style={`background:${part.color}`}></span>
             <span>{part.label}</span>
             <strong class="font-semibold text-[var(--text)]">{fmtPct(part.value / total)}</strong>
           </span>

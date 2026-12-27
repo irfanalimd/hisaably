@@ -117,7 +117,7 @@
     type="button"
     class={compact
       ? 'btn-ghost p-1.5 relative'
-      : 'w-8 h-8 rounded-xl surface-subtle hover:border-[var(--text)] flex items-center justify-center relative transition-colors'}
+      : 'w-8 h-8 rounded-xl surface-subtle hover:border-[var(--border-strong)] flex items-center justify-center relative transition-[border-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.96]'}
     aria-label={hasAlerts ? `Notifications (${alerts.length})` : 'Notifications'}
     aria-haspopup="menu"
     aria-expanded={open}
@@ -138,9 +138,9 @@
     <div
       role="menu"
       aria-label="Notifications"
-      class="absolute right-0 top-full mt-2 w-[312px] sm:w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl surface shadow-xl border border-[var(--border)] z-50 overflow-hidden"
+      class="absolute right-0 top-full mt-2 w-[312px] sm:w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl surface animate-popover origin-top-right z-50 overflow-hidden"
     >
-      <div class="px-3.5 py-2.5 hairline-b flex items-center justify-between gap-2 bg-[var(--bg-subtle)]/50">
+      <div class="px-3.5 py-2.5 hairline-b flex items-center justify-between gap-2 bg-[var(--bg-subtle)]">
         <div class="flex items-center gap-2 min-w-0">
           <span class="text-xs font-semibold tracking-tight text-[var(--text)]">Notifications</span>
           {#if hasAlerts}
@@ -171,7 +171,7 @@
       {:else}
         <div class="max-h-[300px] overflow-y-auto divide-y divide-[var(--border)]">
           {#each alerts as ins (ins.id)}
-            <div class="group flex items-start gap-2.5 px-3.5 py-3 hover:bg-[var(--bg-subtle)]/65 transition-colors">
+            <div class="group flex items-start gap-2.5 px-3.5 py-3 hover:bg-[var(--bg-subtle)] transition-[background-color] duration-[120ms] ease-[var(--ease-out)]">
               <button
                 type="button"
                 role="menuitem"

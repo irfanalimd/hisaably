@@ -221,8 +221,8 @@
   }
 </script>
 
-<div class="space-y-7">
-  <section>
+<div class="space-y-8">
+  <section class="surface rounded-2xl p-5 sm:p-6">
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div>
         <div class="text-xs font-medium text-[var(--text-muted)]">
@@ -259,10 +259,10 @@
         {/if}
         <button
           type="button"
-          class="btn-ghost surface px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
+          class="btn-ghost border border-[var(--border)] hover:border-[var(--border-strong)] px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
           onclick={openLoanCreator}
         >
-          <Car class="w-3.5 h-3.5 text-[#F59E0B]" />
+          <Car class="w-3.5 h-3.5 text-[var(--warning)]" />
           Add Loan
         </button>
         <button
@@ -280,14 +280,15 @@
       <InteractiveChart
         points={chartPoints}
         color="var(--accent)"
-        height={150}
+        height={164}
+        {currency}
         onHover={(p) => (hovered = p)}
       />
     </div>
 
     <!-- Sleek Wealth Composition Bar -->
     {#if composition.grossTotal > 0}
-      <div class="mt-5 surface rounded-2xl p-4 space-y-3">
+      <div class="mt-5 pt-4 hairline-t space-y-3">
         <div class="flex items-center justify-between gap-2 text-[11px]">
           <span class="font-semibold tracking-tight text-[var(--text)]">Wealth Composition</span>
           <span class="text-[var(--text-faint)] tabular">
@@ -301,17 +302,17 @@
         <div class="h-2.5 w-full rounded-full overflow-hidden flex items-center gap-0.5 bg-[var(--bg-subtle)]">
           {#each composition.assetSegments as seg (seg.id)}
             <div
-              class="h-full first:rounded-l-full last:rounded-r-full transition-all"
+              class="h-full first:rounded-l-full last:rounded-r-full transition-[width] duration-200 ease-[var(--ease-out)]"
               style={`width:${Math.max(2, seg.share)}%; background:${seg.color}`}
               title={`${seg.label}: ${formatMoney(seg.amount, currency)} (${seg.share.toFixed(1)}%)`}
             ></div>
           {/each}
           {#if composition.assetSegments.length > 0 && composition.liabilitySegments.length > 0}
-            <div class="w-1 h-full bg-[var(--bg)] shrink-0"></div>
+            <div class="w-1 h-full bg-[var(--bg-elevated)] shrink-0"></div>
           {/if}
           {#each composition.liabilitySegments as seg (seg.id)}
             <div
-              class="h-full first:rounded-l-full last:rounded-r-full transition-all"
+              class="h-full first:rounded-l-full last:rounded-r-full transition-[width] duration-200 ease-[var(--ease-out)]"
               style={`width:${Math.max(2, seg.share)}%; background:${seg.color}`}
               title={`${seg.label}: -${formatMoney(seg.amount, currency)} (${seg.share.toFixed(1)}%)`}
             ></div>
@@ -408,7 +409,7 @@
             <div class="text-[var(--text-muted)] mt-0.5">Spending, EMIs, rent</div>
           </div>
           <div class="surface-subtle rounded-xl px-3 py-2">
-            <div class="font-semibold text-[#14B8A6]">→ Reallocation</div>
+            <div class="font-semibold text-[var(--info)]">→ Reallocation</div>
             <div class="text-[var(--text-muted)] mt-0.5">Cash moved to investments</div>
           </div>
           <div class="surface-subtle rounded-xl px-3 py-2">
@@ -425,8 +426,8 @@
               <div class="flex items-center gap-2">
                 <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${group.inst.color}`}></span>
                 <h3 class="text-sm font-semibold tracking-tight">{group.inst.institution}</h3>
-                <span class="text-[10px] font-medium px-2 py-0.5 rounded-full surface text-[var(--text-muted)]">
-                  {group.inst.accounts.length} {group.inst.accounts.length === 1 ? 'account' : 'accounts'}
+                <span class="text-[11px] text-[var(--text-faint)] tabular">
+                  · {group.inst.accounts.length} {group.inst.accounts.length === 1 ? 'account' : 'accounts'}
                 </span>
               </div>
 
@@ -445,7 +446,7 @@
                     title="Open Investments portfolio"
                   >
                     <div class="text-[10px] text-[var(--text-faint)]">Investments</div>
-                    <div class="font-semibold text-[#3B82F6]">{formatMoney(group.inst.investmentsValue, currency)}</div>
+                    <div class="font-semibold text-[var(--info)]">{formatMoney(group.inst.investmentsValue, currency)}</div>
                   </button>
                 {/if}
                 {#if group.inst.cardLiabilities > 0}

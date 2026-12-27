@@ -298,7 +298,7 @@
           {#each ['INR', 'USD'] as cur}
             <button
               type="button"
-              class="py-1.5 rounded-full {prefs.displayCurrency === cur ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+              class="py-1.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {prefs.displayCurrency === cur ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
               onclick={() => vaultStore.updatePreferences({ displayCurrency: cur as Currency })}
             >
               {cur === 'INR' ? '₹ INR' : '$ USD'}
@@ -313,7 +313,7 @@
           {#each ['system', 'light', 'dark'] as t}
             <button
               type="button"
-              class="py-1.5 rounded-full capitalize {prefs.theme === t ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
+              class="py-1.5 rounded-full capitalize transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {prefs.theme === t ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
               onclick={() => vaultStore.updatePreferences({ theme: t as 'system' | 'light' | 'dark' })}
             >
               {t}
@@ -398,7 +398,7 @@
     </div>
     <button
       type="button"
-      class="surface px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
+      class="bg-[var(--bg-elevated)] border border-[var(--border)] px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--border-strong)] transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97]"
       onclick={() => (rulesOpen = true)}
     >
       Manage Rules
@@ -589,7 +589,7 @@
     </div>
 
     {#if pendingResetMode}
-      <div class="surface-subtle rounded-xl p-3.5 border border-[var(--danger)]/35 space-y-2.5 text-xs">
+      <div class="bg-[var(--danger-soft)] rounded-xl p-3.5 border border-[var(--danger)]/30 space-y-2.5 text-xs">
         <div class="font-medium text-[var(--text)]">
           {#if pendingResetMode === 'statements'}
             Clear {vaultStore.vault.transactions.length} transactions and {vaultStore.vault.accounts.length} accounts?
@@ -608,7 +608,7 @@
           <button
             type="button"
             disabled={resetBusy}
-            class="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--danger)] text-white hover:opacity-90 disabled:opacity-50"
+            class="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--danger)] text-[#FCFBF8] dark:text-[#160D0B] hover:opacity-90 disabled:opacity-50 transition-[opacity,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97]"
             onclick={() => pendingResetMode && runVaultReset(pendingResetMode)}
           >
             {resetBusy ? 'Clearing...' : pendingResetMode === 'statements' ? 'Confirm Clear' : 'Confirm Full Reset'}

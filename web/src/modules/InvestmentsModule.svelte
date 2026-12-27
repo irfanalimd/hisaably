@@ -204,6 +204,7 @@
       ? analysis.summary.value - analysis.summary.benchValue
       : null,
   );
+  const summaryBenchAhead = $derived((summaryBenchDiff ?? 0) >= 0);
   const activeRetIdx = $derived(
     rangeSlice ? (retHoverIdx ?? Math.max(0, rangeSlice.twr.length - 1)) : 0,
   );
@@ -233,7 +234,7 @@
       id: 'portfolio',
       label: 'Portfolio value',
       values: rangeSlice.value,
-      color: SERIES_PALETTE[0],
+      color: 'var(--info)',
       area: 'bottom',
       strokeWidth: 2.25,
     });
@@ -256,7 +257,7 @@
       id: 'port-ret',
       label: 'Portfolio',
       values: rangeSlice.twr,
-      color: SERIES_PALETTE[0],
+      color: 'var(--info)',
       strokeWidth: 2.2,
     });
     return list;
@@ -278,7 +279,7 @@
       id: 'port-dd',
       label: 'Portfolio',
       values: rangeSlice.dd,
-      color: SERIES_PALETTE[0],
+      color: 'var(--info)',
       area: 'top',
       strokeWidth: 2.1,
     });
@@ -396,13 +397,13 @@
 
   // Manual holding form (preserved for Zerodha / PDF / manual entries)
   const CLASS_COLORS: Record<string, string> = {
-    equity: '#00C805',
-    mutual_fund: '#3B82F6',
-    etf: '#8B5CF6',
-    bond: '#14B8A6',
-    crypto: '#F59E0B',
-    cash: '#64748B',
-    other: '#71717A',
+    equity: SERIES_PALETTE[0],
+    mutual_fund: SERIES_PALETTE[2],
+    etf: SERIES_PALETTE[6],
+    bond: SERIES_PALETTE[5],
+    crypto: SERIES_PALETTE[3],
+    cash: CASH_COLOR,
+    other: OTHER_COLOR,
   };
 
   const CLASS_LABELS: Record<string, string> = {
@@ -462,14 +463,14 @@
   }
 </script>
 
-<div class="space-y-6">
+<div class="space-y-8">
   <!-- Top Header + Actions -->
-  <div class="flex flex-wrap items-end justify-between gap-4">
+  <div class="flex flex-wrap items-center justify-between gap-4">
     <div>
-      <div class="inline-flex flex-wrap items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
-        <span>Investments Portfolio</span>
+      <div class="inline-flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+        <span class="font-medium text-[var(--text)]">Investments</span>
         {#if analysis}
-          <span>·</span>
+          <span class="text-[var(--text-faint)]">·</span>
           {#if analysis.hasLivePrices}
             <span>Prices as of <strong class="text-[var(--text)] font-medium">{fmtShortDate(analysis.asOf)}</strong></span>
           {:else}
@@ -478,13 +479,14 @@
         {/if}
         {#if hasMarketPositions}
           {#if marketRefreshing}
-            <span class="inline-flex items-center gap-1 rounded-full surface-subtle px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
               <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse"></span>
               Updating…
             </span>
           {:else if marketUpdatedLabel && vaultStore.marketRefreshState !== 'error'}
             <span
-              class="inline-flex items-center gap-1 rounded-full surface-subtle px-2 py-0.5 text-[11px] text-[var(--text-muted)]"
+              class="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium"
+              style="color: color-mix(in srgb, var(--accent) 72%, var(--text))"
               title={`Public ticker quotes updated ${vaultStore.lastMarketRefreshAt} — share counts & balances stay 100% E2EE`}
             >
               <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
@@ -492,7 +494,7 @@
             </span>
           {:else if vaultStore.marketRefreshState === 'error'}
             <span
-              class="inline-flex items-center gap-1 rounded-full surface-subtle px-2 py-0.5 text-[11px] text-[var(--text-faint)]"
+              class="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--text-faint)]"
               title={vaultStore.lastMarketError || 'Market quotes temporarily unreachable — using cached/local marks'}
             >
               <span class="w-1.5 h-1.5 rounded-full bg-[var(--text-faint)]"></span>
@@ -503,7 +505,7 @@
       </div>
 
       {#if !analysis}
-        <h1 class="text-4xl font-semibold hero-num mt-1">
+        <h1 class="text-4xl font-semibold hero-num mt-1.5">
           {formatMoney(allHoldingsSummary.marketValue, currency)}
         </h1>
         <div class="mt-1.5 flex items-center gap-2 text-xs font-medium tabular">
@@ -520,21 +522,21 @@
 
     <div class="flex flex-wrap items-center gap-2">
       {#if hasActivities}
-        <div class="inline-flex rounded-full surface-subtle p-0.5 text-xs font-medium">
+        <div class="inline-flex h-8 items-center rounded-full bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-xs font-medium">
           <button
             type="button"
-            class="px-3 py-1 rounded-full transition-colors {activeTab === 'dashboard'
-              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
-              : 'text-[var(--text-muted)]'}"
+            class="h-full px-3 rounded-full transition-colors duration-120 {activeTab === 'dashboard'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (activeTab = 'dashboard')}
           >
             Analytics
           </button>
           <button
             type="button"
-            class="px-3 py-1 rounded-full transition-colors {activeTab === 'activity'
-              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
-              : 'text-[var(--text-muted)]'}"
+            class="h-full px-3 rounded-full transition-colors duration-120 {activeTab === 'activity'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (activeTab = 'activity')}
           >
             Activity ({activities.length})
@@ -545,7 +547,7 @@
       {#if hasMarketPositions}
         <button
           type="button"
-          class="btn-ghost surface px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-60"
+          class="btn-ghost h-8 px-3 border border-[var(--border)] bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-60"
           onclick={refreshPricesNow}
           disabled={marketRefreshing}
           title={vaultStore.marketRefreshState === 'error'
@@ -559,7 +561,7 @@
 
       <button
         type="button"
-        class="btn-ghost surface px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5"
+        class="btn-ghost h-8 px-3.5 border border-[var(--border)] bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5"
         onclick={() => (vaultStore.activeModule = 'ingest')}
       >
         <FileUp class="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -568,7 +570,7 @@
 
       <button
         type="button"
-        class="btn-primary px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
+        class="btn-primary h-8 px-3.5 text-xs inline-flex items-center gap-1.5"
         onclick={() => (showForm = !showForm)}
       >
         <Plus class="w-3.5 h-3.5" />
@@ -579,12 +581,12 @@
 
   <!-- Optional Broker Filter Bar (when multiple brokerage CSVs exist) -->
   {#if activityBrokers.length > 1}
-    <div class="flex flex-wrap items-center gap-1.5 text-xs">
+    <div class="flex flex-wrap items-center gap-1.5 text-xs -mt-4">
       <button
         type="button"
-        class="px-3 py-1 rounded-full font-medium transition-colors {brokerFilter === 'all'
+        class="px-3 py-1 rounded-full font-medium transition-colors duration-120 {brokerFilter === 'all'
           ? 'bg-[var(--text)] text-[var(--bg)]'
-          : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
+          : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text)]'}"
         onclick={() => (brokerFilter = 'all')}
       >
         All Brokerages
@@ -592,9 +594,9 @@
       {#each activityBrokers as b (b)}
         <button
           type="button"
-          class="px-3 py-1 rounded-full font-medium transition-colors {brokerFilter === b
+          class="px-3 py-1 rounded-full font-medium transition-colors duration-120 {brokerFilter === b
             ? 'bg-[var(--text)] text-[var(--bg)]'
-            : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text)]'}"
           onclick={() => (brokerFilter = b)}
         >
           {b}
@@ -633,20 +635,20 @@
   <!-- ====================================================================== -->
   {#if analysis && activeTab === 'dashboard'}
     <!-- Hero Value + 6 KPI Tiles -->
-    <section class="surface rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-[minmax(270px,1fr)_2fr]">
-      <div class="p-5 sm:p-6 flex flex-col gap-3 border-b lg:border-b-0 lg:border-r border-[var(--border)]">
+    <section class="surface rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-[minmax(285px,1fr)_2fr]">
+      <div class="p-6 flex flex-col gap-3.5 border-b lg:border-b-0 lg:border-r border-[var(--border)]">
         <div class="text-xs font-medium text-[var(--text-muted)]">Total portfolio value</div>
-        <div class="text-4xl sm:text-[44px] font-semibold hero-num leading-none">
+        <div class="text-4xl sm:text-[46px] font-semibold hero-num leading-none tracking-[-0.035em]">
           {formatMoney(analysis.summary.value, currency)}
         </div>
-        <div class="space-y-1 text-xs tabular">
-          <div class="flex items-baseline gap-2">
+        <div class="space-y-1.5 text-xs tabular pt-0.5">
+          <div class="flex items-baseline gap-2.5">
             <span class="text-[var(--text-faint)] w-14">{analysis.hasLivePrices ? 'Today' : 'Latest'}</span>
             <span class={analysis.summary.dayChange >= 0 ? 'font-semibold text-[var(--accent)]' : 'font-semibold text-[var(--danger)]'}>
               {fmtSignedMoney(analysis.summary.dayChange, currency)} ({fmtSignedPct(analysis.summary.dayPct, 2)})
             </span>
           </div>
-          <div class="flex items-baseline gap-2">
+          <div class="flex items-baseline gap-2.5">
             <span class="text-[var(--text-faint)] w-14">All time</span>
             <span class={analysis.summary.totalGain >= 0 ? 'font-semibold text-[var(--accent)]' : 'font-semibold text-[var(--danger)]'}>
               {fmtSignedMoney(analysis.summary.totalGain, currency)} ({fmtSignedPct(analysis.summary.totalGainPct)})
@@ -654,58 +656,66 @@
           </div>
         </div>
 
-        <div class="mt-auto rounded-xl bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs text-[var(--text-muted)] leading-relaxed">
-          {#if analysis.summary.benchValue !== null && summaryBenchDiff !== null && analysis.benchmarkLabel}
+        {#if analysis.summary.benchValue !== null && summaryBenchDiff !== null && analysis.benchmarkLabel}
+          <div
+            class="mt-auto rounded-xl px-3.5 py-2.5 text-xs leading-relaxed {summaryBenchAhead ? 'bg-[var(--accent-soft)]' : 'bg-[var(--danger-soft)]'}"
+            style={`color: color-mix(in srgb, ${summaryBenchAhead ? 'var(--accent)' : 'var(--danger)'} 58%, var(--text))`}
+          >
             Same deposits in {analysis.benchmarkLabel}:
-            <strong class="text-[var(--text)] font-semibold tabular">{formatMoney(analysis.summary.benchValue, currency)}</strong>
+            <strong class="font-semibold tabular text-[var(--text)]">{formatMoney(analysis.summary.benchValue, currency)}</strong>
             ·
-            <strong class={summaryBenchDiff >= 0 ? 'text-[var(--accent)] font-semibold tabular' : 'text-[var(--danger)] font-semibold tabular'}>
-              {summaryBenchDiff >= 0 ? 'ahead ' : 'behind '}{formatMoney(Math.abs(summaryBenchDiff), currency)}
+            <strong class="font-semibold tabular {summaryBenchAhead ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+              {summaryBenchAhead ? 'ahead ' : 'behind '}{formatMoney(Math.abs(summaryBenchDiff), currency)}
             </strong>
-          {:else}
-            <span class="inline-flex items-center gap-1.5 font-medium text-[var(--text)]">
+          </div>
+        {:else}
+          <div
+            class="mt-auto rounded-xl bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs leading-relaxed"
+            style="color: color-mix(in srgb, var(--accent) 58%, var(--text))"
+          >
+            <span class="inline-flex items-center gap-1.5 font-semibold text-[var(--text)]">
               <ShieldCheck class="w-3.5 h-3.5 text-[var(--accent)]" />
               Client-side E2EE valuation
             </span>
             · only ticker symbols are fetched.
-          {/if}
-        </div>
+          </div>
+        {/if}
       </div>
 
       <!-- 6 KPI Tiles -->
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-px bg-[var(--border)]">
-        <div class="bg-[var(--bg-elevated)] p-4 sm:p-5">
-          <div class="text-xs text-[var(--text-muted)]">Net deposits</div>
-          <div class="text-xl font-semibold tabular mt-1">{formatMoney(analysis.summary.netInvested, currency, { decimals: 0 })}</div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
+        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+          <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Net deposits</div>
+          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5">{formatMoney(analysis.summary.netInvested, currency, { decimals: 0 })}</div>
+          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular">
             {formatMoney(analysis.summary.cash, currency)} cash
           </div>
         </div>
 
-        <div class="bg-[var(--bg-elevated)] p-4 sm:p-5">
-          <div class="text-xs text-[var(--text-muted)]">Unrealized gain</div>
-          <div class="text-xl font-semibold tabular mt-1 {analysis.summary.unrealized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+          <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Unrealized gain</div>
+          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 {analysis.summary.unrealized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedMoney(analysis.summary.unrealized, currency)}
           </div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
+          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular">
             {analysis.summary.positions} open
           </div>
         </div>
 
-        <div class="bg-[var(--bg-elevated)] p-4 sm:p-5">
-          <div class="text-xs text-[var(--text-muted)]">Realized gain</div>
-          <div class="text-xl font-semibold tabular mt-1 {analysis.summary.realized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+          <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Realized gain</div>
+          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 {analysis.summary.realized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedMoney(analysis.summary.realized, currency)}
           </div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-0.5">Closed trades</div>
+          <div class="text-[11px] text-[var(--text-faint)] mt-1">Closed trades</div>
         </div>
 
-        <div class="bg-[var(--bg-elevated)] p-4 sm:p-5">
-          <div class="text-xs text-[var(--text-muted)]">Time-weighted return</div>
-          <div class="text-xl font-semibold tabular mt-1 {analysis.summary.twr >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+          <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Time-weighted return</div>
+          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 {analysis.summary.twr >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedPct(analysis.summary.twr)}
           </div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
+          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular">
             {#if analysis.summary.benchTwr !== null && analysis.benchmarkLabel}
               {analysis.benchmarkLabel} {fmtSignedPct(analysis.summary.benchTwr)}
             {:else}
@@ -714,21 +724,21 @@
           </div>
         </div>
 
-        <div class="bg-[var(--bg-elevated)] p-4 sm:p-5">
-          <div class="text-xs text-[var(--text-muted)]">Annualized return</div>
-          <div class="text-xl font-semibold tabular mt-1 {(analysis.summary.xirr ?? 0) >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+          <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Annualized return</div>
+          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 {(analysis.summary.xirr ?? 0) >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedPct(analysis.summary.xirr)}
           </div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-0.5">XIRR</div>
+          <div class="text-[11px] text-[var(--text-faint)] mt-1">XIRR</div>
         </div>
 
-        <div class="bg-[var(--bg-elevated)] p-4 sm:p-5">
-          <div class="text-xs text-[var(--text-muted)]">Dividends</div>
-          <div class="text-xl font-semibold tabular mt-1">
+        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+          <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Dividends</div>
+          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5">
             {formatMoney(analysis.summary.dividends + analysis.summary.divtax, currency)}
           </div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
-            {formatMoney(analysis.summary.dividends, currency)} gross · -{formatMoney(Math.abs(analysis.summary.divtax), currency)} tax
+          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular">
+            {formatMoney(analysis.summary.dividends, currency)} gross · −{formatMoney(Math.abs(analysis.summary.divtax), currency)} tax
           </div>
         </div>
       </div>
@@ -736,17 +746,18 @@
 
     <!-- PERFORMANCE SECTION -->
     {#if rangeSlice}
-      <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+      <div class="space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)]">
           Performance
         </h2>
-        <div class="inline-flex rounded-full surface-subtle p-0.5 text-[11px] font-medium" role="group" aria-label="Time range">
+        <div class="inline-flex rounded-full bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-[11px] font-medium" role="group" aria-label="Time range">
           {#each RANGES as r (r)}
             <button
               type="button"
               aria-pressed={range === r}
-              class="px-2.5 py-1 rounded-full transition-colors {range === r
-                ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+              class="px-2.5 py-1 rounded-full transition-colors duration-120 {range === r
+                ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
                 : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
               onclick={() => (range = r)}
             >
@@ -786,7 +797,7 @@
 
           <div class="flex flex-wrap items-center gap-3 text-[11.5px] text-[var(--text-muted)]">
             <span class="inline-flex items-center gap-1.5">
-              <span class="w-3 h-0.5 rounded-full" style={`background:${SERIES_PALETTE[0]}`}></span>
+              <span class="w-3 h-0.5 rounded-full bg-[var(--info)]"></span>
               Portfolio
             </span>
             <span class="inline-flex items-center gap-1.5">
@@ -825,7 +836,7 @@
             </div>
             <div class="flex items-center gap-3 text-xs tabular">
               <span class="inline-flex items-center gap-1.5">
-                <span class="w-2.5 h-0.5 rounded-full" style={`background:${SERIES_PALETTE[0]}`}></span>
+                <span class="w-2.5 h-0.5 rounded-full bg-[var(--info)]"></span>
                 <strong class="font-semibold">{fmtSignedPct(rangeSlice.twr[activeRetIdx])}</strong>
               </span>
               {#if analysis.hasBenchmark}
@@ -857,7 +868,7 @@
             </div>
             <div class="flex items-center gap-3 text-xs tabular">
               <span class="inline-flex items-center gap-1.5">
-                <span class="w-2.5 h-0.5 rounded-full" style={`background:${SERIES_PALETTE[0]}`}></span>
+                <span class="w-2.5 h-0.5 rounded-full bg-[var(--info)]"></span>
                 <strong class="font-semibold">
                   {ddHoverIdx !== null ? fmtPct(rangeSlice.dd[ddHoverIdx]) : `max ${fmtPct(rangeSlice.maxDd)}`}
                 </strong>
@@ -887,12 +898,13 @@
         </section>
       </div>
 
-      <!-- COMPOSITION SECTION -->
-      <div class="pt-1">
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          Composition &amp; Flows
-        </h2>
       </div>
+
+      <!-- COMPOSITION SECTION -->
+      <div class="space-y-4">
+        <h2 class="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+          Composition &amp; flows
+        </h2>
 
       <div class="grid grid-cols-1 lg:grid-cols-[2fr_3fr] gap-4">
         <section class="surface rounded-2xl p-5 space-y-3">
@@ -947,15 +959,23 @@
         </section>
       {/if}
 
-      <!-- HOLDINGS SECTION -->
-      <div class="pt-1 flex items-center justify-between gap-2">
-        <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-          Holdings ({analysis.summary.positions} open{analysis.summary.closedPositions > 0 ? ` · ${analysis.summary.closedPositions} closed` : ''})
-        </h2>
-        <span class="text-[11px] text-[var(--text-faint)]">
-          Hover price to edit
-        </span>
       </div>
+
+      <!-- HOLDINGS SECTION -->
+      <div class="space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-baseline gap-2">
+            <h2 class="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+              Holdings
+            </h2>
+            <span class="text-xs text-[var(--text-muted)] tabular">
+              {analysis.summary.positions} open{analysis.summary.closedPositions > 0 ? ` · ${analysis.summary.closedPositions} closed` : ''}
+            </span>
+          </div>
+          <span class="text-[11px] text-[var(--text-faint)]">
+            Hover price to edit
+          </span>
+        </div>
 
       <HoldingsTable
         holdings={analysis.holdings}
@@ -976,7 +996,7 @@
           {#if analysis.stats.portfolio}
             <table class="w-full text-xs tabular">
               <thead>
-                <tr class="hairline-b text-[11px] text-[var(--text-muted)]">
+                <tr class="bg-[var(--bg-subtle)]/55 hairline-b text-[11px] text-[var(--text-muted)]">
                   <th class="text-left font-medium py-2.5 px-5">Metric</th>
                   <th class="text-right font-medium py-2.5 px-4">Portfolio</th>
                   {#if analysis.stats.benchmark}
@@ -1059,7 +1079,7 @@
           </div>
           <table class="w-full text-xs tabular">
             <thead>
-              <tr class="hairline-b text-[11px] text-[var(--text-muted)]">
+              <tr class="bg-[var(--bg-subtle)]/55 hairline-b text-[11px] text-[var(--text-muted)]">
                 <th class="text-left font-medium py-2.5 px-5">Item</th>
                 <th class="text-right font-medium py-2.5 px-5">Amount</th>
               </tr>
@@ -1123,6 +1143,7 @@
       <p class="text-[11px] text-center text-[var(--text-faint)] pt-1">
         E2EE · Since {fmtShortDate(analysis.firstDate)} · Avg-cost basis
       </p>
+      </div>
     {/if}
   {/if}
 
@@ -1164,9 +1185,9 @@
             ] as [k, lbl] (k)}
               <button
                 type="button"
-                class="px-2.5 py-1 rounded-full transition-colors {actKindFilter === k
+                class="px-2.5 py-1 rounded-full transition-colors duration-120 {actKindFilter === k
                   ? 'bg-[var(--text)] text-[var(--bg)]'
-                  : 'surface-subtle text-[var(--text-muted)]'}"
+                  : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text)]'}"
                 onclick={() => {
                   actKindFilter = k;
                   actLimit = 80;
@@ -1215,10 +1236,10 @@
 
       <div class="divide-y divide-[var(--border)]">
         {#each filteredActivityLog.slice(0, actLimit) as act (act.id)}
-          <div class="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+          <div class="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-[var(--bg-subtle)]/45 transition-colors duration-120">
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="tabular text-[var(--text-muted)] w-[82px] shrink-0">{act.date}</span>
-              <span class="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)] shrink-0">
+              <span class="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
                 {act.transCode}
               </span>
               <span class="font-semibold w-[56px] shrink-0">{act.ticker || '—'}</span>
@@ -1277,19 +1298,22 @@
     <section class="space-y-3">
       {#if hasActivities}
         <div class="flex items-center justify-between">
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Manual &amp; Statement PDF Holdings ({standaloneHoldings.length})
-          </h2>
+          <div class="flex items-baseline gap-2">
+            <h2 class="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)]">
+              Manual &amp; statement holdings
+            </h2>
+            <span class="text-xs text-[var(--text-muted)] tabular">{standaloneHoldings.length}</span>
+          </div>
           <span class="text-xs font-semibold tabular">
             {formatMoney(standaloneSummary.marketValue, currency)}
           </span>
         </div>
       {:else if standaloneSummary.allocation.length > 0}
         <div class="surface rounded-2xl p-4 space-y-3">
-          <div class="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
+          <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
             {#each standaloneSummary.allocation as seg}
               <div
-                style={`width:${Math.max(2, seg.share)}%; background:${CLASS_COLORS[seg.assetClass] ?? '#71717A'}`}
+                style={`width:${Math.max(2, seg.share)}%; background:${CLASS_COLORS[seg.assetClass] ?? OTHER_COLOR}`}
                 title={`${CLASS_LABELS[seg.assetClass] ?? seg.assetClass}: ${seg.share.toFixed(1)}%`}
               ></div>
             {/each}
@@ -1297,7 +1321,7 @@
           <div class="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
             {#each standaloneSummary.allocation as seg}
               <div class="inline-flex items-center gap-1.5 tabular">
-                <span class="w-2 h-2 rounded-full" style={`background:${CLASS_COLORS[seg.assetClass] ?? '#71717A'}`}></span>
+                <span class="w-2 h-2 rounded-full" style={`background:${CLASS_COLORS[seg.assetClass] ?? OTHER_COLOR}`}></span>
                 <span class="font-medium">{CLASS_LABELS[seg.assetClass] ?? seg.assetClass}</span>
                 <span class="text-[var(--text-muted)]">{seg.share.toFixed(1)}%</span>
               </div>
@@ -1308,11 +1332,11 @@
 
       <div class="surface rounded-2xl divide-y divide-[var(--border)]">
         {#each standaloneHoldingRows as { h, pnl, pnlPct } (h.id)}
-          <div class="px-4 py-3.5 flex items-center justify-between gap-3">
+          <div class="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-subtle)]/45 transition-colors duration-120">
             <div class="min-w-0">
               <div class="flex items-center gap-2">
                 <span class="text-sm font-semibold tracking-tight">{h.symbol}</span>
-                <span class="text-[11px] px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)]">
+                <span class="text-[11px] px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]">
                   {CLASS_LABELS[h.assetClass] ?? h.assetClass}
                 </span>
                 <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline">{h.broker}</span>
@@ -1368,13 +1392,13 @@
   <!-- ====================================================================== -->
   {#if brokerageContributions.count > 0}
     <section class="surface rounded-2xl overflow-hidden">
-      <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
+      <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)]/60 flex items-center justify-between gap-3">
         <div class="text-xs font-semibold tracking-tight">
           Brokerage Contributions ({ytdRange.label})
         </div>
         <div class="flex items-center gap-3 shrink-0">
           <div class="text-right tabular">
-            <div class="text-sm font-semibold text-[#14B8A6]">
+            <div class="text-sm font-semibold text-[var(--info)]">
               {formatMoney(brokerageContributions.total, currency)}
             </div>
             <div class="text-[10px] text-[var(--text-faint)]">
@@ -1394,12 +1418,12 @@
 
       <div class="divide-y divide-[var(--border)]">
         {#each brokerageContributions.txs as tx (tx.id)}
-          <div class="px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+          <div class="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-[var(--bg-subtle)]/45 transition-colors duration-120">
             <div class="min-w-0">
               <div class="font-medium truncate">{tx.merchant}</div>
               <div class="text-[11px] text-[var(--text-muted)] tabular">{tx.date} · {tx.source}</div>
             </div>
-            <div class="font-semibold tabular text-[#14B8A6] shrink-0">
+            <div class="font-semibold tabular text-[var(--info)] shrink-0">
               {formatMoney(tx.amount, tx.currency)}
             </div>
           </div>

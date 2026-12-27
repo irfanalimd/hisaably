@@ -70,25 +70,27 @@
 
   function cellStyle(ret: number, lim: number): string {
     const intensity = Math.min(1, Math.abs(ret) / Math.max(lim, 0.01));
-    const alpha = (0.1 + intensity * 0.72).toFixed(2);
-    const bg =
-      ret > 0.0001
-        ? `rgba(0, 185, 45, ${alpha})`
-        : ret < -0.0001
-          ? `rgba(235, 68, 44, ${alpha})`
-          : 'var(--bg-subtle)';
-    const textColor = intensity > 0.58 ? '#ffffff' : 'var(--text)';
-    return `background:${bg}; color:${textColor}`;
+    // Calibrated so warm forest emerald / muted terracotta maintain >= 5.5:1 AA
+    // readability with var(--text) in both Light (max 0.66) and Dark (max 0.78) themes.
+    const lightAlpha = (0.1 + intensity * 0.56).toFixed(2);
+    const darkAlpha = (0.12 + intensity * 0.66).toFixed(2);
+    if (ret > 0.0001) {
+      return `--hm-light: rgba(20, 125, 85, ${lightAlpha}); --hm-dark: rgba(20, 125, 85, ${darkAlpha});`;
+    }
+    if (ret < -0.0001) {
+      return `--hm-light: rgba(194, 65, 45, ${lightAlpha}); --hm-dark: rgba(194, 65, 45, ${darkAlpha});`;
+    }
+    return `--hm-light: var(--bg-subtle); --hm-dark: var(--bg-subtle);`;
   }
 </script>
 
 <div class="space-y-3">
-  <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+  <div class="flex flex-wrap items-center justify-between gap-2 text-xs min-h-[26px]">
     <p class="text-[var(--text-muted)]">
       Time-weighted return per month{benchmarkLabel ? ` · hover any cell to compare with ${benchmarkLabel}` : ''}
     </p>
     {#if hovered}
-      <div class="inline-flex items-center gap-3 tabular surface-subtle px-3 py-1 rounded-full">
+      <div class="inline-flex items-center gap-3 tabular bg-[var(--bg-subtle)] px-3 py-1 rounded-full">
         <span class="font-semibold text-[var(--text)]">{hovered.label}</span>
         <span>
           Portfolio
@@ -103,6 +105,18 @@
           </span>
         {/if}
       </div>
+    {:else}
+      <div class="inline-flex items-center gap-1.5 text-[10.5px] text-[var(--text-faint)]">
+        <span>Loss</span>
+        <span class="flex gap-0.5">
+          <span class="w-2.5 h-2.5 rounded-[3px]" style="background: rgba(194, 65, 45, 0.58)"></span>
+          <span class="w-2.5 h-2.5 rounded-[3px]" style="background: rgba(194, 65, 45, 0.24)"></span>
+          <span class="w-2.5 h-2.5 rounded-[3px] bg-[var(--bg-subtle)]"></span>
+          <span class="w-2.5 h-2.5 rounded-[3px]" style="background: rgba(20, 125, 85, 0.24)"></span>
+          <span class="w-2.5 h-2.5 rounded-[3px]" style="background: rgba(20, 125, 85, 0.58)"></span>
+        </span>
+        <span>Gain</span>
+      </div>
     {/if}
   </div>
 
@@ -110,9 +124,9 @@
     <table class="w-full min-w-[680px] border-separate border-spacing-1 text-[11.5px] tabular">
       <thead>
         <tr>
-          <th class="text-left text-[var(--text-muted)] font-medium px-1.5 py-1 w-12">Year</th>
+          <th class="text-left text-[var(--text-faint)] font-medium px-1.5 py-1 w-12">Year</th>
           {#each MONTHS as mon}
-            <th class="text-center text-[var(--text-muted)] font-medium py-1">{mon}</th>
+            <th class="text-center text-[var(--text-faint)] font-medium py-1">{mon}</th>
           {/each}
           <th class="text-center text-[var(--text)] font-semibold py-1">Year</th>
         </tr>
@@ -126,7 +140,7 @@
                 {#if cell}
                   <div
                     role="presentation"
-                    class="rounded-lg py-2 px-1 text-center font-medium transition-transform hover:scale-[1.03]"
+                    class="hm-cell rounded-md py-2 px-1 text-center font-medium text-[var(--text)] transition-shadow duration-120 hover:ring-1 hover:ring-[var(--text)]/50 cursor-default"
                     style={cellStyle(cell.ret, matrix.lim)}
                     onmouseenter={() => (hovered = cell)}
                     onmouseleave={() => (hovered = null)}
@@ -134,7 +148,7 @@
                     {fmtSignedPct(cell.ret, 1)}
                   </div>
                 {:else}
-                  <div class="rounded-lg py-2 px-1 text-center text-[var(--text-faint)] bg-[var(--bg-subtle)]/40">
+                  <div class="rounded-md py-2 px-1 text-center text-[var(--text-faint)] bg-[var(--bg-subtle)]/40">
                     —
                   </div>
                 {/if}
@@ -143,7 +157,7 @@
             <td class="p-0">
               <div
                 role="presentation"
-                class="rounded-lg py-2 px-1.5 text-center font-bold transition-transform hover:scale-[1.03]"
+                class="hm-cell rounded-md py-2 px-1.5 text-center font-semibold text-[var(--text)] transition-shadow duration-120 hover:ring-1 hover:ring-[var(--text)]/50 cursor-default"
                 style={cellStyle(row.yearCell.ret, matrix.lim)}
                 onmouseenter={() => (hovered = row.yearCell)}
                 onmouseleave={() => (hovered = null)}
@@ -157,3 +171,12 @@
     </table>
   </div>
 </div>
+
+<style>
+  .hm-cell {
+    background-color: var(--hm-light);
+  }
+  :global(.dark) .hm-cell {
+    background-color: var(--hm-dark);
+  }
+</style>
