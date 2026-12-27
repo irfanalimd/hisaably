@@ -1,4 +1,4 @@
-import type { Transaction } from '../types';
+import type { InvestmentActivity, InvestmentHolding, Transaction } from '../types';
 import { cleanMerchantName } from '../parsers/categorizer';
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -6,8 +6,36 @@ const OCCURRENCE_SUFFIX_RE = /#(\d+)$/;
 
 const US_STATE_CODES = new Set([
   'al','ak','az','ar','ca','co','ct','de','fl','ga','hi','id','il','in','ia','ks','ky','la','me','md',
-  'ma','mi','mn','ms','mo','mt','ne','nv','nh','nj','nm','ny','nc','nd','oh','ok','or','pa','ri','sc',
+  'ma','mi','mn','ms','mo','mt','ne','nv','nh','nj','nm','ny','nc','nd','oh','or','pa','ri','sc',
   'sd','tn','tx','ut','vt','va','wa','wv','wi','wy','dc',
+]);
+
+/**
+ * Generic single words / payment rails / cities that must NEVER independently match two different
+ * merchants or P2P recipients (e.g. "Zelle Payment To Alice" vs "Zelle Payment To Bob",
+ * "Coffee" vs "Blue Bottle Coffee", "Delta" vs "Delta Dental", "Boston Medical Center" vs
+ * "Cambridge Medical Center").
+ */
+const GENERIC_MERCHANT_STOPWORDS = new Set([
+  'coffee', 'cafe', 'chai', 'pizza', 'burger', 'burgers', 'sushi', 'taco', 'tacos',
+  'market', 'markets', 'foods', 'grocery', 'supermarket', 'store', 'stores', 'shop',
+  'grill', 'kitchen', 'diner', 'bistro', 'bakery', 'restaurant', 'dining', 'deli',
+  'hotel', 'hotels', 'inn', 'suites', 'motel', 'resort', 'travel', 'airline', 'airways',
+  'transit', 'parking', 'fuel', 'station', 'energy', 'pharmacy', 'clinic', 'health',
+  'dental', 'medical', 'hospital', 'center', 'centre', 'bank', 'banking', 'credit',
+  'debit', 'card', 'payment', 'payments', 'transfer', 'transfers', 'deposit', 'deposits',
+  'withdrawal', 'refund', 'charge', 'billing', 'bill', 'service', 'services', 'online',
+  'mobile', 'order', 'purchase', 'check', 'payroll', 'salary', 'bonus', 'interest',
+  'dividend', 'annual', 'monthly', 'subscription', 'membership', 'auto', 'insurance',
+  'electric', 'water', 'utility', 'wireless', 'internet', 'chase', 'bofa', 'america',
+  'american', 'robinhood', 'wells', 'fargo', 'capital', 'citi', 'zelle', 'venmo',
+  'paypal', 'cashapp', 'ach', 'wire', 'green', 'whole', 'delta', 'state', 'united',
+  'first', 'national', 'city', 'county', 'group', 'partners', 'associates', 'company',
+  'express', 'direct', 'global', 'digital', 'tech', 'solutions', 'systems', 'retail',
+  'com', 'net', 'org', 'www', 'boston', 'quincy', 'cambridge', 'somerville', 'brookline',
+  'newton', 'burlington', 'braintree', 'seattle', 'chicago', 'austin', 'denver', 'miami',
+  'francisco', 'angeles', 'york', 'india', 'bangalore', 'mumbai', 'delhi', 'chennai',
+  'hyderabad', 'pune',
 ]);
 
 function parseUtcDayNumber(iso: string): number | null {
@@ -20,15 +48,51 @@ export function isSplitTransactionHash(hash?: string): boolean {
   return Boolean(hash && /\|split-\d+/i.test(hash));
 }
 
+function stripSplitSuffix(hash: string): string {
+  return hash.replace(/(?:\|split-\d+)+$/i, '');
+}
+
 function parseHashOccurrence(hash?: string): { base: string; occ: number } | null {
   if (!hash) return null;
   const trimmed = hash.trim();
   if (!trimmed) return null;
   const match = OCCURRENCE_SUFFIX_RE.exec(trimmed);
   if (match) {
-    return { base: trimmed.slice(0, match.index), occ: Number(match[1]) };
+    const occ = Number(match[1]);
+    return { base: trimmed.slice(0, match.index), occ: Number.isFinite(occ) && occ >= 1 ? occ : 1 };
   }
   return { base: trimmed, occ: 1 };
+}
+
+const EXPLICIT_PENDING_NOTE_RE = /(?:^|[·(\s,])pending(?:$|[·)\s,])/i;
+const NON_STATUS_PENDING_PHRASE_RE =
+  /\b(?:refund|dispute|return|reimbursement|credit|claim|approval|settlement|delivery|shipping)\s+pending\b/i;
+
+export function isPendingTransaction(
+  tx: Pick<Transaction, 'note'> & { status?: 'posted' | 'pending' },
+): boolean {
+  if (tx.status === 'pending') return true;
+  if (tx.status === 'posted') return false;
+  const note = tx.note || '';
+  if (!note || !EXPLICIT_PENDING_NOTE_RE.test(note)) return false;
+  if (NON_STATUS_PENDING_PHRASE_RE.test(note)) return false;
+  return true;
+}
+
+function stripPendingFromNote(note?: string): string | undefined {
+  if (!note) return undefined;
+  if (NON_STATUS_PENDING_PHRASE_RE.test(note)) {
+    return note.trim() || undefined;
+  }
+  const cleaned = note
+    .replace(/\s*·\s*\bpending(?:\s+(?:charge|authorization|auth|transaction))?\b\s*(?=·|$)/gi, '')
+    .replace(/^\s*\bpending(?:\s+(?:charge|authorization|auth|transaction))?\b\s*·?\s*/gi, '')
+    .replace(/\s*\(\s*pending\s*\)\s*/gi, ' ')
+    .replace(/\s*\bpending\s+charge\b\s*/gi, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^·\s*|\s*·$/g, '')
+    .trim();
+  return cleaned || undefined;
 }
 
 /**
@@ -47,24 +111,34 @@ export function isIntentionalSameBatchOccurrence(a: Transaction, b: Transaction)
 
 /**
  * Produces a normalized canonical core merchant string by stripping processor prefixes,
- * store numbers, trailing US state codes, phone numbers, and noise words so
- * "HALAL EATZ BURLINGTON MA" and "Halal Eatz" match cleanly.
+ * order codes, store/terminal numbers, trailing US state codes, phone numbers, and noise words so
+ * "HALAL EATZ BURLINGTON MA" and "Halal Eatz", "APPLE.COM/BILL 866-712-7753 CA" and "Apple",
+ * and "AMZN MKTP US*AB12CD" and "Amazon.com" match cleanly — without mangling real words like "Retail".
  */
 export function canonicalMerchantCore(merchant: string): string {
   const cleaned = cleanMerchantName(merchant)
     .toLowerCase()
     .replace(/^refund:\s*/i, '')
+    .replace(/['’]/g, '') // "BJ's" -> "bjs", "Dave's" -> "daves", "Trader Joe's" -> "trader joes"
     .replace(/\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b/g, ' ') // phone numbers
     .replace(/#\s*[a-z0-9-]+/gi, ' ') // store numbers (#0017, #9353)
-    .replace(/\b(amzn\.com\/bill[a-z]{2}|www\.[a-z0-9.-]+|https?:\/\/\S+)\b/gi, ' ')
-    .replace(/\b(mktpl\*?[a-z0-9]+|reta\*?\s*[a-z0-9]+)\b/gi, ' ')
-    .replace(/\b(inc|llc|corp|co|store|online|order|purchase|pmts|us)\b/gi, ' ')
+    .replace(/\bamzn\.com\/bill(?:\s*[a-z]{2})?\b/gi, 'amazon')
+    .replace(/\bamazon\.com(?:\/[a-z0-9.-]*)?\b/gi, 'amazon')
+    .replace(/\bapple\.com\/bill(?:\s*[a-z]{2})?\b/gi, 'apple')
+    .replace(/\bwww\.[a-z0-9.-]+\b/gi, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/\bamzn\b/gi, 'amazon')
+    .replace(/\*[a-z0-9-]+/gi, ' ') // strip processor/order codes right after `*` (e.g. *AB12CD, *9O17Y8SF3)
+    .replace(/\bamazon\s+reta\b/gi, 'amazon') // "AMAZON RETA* VG6YD9N23" -> "amazon"
+    .replace(/\bmktpl?\b/gi, ' ')
+    .replace(/\b[a-z]{2}\d[a-z0-9]{4,}\b/gi, ' ') // standalone alphanumeric order codes
+    .replace(/\b\d{4,}\b/g, ' ') // standalone terminal / store IDs (MBTA-7022, CVS 0412)
+    .replace(/\b(inc|llc|corp|co|store|online|order|purchase|pmts|us|bill|com)\b/gi, ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
   const words = cleaned.split(' ').filter(Boolean);
-  // Strip trailing 2-letter US state code + optional trailing city word if long
   while (words.length >= 2 && US_STATE_CODES.has(words[words.length - 1])) {
     words.pop();
   }
@@ -93,76 +167,309 @@ export function merchantEquivalenceScore(merchantA: string, merchantB: string): 
   if (!compactA || !compactB) return 0;
   if (compactA === compactB) return 0.96;
 
-  // Prefix / containment match (e.g. "halaleatz" inside "halaleatzburlington",
-  // "daveshotchicken" inside "daveshotchickenbraintree", "stopshop" vs "stopshopquincy")
-  const shorter = compactA.length <= compactB.length ? compactA : compactB;
-  const longer = compactA.length <= compactB.length ? compactB : compactA;
-  if (shorter.length >= 5 && longer.includes(shorter)) {
-    return 0.88;
+  const wordsA = coreA.split(' ').filter(Boolean);
+  const wordsB = coreB.split(' ').filter(Boolean);
+  const shorterCompact = compactA.length <= compactB.length ? compactA : compactB;
+  const longerCompact = compactA.length <= compactB.length ? compactB : compactA;
+  const shorterWords = compactA.length <= compactB.length ? wordsA : wordsB;
+  const longerWords = compactA.length <= compactB.length ? wordsB : wordsA;
+
+  // Multi-word prefix / word-boundary containment (e.g. "halal eatz" inside "halal eatz burlington",
+  // "stop shop" inside "stopshop quincy", "halal eatz" inside "doordash halaleatz").
+  if (shorterWords.length >= 2 && shorterCompact.length >= 5) {
+    if (longerCompact.startsWith(shorterCompact)) {
+      return 0.88;
+    }
+    for (let k = 0; k < longerWords.length; k++) {
+      const suffixCompact = longerWords.slice(k).join('');
+      if (suffixCompact.startsWith(shorterCompact)) {
+        return 0.86;
+      }
+    }
   }
 
-  // First-word / token overlap (e.g., "berkshire grey i payroll" vs "berkshire grey payroll",
-  // "doordash halaleatz" vs "halal eatz")
-  const tokensA = new Set(coreA.split(' ').filter((w) => w.length >= 3));
-  const tokensB = new Set(coreB.split(' ').filter((w) => w.length >= 3));
+  // Single-word distinctive brand match: require EXACT word boundary match (never raw substring!)
+  // so "Apple" matches "APPLE.COM/BILL" ("apple") while NEVER matching "Applebees" or "Pineapple"!
+  if (
+    shorterWords.length === 1 &&
+    shorterWords[0].length >= 3 &&
+    !GENERIC_MERCHANT_STOPWORDS.has(shorterWords[0]) &&
+    longerWords[0] === shorterWords[0]
+  ) {
+    const second = longerWords[1] ?? '';
+    if (
+      shorterWords[0] !== 'uber' &&
+      !['eats', 'fuel', 'gas', 'optical', 'pharmacy', 'travel', 'one', 'bank', 'card'].includes(second)
+    ) {
+      return 0.85;
+    }
+  }
+
+  // Token overlap (e.g., "berkshire grey i payroll" vs "berkshire grey payroll",
+  // "BJ's Wholesale Club" vs "BJ's Wholesale Quincy")
+  const tokensA = new Set(wordsA.filter((w) => w.length >= 3));
+  const tokensB = new Set(wordsB.filter((w) => w.length >= 3));
   if (tokensA.size === 0 || tokensB.size === 0) return 0;
 
   let overlap = 0;
+  let distinctiveOverlap = 0;
+  let longestDistinctiveShared = '';
   for (const t of tokensA) {
-    if (tokensB.has(t)) overlap++;
+    if (tokensB.has(t)) {
+      overlap++;
+      if (!GENERIC_MERCHANT_STOPWORDS.has(t)) {
+        distinctiveOverlap++;
+        if (t.length > longestDistinctiveShared.length) longestDistinctiveShared = t;
+      }
+    }
   }
+
   const minTokens = Math.min(tokensA.size, tokensB.size);
-  if (minTokens >= 2 && overlap >= 2 && overlap / minTokens >= 0.65) {
+  if (minTokens >= 2 && overlap >= 2 && distinctiveOverlap >= 1 && overlap / minTokens >= 0.65) {
     return 0.82;
   }
-  // Single distinctive merchant token (e.g., "amazon", "starbucks", "chipotle", "walmart")
-  if (minTokens === 1 && overlap === 1) {
-    const shared = [...tokensA].find((t) => tokensB.has(t)) ?? '';
-    if (shared.length >= 5) return 0.8;
+
+  // Single distinctive non-stopword merchant token (e.g., "starbucks", "chipotle", "walmart")
+  if (
+    minTokens === 1 &&
+    overlap === 1 &&
+    distinctiveOverlap === 1 &&
+    longestDistinctiveShared.length >= 5
+  ) {
+    return 0.8;
   }
 
   return 0;
 }
 
-function survivorQualityScore(tx: Transaction): number {
+function survivorQualityScore(tx: TransactionLike): number {
   let score = 0;
   if (tx.bucketId && tx.bucketId !== 'other') score += 40;
   if (tx.accountId) score += 20;
   if (tx.extraBucketIds?.length) score += 15;
+  if (!isPendingTransaction(tx)) score += 16;
   if (tx.importedHash) score += 10;
-  if (tx.note && !/\bpending\b/i.test(tx.note)) score += 8;
+  if (tx.note && !isPendingTransaction(tx)) score += 8;
   if (/csv/i.test(tx.source)) score += 6;
   else if (/checking pdf|savings pdf|card pdf|sapphire/i.test(tx.source)) score += 5;
   else if (/pdf/i.test(tx.source)) score += 3;
-  // Prefer cleaner, shorter canonical merchant names over verbose raw strings
   if (tx.merchant.length >= 3 && tx.merchant.length <= 36) score += 4;
   return score;
 }
 
-function sameInstitutionScope(a: Transaction, b: Transaction): boolean {
-  if (a.accountId && b.accountId) {
-    if (a.accountId === b.accountId) return true;
-    // Allow dedup if one was an auto-generated legacy account for the same institution
-    // (e.g. "BofA PDF" -> acc-bank-of-america-checking-usd vs "BofA Checking ···7825")
-    const srcA = (a.source || '').toLowerCase();
-    const srcB = (b.source || '').toLowerCase();
-    const inst = (s: string) =>
-      s.includes('bofa') || s.includes('bank of america')
-        ? 'bofa'
-        : s.includes('chase')
-          ? 'chase'
-          : s.includes('robinhood')
-            ? 'robinhood'
-            : s.includes('sbi')
-              ? 'sbi'
-              : s.includes('icici')
-                ? 'icici'
-                : '';
-    const ia = inst(srcA);
-    const ib = inst(srcB);
-    if (ia && ib && ia !== ib) return false;
+type AccountScope = {
+  inst: string;
+  type: string;
+  last4: string;
+};
+
+function inferInstitution(s: string): string {
+  if (s.includes('bofa') || s.includes('bank of america') || s.includes('bankofamerica')) return 'bofa';
+  if (s.includes('chase')) return 'chase';
+  if (s.includes('robinhood')) return 'robinhood';
+  if (s.includes('sbi')) return 'sbi';
+  if (s.includes('icici')) return 'icici';
+  if (s.includes('hdfc')) return 'hdfc';
+  if (s.includes('amex') || s.includes('american express') || s.includes('americanexpress')) return 'amex';
+  if (s.includes('discover')) return 'discover';
+  if (s.includes('citi')) return 'citi';
+  if (s.includes('capital one') || s.includes('capitalone')) return 'capitalone';
+  if (s.includes('apple')) return 'apple';
+  return '';
+}
+
+function inferAccountType(s: string): string {
+  if (s.includes('checking') || /\bchk\b/.test(s)) return 'checking';
+  if (s.includes('savings') || /\bsav\b/.test(s)) return 'savings';
+  if (
+    s.includes('credit_card') ||
+    s.includes('card') ||
+    s.includes('sapphire') ||
+    s.includes('freedom')
+  ) {
+    return 'credit_card';
   }
+  if (s.includes('brokerage')) return 'brokerage';
+  if (s.includes('wallet') || /\b(upi|gpay|phonepe|paytm)\b/.test(s)) return 'wallet';
+  if (s.includes('loan')) return 'loan';
+  return '';
+}
+
+function extractAccountScope(tx: Pick<Transaction, 'source' | 'account'>): AccountScope {
+  const fp = (tx.account || '').trim().toLowerCase();
+  if (fp && fp.includes(':')) {
+    const [rawInst = '', rawType = '', rawLast4 = ''] = fp.split(':');
+    return {
+      inst: inferInstitution(rawInst) || rawInst,
+      type: inferAccountType(rawType) || rawType,
+      last4: rawLast4 && rawLast4 !== 'default' ? rawLast4 : '',
+    };
+  }
+  const src = (tx.source || '').toLowerCase();
+  return {
+    inst: inferInstitution(src),
+    type: inferAccountType(src),
+    last4: '',
+  };
+}
+
+function sameInstitutionScope(
+  a: Pick<Transaction, 'source' | 'account' | 'accountId'>,
+  b: Pick<Transaction, 'source' | 'account' | 'accountId'>,
+): boolean {
+  if (a.accountId && b.accountId && a.accountId === b.accountId) return true;
+
+  // Enforce strict separation whenever BOTH sides carry explicit account identity
+  // (either `accountId` OR `account` fingerprint). Legacy records lacking both can still
+  // deduplicate cleanly against newer imports.
+  const hasIdA = Boolean(a.accountId || a.account);
+  const hasIdB = Boolean(b.accountId || b.account);
+  if (!hasIdA || !hasIdB) return true;
+
+  const sa = extractAccountScope(a);
+  const sb = extractAccountScope(b);
+
+  if (sa.inst && sb.inst && sa.inst !== sb.inst) return false;
+  if (sa.type && sb.type && sa.type !== sb.type) return false;
+  if (sa.last4 && sb.last4 && sa.last4 !== sb.last4) return false;
+
   return true;
+}
+
+function txStreamKey(tx: Pick<Transaction, 'source' | 'note'> & { status?: 'posted' | 'pending' }): string {
+  const normSource = (tx.source || '').trim().toLowerCase();
+  return `${normSource}|${isPendingTransaction(tx) ? 'pending' : 'posted'}`;
+}
+
+function maxDateWindowDays(
+  a: Pick<Transaction, 'source' | 'note'> & { status?: 'posted' | 'pending' },
+  b: Pick<Transaction, 'source' | 'note'> & { status?: 'posted' | 'pending' },
+): number {
+  const sameSource =
+    (a.source || '').trim().toLowerCase() === (b.source || '').trim().toLowerCase();
+  const pendingA = isPendingTransaction(a);
+  const pendingB = isPendingTransaction(b);
+  if (pendingA !== pendingB) return 3;
+  if (!sameSource) return 3;
+  return 0;
+}
+
+export type TransactionLike = Pick<
+  Transaction,
+  'date' | 'merchant' | 'amount' | 'currency' | 'direction' | 'source' | 'accountId' | 'account' | 'importedHash' | 'note'
+> & {
+  id?: string;
+  bucketId?: string;
+  extraBucketIds?: string[];
+  isSubscription?: boolean;
+  status?: 'posted' | 'pending';
+  createdAt?: string;
+};
+
+interface VirtualSplitParent extends TransactionLike {
+  isVirtualSplitParent: true;
+  baseHash: string;
+}
+
+function buildVirtualSplitParents(transactions: Transaction[]): VirtualSplitParent[] {
+  const grouped = new Map<string, Transaction[]>();
+  for (const tx of transactions) {
+    if (!isSplitTransactionHash(tx.importedHash) || !tx.importedHash) continue;
+    const base = stripSplitSuffix(tx.importedHash);
+    const list = grouped.get(base);
+    if (list) list.push(tx);
+    else grouped.set(base, [tx]);
+  }
+
+  const parents: VirtualSplitParent[] = [];
+  for (const [baseHash, legs] of grouped.entries()) {
+    const first = legs[0];
+    const totalAmount = Math.round(legs.reduce((s, l) => s + l.amount, 0) * 100) / 100;
+    if (totalAmount <= 0) continue;
+    parents.push({
+      id: first.id,
+      date: first.date,
+      merchant: first.merchant,
+      amount: totalAmount,
+      currency: first.currency,
+      direction: first.direction,
+      source: first.source,
+      accountId: first.accountId,
+      account: first.account,
+      note: first.note,
+      importedHash: baseHash,
+      bucketId: first.bucketId,
+      status: first.status,
+      isVirtualSplitParent: true,
+      baseHash,
+    });
+  }
+  return parents;
+}
+
+function mergeSurvivorWithAbsorbed(survivor: Transaction, cand: Transaction): Transaction {
+  let next: Transaction = survivor;
+  const clone = () => {
+    if (next === survivor) next = { ...survivor };
+    return next;
+  };
+
+  if (cand.extraBucketIds?.length) {
+    const set = new Set(next.extraBucketIds ?? []);
+    let changed = false;
+    for (const eid of cand.extraBucketIds) {
+      if (eid !== next.bucketId && !set.has(eid)) {
+        set.add(eid);
+        changed = true;
+      }
+    }
+    if (changed) clone().extraBucketIds = Array.from(set);
+  }
+
+  if (!next.accountId && cand.accountId) {
+    clone().accountId = cand.accountId;
+  }
+  if (!next.account && cand.account) {
+    clone().account = cand.account;
+  }
+
+  if ((!next.bucketId || next.bucketId === 'other') && cand.bucketId && cand.bucketId !== 'other') {
+    const updated = clone();
+    updated.bucketId = cand.bucketId;
+    updated.isSubscription = Boolean(cand.isSubscription || cand.bucketId === 'subscriptions');
+  }
+
+  if (isPendingTransaction(next) && !isPendingTransaction(cand)) {
+    const updated = clone();
+    updated.date = cand.date;
+    updated.status = 'posted';
+    updated.note = stripPendingFromNote(cand.note) ?? stripPendingFromNote(next.note);
+    if (cand.importedHash) updated.importedHash = cand.importedHash;
+    if (cand.source) updated.source = cand.source;
+  } else if (!next.note && cand.note) {
+    clone().note = cand.note;
+  }
+
+  return next;
+}
+
+export function promotePendingTransactionWithPosted(
+  pending: Transaction,
+  posted: TransactionLike,
+): Transaction {
+  const next: Transaction = { ...pending };
+  next.date = posted.date;
+  next.status = 'posted';
+  next.note = stripPendingFromNote(posted.note) ?? stripPendingFromNote(pending.note);
+  if (posted.importedHash) next.importedHash = posted.importedHash;
+  if (posted.source) next.source = posted.source;
+  if (!next.accountId && posted.accountId) next.accountId = posted.accountId;
+  if (!next.account && posted.account) next.account = posted.account;
+  if ((!next.bucketId || next.bucketId === 'other') && posted.bucketId && posted.bucketId !== 'other') {
+    next.bucketId = posted.bucketId;
+    next.isSubscription = Boolean(posted.isSubscription || posted.bucketId === 'subscriptions');
+  }
+  return next;
 }
 
 export interface DeduplicateResult {
@@ -171,27 +478,36 @@ export interface DeduplicateResult {
   absorbedHashes: string[];
 }
 
+interface CandidatePair {
+  survivorIdx: number;
+  candIdx: number;
+  dateDiff: number;
+  score: number;
+  survivorPos: number;
+  candPos: number;
+}
+
 /**
  * Deterministic, multiset-safe automatic transaction deduplicator.
- * Runs automatically on vault load (`normalizeVaultData`) and during import so the user
- * NEVER has to manually click "Review Duplicates" for re-imported PDFs, drifted merchant
- * names, or Pending -> Posted transitions.
  *
  * Hard safety invariants:
  * - Never collapses atomic split legs (`|split-N`)
  * - Never collapses opposite directions (debit purchase vs credit refund on same day)
- * - Never collapses intentional same-statement multi-occurrence pairs (`#1` vs `#2` from same source & date)
- * - Uses 1-to-1 matching so 2 same-day MBTA rides in CSV + 2 in PDF collapse 4 -> 2 (never 4 -> 1)
+ * - Never collapses consecutive posted days from the same source (Mon + Tue coffee/commute)
+ * - Never collapses distinct accounts/institutions or distinct P2P recipients
+ * - Never collapses intentional same-statement multi-occurrence pairs (`#1` vs `#2`)
+ * - Re-validates live dateDiff, scope, and occurrence guards before each merge so mutating a
+ *   survivor during pending->posted promotion or legacy account adoption can NEVER cascade!
  */
 export function deduplicateTransactions(input: Transaction[]): DeduplicateResult {
   if (input.length <= 1) {
     return { transactions: [...input], removedCount: 0, absorbedHashes: [] };
   }
 
-  // Group candidates by exact (direction, currency, amountCents) — fast O(N) bucketing
+  const items: Transaction[] = [...input];
   const groups = new Map<string, number[]>();
-  for (let i = 0; i < input.length; i++) {
-    const tx = input[i];
+  for (let i = 0; i < items.length; i++) {
+    const tx = items[i];
     if (isSplitTransactionHash(tx.importedHash)) continue;
     const cents = Math.round(tx.amount * 100);
     if (cents <= 0) continue;
@@ -203,99 +519,119 @@ export function deduplicateTransactions(input: Transaction[]): DeduplicateResult
 
   const removedIndices = new Set<number>();
   const absorbedHashes: string[] = [];
-  const mergedExtras = new Map<number, Set<string>>();
 
   for (const indices of groups.values()) {
     if (indices.length < 2) continue;
 
-    // Sort by quality descending so higher-quality / cleaner records act as survivors
     const ordered = [...indices].sort((ia, ib) => {
-      const qa = survivorQualityScore(input[ia]);
-      const qb = survivorQualityScore(input[ib]);
+      const qa = survivorQualityScore(items[ia]);
+      const qb = survivorQualityScore(items[ib]);
       if (qb !== qa) return qb - qa;
-      const ca = input[ia].createdAt || '';
-      const cb = input[ib].createdAt || '';
+      const ca = items[ia].createdAt || '';
+      const cb = items[ib].createdAt || '';
       if (ca !== cb) return ca.localeCompare(cb);
-      return input[ia].id.localeCompare(input[ib].id);
+      return items[ia].id.localeCompare(items[ib].id);
     });
 
-    // Track which survivor indices have already absorbed a duplicate from a given source/date
-    // so legitimate multiset pairs (2x $2.40 in CSV + 2x $2.40 in PDF) pair 1-to-1!
-    const consumedFromSource = new Map<number, Set<string>>();
+    // Pass 1: Collapse exact importedHash duplicates within the same account/institution scope
+    const hashToSurvivors = new Map<string, number[]>();
+    for (const idx of ordered) {
+      const h = items[idx].importedHash?.trim();
+      if (!h) continue;
+      const group = hashToSurvivors.get(h);
+      const matchIdx = group?.find((survIdx) => sameInstitutionScope(items[survIdx], items[idx]));
+      if (matchIdx !== undefined) {
+        items[matchIdx] = mergeSurvivorWithAbsorbed(items[matchIdx], items[idx]);
+        removedIndices.add(idx);
+        absorbedHashes.push(h);
+      } else if (group) {
+        group.push(idx);
+      } else {
+        hashToSurvivors.set(h, [idx]);
+      }
+    }
 
-    for (let p = 0; p < ordered.length; p++) {
-      const i = ordered[p];
-      if (removedIndices.has(i)) continue;
-      const survivor = input[i];
-      const dayA = parseUtcDayNumber(survivor.date);
+    // Pass 2: Closest-date 1-to-1 fuzzy / cross-format / Pending->Posted matching
+    const active = ordered.filter((idx) => !removedIndices.has(idx));
+    if (active.length < 2) continue;
+
+    const pairs: CandidatePair[] = [];
+    for (let p = 0; p < active.length; p++) {
+      const ia = active[p];
+      const a = items[ia];
+      const dayA = parseUtcDayNumber(a.date);
       if (dayA === null) continue;
 
-      const pa = parseHashOccurrence(survivor.importedHash);
-
-      for (let q = p + 1; q < ordered.length; q++) {
-        const j = ordered[q];
-        if (removedIndices.has(j)) continue;
-        const cand = input[j];
-        const dayB = parseUtcDayNumber(cand.date);
+      for (let q = p + 1; q < active.length; q++) {
+        const ib = active[q];
+        const b = items[ib];
+        const dayB = parseUtcDayNumber(b.date);
         if (dayB === null) continue;
 
-        // Hard safety: never collapse intentional multi-occurrence charges from the same statement
-        if (isIntentionalSameBatchOccurrence(survivor, cand)) continue;
-
-        // Hard safety: don't collapse across completely different institutions (e.g. Chase vs BofA)
-        if (!sameInstitutionScope(survivor, cand)) continue;
+        if (isIntentionalSameBatchOccurrence(a, b)) continue;
+        if (!sameInstitutionScope(a, b)) continue;
 
         const dateDiff = Math.abs(dayA - dayB);
-        const sameSource = (survivor.source || '').toLowerCase() === (cand.source || '').toLowerCase();
-        const involvesPending =
-          /\bpending\b/i.test(survivor.note || '') || /\bpending\b/i.test(cand.note || '');
+        const maxDays = maxDateWindowDays(a, b);
+        if (dateDiff > maxDays) continue;
 
-        // Exact hash match (same date, same base & same occurrence) is always a duplicate
-        const pb = parseHashOccurrence(cand.importedHash);
-        const exactHashMatch = Boolean(
-          survivor.importedHash &&
-            cand.importedHash &&
-            survivor.importedHash === cand.importedHash,
-        );
+        const sim = merchantEquivalenceScore(a.merchant, b.merchant);
+        if (sim < 0.8) continue;
 
-        let isDuplicate = exactHashMatch;
-
-        if (!isDuplicate) {
-          const maxDays = !sameSource || involvesPending ? 2 : 1;
-          if (dateDiff > maxDays) continue;
-
-          const sim = merchantEquivalenceScore(survivor.merchant, cand.merchant);
-          if (sim >= 0.8) {
-            // If both have explicit occurrence numbers from the SAME statement/date with different occ,
-            // isIntentionalSameBatchOccurrence already skipped them above.
-            // If they come from DIFFERENT sources (or different dates), enforce 1-to-1 pairing per source!
-            const candBucketKey = `${(cand.source || '').toLowerCase()}|${cand.date}|${pb?.occ ?? 1}`;
-            const usedSet = consumedFromSource.get(i) ?? new Set<string>();
-            if (!sameSource && usedSet.has(candBucketKey)) {
-              continue;
-            }
-            // Also if both have same source & same date & BOTH have distinct occurrence numbers, skip
-            if (sameSource && dateDiff === 0 && pa && pb && pa.occ !== pb.occ) {
-              continue;
-            }
-            usedSet.add(candBucketKey);
-            consumedFromSource.set(i, usedSet);
-            isDuplicate = true;
-          }
-        }
-
-        if (isDuplicate) {
-          removedIndices.add(j);
-          if (cand.importedHash) absorbedHashes.push(cand.importedHash);
-          if (cand.extraBucketIds?.length) {
-            const set = mergedExtras.get(i) ?? new Set(survivor.extraBucketIds ?? []);
-            for (const eid of cand.extraBucketIds) {
-              if (eid !== survivor.bucketId) set.add(eid);
-            }
-            mergedExtras.set(i, set);
-          }
-        }
+        pairs.push({
+          survivorIdx: ia,
+          candIdx: ib,
+          dateDiff,
+          score: sim,
+          survivorPos: p,
+          candPos: q,
+        });
       }
+    }
+
+    pairs.sort((x, y) => {
+      if (x.dateDiff !== y.dateDiff) return x.dateDiff - y.dateDiff;
+      if (y.score !== x.score) return y.score - x.score;
+      if (x.survivorPos !== y.survivorPos) return x.survivorPos - y.survivorPos;
+      return x.candPos - y.candPos;
+    });
+
+    const consumedStream = new Map<number, Set<string>>();
+    for (const pair of pairs) {
+      const { survivorIdx, candIdx } = pair;
+      if (removedIndices.has(survivorIdx) || removedIndices.has(candIdx)) continue;
+
+      // Re-validate against CURRENT mutated survivor/candidate state to prevent cascading merges
+      const survivor = items[survivorIdx];
+      const cand = items[candIdx];
+      if (isIntentionalSameBatchOccurrence(survivor, cand)) continue;
+      if (!sameInstitutionScope(survivor, cand)) continue;
+
+      const dayS = parseUtcDayNumber(survivor.date);
+      const dayC = parseUtcDayNumber(cand.date);
+      if (dayS === null || dayC === null) continue;
+      if (Math.abs(dayS - dayC) > maxDateWindowDays(survivor, cand)) continue;
+
+      const streamS = txStreamKey(survivor);
+      const streamC = txStreamKey(cand);
+
+      if (streamS !== streamC) {
+        const used = consumedStream.get(survivorIdx);
+        if (used?.has(streamC)) continue;
+        const candUsed = consumedStream.get(candIdx);
+        if (candUsed?.has(streamS)) continue;
+        const set = used ?? new Set<string>();
+        set.add(streamC);
+        consumedStream.set(survivorIdx, set);
+      } else {
+        const pa = parseHashOccurrence(survivor.importedHash);
+        const pb = parseHashOccurrence(cand.importedHash);
+        if (pa && pb && pa.occ !== pb.occ) continue;
+      }
+
+      items[survivorIdx] = mergeSurvivorWithAbsorbed(survivor, cand);
+      removedIndices.add(candIdx);
+      if (cand.importedHash) absorbedHashes.push(cand.importedHash);
     }
   }
 
@@ -304,17 +640,9 @@ export function deduplicateTransactions(input: Transaction[]): DeduplicateResult
   }
 
   const out: Transaction[] = [];
-  for (let i = 0; i < input.length; i++) {
-    if (removedIndices.has(i)) continue;
-    const tx = input[i];
-    const extras = mergedExtras.get(i);
-    if (extras && extras.size > 0) {
-      out.push({ ...tx, extraBucketIds: Array.from(extras) });
-    } else {
-      out.push(tx);
-    }
+  for (let i = 0; i < items.length; i++) {
+    if (!removedIndices.has(i)) out.push(items[i]);
   }
-
   return {
     transactions: out,
     removedCount: removedIndices.size,
@@ -322,67 +650,539 @@ export function deduplicateTransactions(input: Transaction[]): DeduplicateResult
   };
 }
 
-/**
- * Checks whether an incoming draft duplicates any already-saved transaction in the vault
- * (or earlier draft in the same batch), handling merchant drift and ±1–2 day post-date shifts.
- */
-export function isDraftDuplicateOfExisting(
-  draft: Pick<Transaction, 'date' | 'merchant' | 'amount' | 'currency' | 'direction' | 'source' | 'accountId' | 'importedHash' | 'note'>,
-  existing: Transaction[],
-): boolean {
-  const draftDay = parseUtcDayNumber(draft.date);
-  const draftCents = Math.round(draft.amount * 100);
-  if (draftDay === null || draftCents <= 0) return false;
+export interface IncomingTxDraft extends TransactionLike {
+  /** Groups drafts by source file in a multi-file batch drop so same-file repeats never collide. */
+  _fileIdx?: number;
+}
 
-  const draftOcc = parseHashOccurrence(draft.importedHash);
+export interface ClassifyIncomingTxResult {
+  isDuplicate: boolean[];
+  /** Existing vault transaction ID to promote when a posted draft replaces a pending vault row. */
+  upgradeTargetIds: (string | undefined)[];
+  /** Earlier-batch draft index superseded when a later posted draft replaces an earlier pending draft. */
+  supersededDraftIndices: number[];
+}
+
+/**
+ * Multiset-safe classifier for incoming transaction drafts (single or multi-file batch)
+ * against existing vault transactions.
+ */
+export function classifyIncomingTransactions(
+  drafts: IncomingTxDraft[],
+  existing: Transaction[],
+): ClassifyIncomingTxResult {
+  const n = drafts.length;
+  const isDuplicate = new Array<boolean>(n).fill(false);
+  const upgradeTargetIds = new Array<string | undefined>(n).fill(undefined);
+  const supersededSet = new Set<number>();
+
+  if (n === 0) {
+    return { isDuplicate, upgradeTargetIds, supersededDraftIndices: [] };
+  }
+
+  type PoolItem = {
+    tx: TransactionLike;
+    fromVault: boolean;
+    vaultId?: string;
+    batchDraftIdx?: number;
+    isVirtualSplitParent?: boolean;
+    baseHash?: string;
+    promotedFromPending?: boolean;
+  };
+
+  const pool: PoolItem[] = [];
+  // Keep split hashes SCOPED to their originating split transaction(s) so cross-account charges
+  // with identical `importedHash` are NEVER dropped!
+  const splitLegEntries = new Map<string, Transaction[]>();
+  const splitBaseEntries = new Map<string, Transaction[]>();
 
   for (const ex of existing) {
-    if (isSplitTransactionHash(ex.importedHash)) {
-      // Check if split base matches this draft's importedHash
-      if (draft.importedHash && ex.importedHash?.startsWith(`${draft.importedHash}|split-`)) {
-        return true;
-      }
+    if (isSplitTransactionHash(ex.importedHash) && ex.importedHash) {
+      const legList = splitLegEntries.get(ex.importedHash);
+      if (legList) legList.push(ex);
+      else splitLegEntries.set(ex.importedHash, [ex]);
+
+      const base = stripSplitSuffix(ex.importedHash);
+      const baseList = splitBaseEntries.get(base);
+      if (baseList) baseList.push(ex);
+      else splitBaseEntries.set(base, [ex]);
       continue;
     }
+    pool.push({ tx: ex, fromVault: true, vaultId: ex.id });
+  }
 
-    if (ex.direction !== draft.direction || ex.currency !== draft.currency) continue;
-    if (Math.round(ex.amount * 100) !== draftCents) continue;
+  for (const vp of buildVirtualSplitParents(existing)) {
+    pool.push({
+      tx: vp,
+      fromVault: true,
+      vaultId: vp.id,
+      isVirtualSplitParent: true,
+      baseHash: vp.baseHash,
+    });
+  }
 
-    if (draft.importedHash && ex.importedHash && draft.importedHash === ex.importedHash) {
-      return true;
-    }
+  const fileOrder = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) {
+    const fIdx = drafts[i]._fileIdx ?? 0;
+    const list = fileOrder.get(fIdx);
+    if (list) list.push(i);
+    else fileOrder.set(fIdx, [i]);
+  }
+  const sortedFileKeys = Array.from(fileOrder.keys()).sort((a, b) => a - b);
 
-    // If same date + same source + distinct explicit occurrence (#1 vs #2), allow!
-    const exOcc = parseHashOccurrence(ex.importedHash);
-    if (
-      ex.date === draft.date &&
-      (ex.source || '').toLowerCase() === (draft.source || '').toLowerCase() &&
-      draftOcc &&
-      exOcc &&
-      draftOcc.base === exOcc.base &&
-      draftOcc.occ !== exOcc.occ
-    ) {
-      continue;
-    }
+  for (const fKey of sortedFileKeys) {
+    const fileIndices = fileOrder.get(fKey)!;
 
-    const exDay = parseUtcDayNumber(ex.date);
-    if (exDay === null) continue;
+    // Scoped exact hashes already accepted WITHIN this single file
+    const exactHashesInFile = new Map<string, number[]>();
+    const consumedPoolIndices = new Set<number>();
+    const replacedIntoPool = new Set<number>();
 
-    const sameSource = (ex.source || '').toLowerCase() === (draft.source || '').toLowerCase();
-    const involvesPending =
-      /\bpending\b/i.test(ex.note || '') || /\bpending\b/i.test(draft.note || '');
-    const maxDays = !sameSource || involvesPending ? 2 : 1;
-    if (Math.abs(exDay - draftDay) > maxDays) continue;
-
-    if (merchantEquivalenceScore(ex.merchant, draft.merchant) >= 0.8) {
-      // If both have explicit occurrence # > 1, match occurrence counts carefully:
-      // only consider duplicate if we aren't importing occurrence #2 when only #1 exists
-      if (draftOcc && draftOcc.occ > 1 && exOcc && exOcc.occ < draftOcc.occ) {
-        continue;
+    const poolByExactHash = new Map<string, number[]>();
+    const poolByBucket = new Map<string, number[]>();
+    for (let p = 0; p < pool.length; p++) {
+      const item = pool[p];
+      const h = item.tx.importedHash?.trim();
+      if (h) {
+        const list = poolByExactHash.get(h);
+        if (list) list.push(p);
+        else poolByExactHash.set(h, [p]);
       }
-      return true;
+      const cents = Math.round(item.tx.amount * 100);
+      if (cents > 0) {
+        const bKey = `${item.tx.direction}|${item.tx.currency}|${cents}`;
+        const list = poolByBucket.get(bKey);
+        if (list) list.push(p);
+        else poolByBucket.set(bKey, [p]);
+      }
+    }
+
+    const unmatchedDrafts: number[] = [];
+
+    // Step 1: Scoped exact hash / split hash checks
+    for (const dIdx of fileIndices) {
+      const d = drafts[dIdx];
+      const cents = Math.round(d.amount * 100);
+      if (cents <= 0 || parseUtcDayNumber(d.date) === null) continue;
+
+      const h = d.importedHash?.trim();
+      if (h) {
+        const matchedSplitLeg = splitLegEntries
+          .get(h)
+          ?.some((ex) => sameInstitutionScope(ex, d));
+        const matchedSplitBase = splitBaseEntries
+          .get(h)
+          ?.some((ex) => sameInstitutionScope(ex, d));
+        if (matchedSplitLeg || matchedSplitBase) {
+          isDuplicate[dIdx] = true;
+          continue;
+        }
+
+        const inFileHits = exactHashesInFile.get(h);
+        if (inFileHits?.some((prevIdx) => sameInstitutionScope(drafts[prevIdx], d))) {
+          isDuplicate[dIdx] = true;
+          continue;
+        }
+
+        // Only match a pool entry whose scope matches `d` (prevents stopping at the wrong card!)
+        const hits = poolByExactHash.get(h);
+        const availPoolIdx = hits?.find(
+          (pi) => !consumedPoolIndices.has(pi) && sameInstitutionScope(pool[pi].tx, d),
+        );
+        if (availPoolIdx !== undefined) {
+          const hit = pool[availPoolIdx];
+          consumedPoolIndices.add(availPoolIdx);
+          const hitIsPending = isPendingTransaction(hit.tx);
+          const draftIsPending = isPendingTransaction(d);
+          if (hitIsPending && !draftIsPending && !hit.promotedFromPending) {
+            if (hit.fromVault && hit.vaultId && !hit.isVirtualSplitParent) {
+              isDuplicate[dIdx] = true;
+              upgradeTargetIds[dIdx] = hit.vaultId;
+              // Update pool item in-place so a later file in the same batch does not double-upgrade it
+              hit.tx = { ...d, status: 'posted' };
+              hit.promotedFromPending = true;
+            } else if (hit.batchDraftIdx !== undefined) {
+              isDuplicate[hit.batchDraftIdx] = true;
+              supersededSet.add(hit.batchDraftIdx);
+              hit.tx = { ...d, status: 'posted' };
+              hit.batchDraftIdx = dIdx;
+              replacedIntoPool.add(dIdx);
+            }
+          } else {
+            isDuplicate[dIdx] = true;
+          }
+          continue;
+        }
+
+        if (inFileHits) inFileHits.push(dIdx);
+        else exactHashesInFile.set(h, [dIdx]);
+      }
+
+      unmatchedDrafts.push(dIdx);
+    }
+
+    // Step 2: Global closest-date 1-to-1 multiset fuzzy matching against remaining pool items
+    interface MatchEdge {
+      poolIdx: number;
+      draftIdx: number;
+      dateDiff: number;
+      score: number;
+    }
+    const edges: MatchEdge[] = [];
+
+    for (const dIdx of unmatchedDrafts) {
+      const d = drafts[dIdx];
+      const dayD = parseUtcDayNumber(d.date);
+      if (dayD === null) continue;
+      const cents = Math.round(d.amount * 100);
+      if (cents <= 0) continue;
+      const bKey = `${d.direction}|${d.currency}|${cents}`;
+      const candidates = poolByBucket.get(bKey);
+      if (!candidates) continue;
+
+      const dOcc = parseHashOccurrence(d.importedHash);
+      const dSource = (d.source || '').trim().toLowerCase();
+
+      for (const pIdx of candidates) {
+        if (consumedPoolIndices.has(pIdx)) continue;
+        const pTx = pool[pIdx].tx;
+        const dayP = parseUtcDayNumber(pTx.date);
+        if (dayP === null) continue;
+
+        if (!sameInstitutionScope(pTx, d)) continue;
+
+        const pOcc = parseHashOccurrence(pTx.importedHash);
+        const pSource = (pTx.source || '').trim().toLowerCase();
+        if (
+          pTx.date === d.date &&
+          pSource === dSource &&
+          dOcc &&
+          pOcc &&
+          dOcc.base === pOcc.base &&
+          dOcc.occ !== pOcc.occ
+        ) {
+          continue;
+        }
+
+        const dateDiff = Math.abs(dayP - dayD);
+        const maxDays = maxDateWindowDays(pTx, d);
+        if (dateDiff > maxDays) continue;
+
+        const sim = merchantEquivalenceScore(pTx.merchant, d.merchant);
+        if (sim < 0.8) continue;
+
+        edges.push({ poolIdx: pIdx, draftIdx: dIdx, dateDiff, score: sim });
+      }
+    }
+
+    edges.sort((x, y) => {
+      if (x.dateDiff !== y.dateDiff) return x.dateDiff - y.dateDiff;
+      if (y.score !== x.score) return y.score - x.score;
+      return x.draftIdx - y.draftIdx;
+    });
+
+    const matchedDrafts = new Set<number>();
+    for (const edge of edges) {
+      if (consumedPoolIndices.has(edge.poolIdx) || matchedDrafts.has(edge.draftIdx)) continue;
+      consumedPoolIndices.add(edge.poolIdx);
+      matchedDrafts.add(edge.draftIdx);
+
+      const hit = pool[edge.poolIdx];
+      const d = drafts[edge.draftIdx];
+      const hitIsPending = isPendingTransaction(hit.tx);
+      const draftIsPending = isPendingTransaction(d);
+
+      if (hitIsPending && !draftIsPending && !hit.promotedFromPending) {
+        if (hit.fromVault && hit.vaultId && !hit.isVirtualSplitParent) {
+          isDuplicate[edge.draftIdx] = true;
+          upgradeTargetIds[edge.draftIdx] = hit.vaultId;
+          hit.tx = { ...d, status: 'posted' };
+          hit.promotedFromPending = true;
+        } else if (hit.batchDraftIdx !== undefined) {
+          isDuplicate[hit.batchDraftIdx] = true;
+          supersededSet.add(hit.batchDraftIdx);
+          hit.tx = { ...d, status: 'posted' };
+          hit.batchDraftIdx = edge.draftIdx;
+          replacedIntoPool.add(edge.draftIdx);
+        }
+      } else {
+        isDuplicate[edge.draftIdx] = true;
+      }
+    }
+
+    // Only push drafts that were NOT already inserted via in-place pending replacement!
+    for (const dIdx of fileIndices) {
+      if (!isDuplicate[dIdx] && !replacedIntoPool.has(dIdx)) {
+        pool.push({ tx: drafts[dIdx], fromVault: false, batchDraftIdx: dIdx });
+      }
     }
   }
 
-  return false;
+  return {
+    isDuplicate,
+    upgradeTargetIds,
+    supersededDraftIndices: Array.from(supersededSet).sort((a, b) => a - b),
+  };
+}
+
+/**
+ * Checks whether an incoming draft duplicates any already-saved transaction in the vault,
+ * handling merchant drift, scoped virtual split parents, institution scoping, and ±1–3 day shifts.
+ */
+export function isDraftDuplicateOfExisting(
+  draft: TransactionLike,
+  existing: Transaction[],
+): boolean {
+  return classifyIncomingTransactions([draft], existing).isDuplicate[0] ?? false;
+}
+
+// --- Investment / Brokerage Activity Deduplication ---
+
+function canonicalizeDecimalToken(raw: string, decimals: number, absolute = false): string {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return (0).toFixed(decimals);
+  const signed = absolute ? Math.abs(num) : num;
+  const factor = Math.pow(10, decimals);
+  const rounded = Math.round(signed * factor) / factor;
+  const clean = Math.abs(rounded) < 1e-9 ? 0 : rounded;
+  return clean.toFixed(decimals);
+}
+
+/**
+ * Canonicalizes an `inv|date|kind|ticker|qty|amt|transCode|broker(#occ)?` hash so
+ * floating-point precision drift (`1` vs `1.000000`, `-1` vs `1` qty, `-500` vs `-500.00`,
+ * `-0.00` vs `0.00`), whitespace/case drift, and redundant `#1` suffixes always hash identically.
+ */
+export function normalizeInvestmentActivityHash(hash: string): string {
+  const trimmed = hash.trim();
+  if (!trimmed) return '';
+
+  const occMatch = OCCURRENCE_SUFFIX_RE.exec(trimmed);
+  const occ = occMatch ? Number(occMatch[1]) : 1;
+  const body = occMatch ? trimmed.slice(0, occMatch.index) : trimmed;
+
+  const parts = body.split('|');
+  if (parts.length !== 8 || parts[0].toLowerCase() !== 'inv') {
+    return occ > 1 ? `${body}#${occ}` : body;
+  }
+
+  const date = parts[1].trim();
+  const kind = parts[2].trim().toLowerCase();
+  const ticker = parts[3].trim().replace(/\s+/g, '').toUpperCase();
+  const qty = canonicalizeDecimalToken(parts[4], 6, true);
+  const amt = canonicalizeDecimalToken(parts[5], 2, false);
+  const code = parts[6].trim().replace(/\s+/g, ' ').toUpperCase();
+  const broker = parts[7].trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  const base = `inv|${date}|${kind}|${ticker}|${qty}|${amt}|${code}|${broker}`;
+  return occ > 1 ? `${base}#${occ}` : base;
+}
+
+export function buildCanonicalActivityBaseHash(
+  act: Pick<InvestmentActivity, 'date' | 'kind' | 'ticker' | 'quantity' | 'amount' | 'transCode' | 'broker'>,
+): string {
+  const date = (act.date || '').trim();
+  const kind = (act.kind || 'other').trim().toLowerCase();
+  const ticker = (act.ticker || '').trim().replace(/\s+/g, '').toUpperCase();
+  const qty = canonicalizeDecimalToken(String(act.quantity || 0), 6, true);
+  const amt = canonicalizeDecimalToken(String(act.amount || 0), 2, false);
+  const code = (act.transCode || act.kind || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  const broker = (act.broker || 'Robinhood').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  return `inv|${date}|${kind}|${ticker}|${qty}|${amt}|${code}|${broker}`;
+}
+
+function activityQualityScore(act: Partial<InvestmentActivity>): number {
+  let score = 0;
+  if (act.accountId) score += 20;
+  if (act.assetClass) score += 10;
+  if (typeof act.price === 'number' && act.price > 0) score += 6;
+  if (act.name && act.name.trim() && act.name.trim().toUpperCase() !== (act.ticker || '').toUpperCase()) {
+    score += 4;
+  }
+  if (act.cashback) score += 2;
+  return score;
+}
+
+export interface DeduplicateActivitiesResult {
+  activities: InvestmentActivity[];
+  removedCount: number;
+}
+
+/**
+ * Lossless, occurrence-aware deduplicator for investment/brokerage activities.
+ */
+export function deduplicateInvestmentActivities(
+  input: InvestmentActivity[],
+): DeduplicateActivitiesResult {
+  if (input.length === 0) {
+    return { activities: [], removedCount: 0 };
+  }
+
+  const unhashedOccByMinute = new Map<string, number>();
+  const bestByHash = new Map<string, InvestmentActivity>();
+  let removedCount = 0;
+
+  for (const act of input) {
+    let canonicalHash: string;
+    if (act.importedHash && act.importedHash.trim()) {
+      canonicalHash = normalizeInvestmentActivityHash(act.importedHash);
+    } else {
+      const base = buildCanonicalActivityBaseHash(act);
+      const minBucket = (act.createdAt || '').slice(0, 16);
+      const minKey = `${minBucket}::${base}`;
+      const occ = (unhashedOccByMinute.get(minKey) ?? 0) + 1;
+      unhashedOccByMinute.set(minKey, occ);
+      canonicalHash = occ > 1 ? `${base}#${occ}` : base;
+    }
+
+    const normalizedAct: InvestmentActivity = {
+      ...act,
+      broker: (act.broker || 'Robinhood').trim() || 'Robinhood',
+      ticker: (act.ticker || '').trim().replace(/\s+/g, '').toUpperCase(),
+      importedHash: canonicalHash,
+    };
+
+    const existing = bestByHash.get(canonicalHash);
+    if (existing) {
+      removedCount++;
+      if (activityQualityScore(normalizedAct) > activityQualityScore(existing)) {
+        bestByHash.set(canonicalHash, normalizedAct);
+      }
+    } else {
+      bestByHash.set(canonicalHash, normalizedAct);
+    }
+  }
+
+  const activities = Array.from(bestByHash.values()).sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    if (a.ticker !== b.ticker) return a.ticker < b.ticker ? -1 : 1;
+    if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+    if (a.amount !== b.amount) return a.amount - b.amount;
+    return a.importedHash.localeCompare(b.importedHash);
+  });
+
+  return { activities, removedCount };
+}
+
+export type IncomingInvestmentActivityDraft = Omit<InvestmentActivity, 'id' | 'createdAt' | 'importedHash'> & {
+  importedHash?: string;
+  _fileIdx?: number;
+};
+
+/**
+ * Multiset-safe classifier for incoming brokerage activity drafts (single or multi-file batch drop)
+ * against existing vault investment activities.
+ */
+export function classifyIncomingInvestmentActivities(
+  drafts: IncomingInvestmentActivityDraft[],
+  existing: InvestmentActivity[],
+): { isDuplicate: boolean[]; canonicalHashes: string[] } {
+  const n = drafts.length;
+  const isDuplicate = new Array<boolean>(n).fill(false);
+  const canonicalHashes = new Array<string>(n).fill('');
+
+  if (n === 0) return { isDuplicate, canonicalHashes };
+
+  const existingHashes = new Set<string>();
+  const unhashedOccByMinute = new Map<string, number>();
+
+  for (const act of existing) {
+    if (act.importedHash && act.importedHash.trim()) {
+      existingHashes.add(normalizeInvestmentActivityHash(act.importedHash));
+    } else {
+      const base = buildCanonicalActivityBaseHash(act);
+      const minBucket = (act.createdAt || '').slice(0, 16);
+      const minKey = `${minBucket}::${base}`;
+      const occ = (unhashedOccByMinute.get(minKey) ?? 0) + 1;
+      unhashedOccByMinute.set(minKey, occ);
+      existingHashes.add(occ > 1 ? `${base}#${occ}` : base);
+    }
+  }
+
+  const fileOrder = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) {
+    const fIdx = drafts[i]._fileIdx ?? 0;
+    const list = fileOrder.get(fIdx);
+    if (list) list.push(i);
+    else fileOrder.set(fIdx, [i]);
+  }
+
+  for (const fKey of Array.from(fileOrder.keys()).sort((a, b) => a - b)) {
+    const fileOccCounts = new Map<string, number>();
+    for (const dIdx of fileOrder.get(fKey)!) {
+      const d = drafts[dIdx];
+      let hash: string;
+      if (d.importedHash && d.importedHash.trim()) {
+        hash = normalizeInvestmentActivityHash(d.importedHash);
+      } else {
+        const base = buildCanonicalActivityBaseHash(d);
+        const occ = (fileOccCounts.get(base) ?? 0) + 1;
+        fileOccCounts.set(base, occ);
+        hash = occ > 1 ? `${base}#${occ}` : base;
+      }
+      canonicalHashes[dIdx] = hash;
+      if (existingHashes.has(hash)) {
+        isDuplicate[dIdx] = true;
+      } else {
+        existingHashes.add(hash);
+      }
+    }
+  }
+
+  return { isDuplicate, canonicalHashes };
+}
+
+// --- Investment Holdings Deduplication ---
+
+export function canonicalHoldingKey(broker: string, symbol: string): string {
+  const normBroker = broker.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normSym = symbol.trim().replace(/\s+/g, '').toUpperCase();
+  return `${normBroker}::${normSym}`;
+}
+
+/**
+ * Lossless deduplicator for investment holdings by normalized `(broker, symbol)`,
+ * keeping the most recently updated entry (preserving user-edited marks).
+ */
+export function deduplicateHoldings(input: InvestmentHolding[]): {
+  holdings: InvestmentHolding[];
+  removedCount: number;
+} {
+  if (input.length <= 1) {
+    return {
+      holdings: input.map((h) => ({
+        ...h,
+        symbol: h.symbol.trim().replace(/\s+/g, '').toUpperCase(),
+        broker: h.broker.trim(),
+      })),
+      removedCount: 0,
+    };
+  }
+
+  const map = new Map<string, InvestmentHolding>();
+  let removedCount = 0;
+
+  for (const h of input) {
+    const clean: InvestmentHolding = {
+      ...h,
+      symbol: h.symbol.trim().replace(/\s+/g, '').toUpperCase(),
+      broker: h.broker.trim(),
+    };
+    const key = canonicalHoldingKey(clean.broker, clean.symbol);
+    const prev = map.get(key);
+    if (!prev) {
+      map.set(key, clean);
+      continue;
+    }
+    removedCount++;
+    const prevTime = prev.updatedAt || '';
+    const currTime = clean.updatedAt || '';
+    if (currTime > prevTime) {
+      map.set(key, clean);
+    } else if (currTime === prevTime && clean.currentPrice > 0 && prev.currentPrice <= 0) {
+      map.set(key, clean);
+    }
+  }
+
+  return { holdings: Array.from(map.values()), removedCount };
 }

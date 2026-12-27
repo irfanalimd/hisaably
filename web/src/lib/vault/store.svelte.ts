@@ -30,12 +30,19 @@ import type {
   VaultData,
   WindowMode,
 } from '../types';
-import { buildInvestmentActivityHash } from '../parsers/brokerageCsvParser';
 import { buildImportHash, classifyMerchant, isGenericBankPrefix } from '../parsers/categorizer';
 import type { DetectedAccountHint } from '../parsers/types';
 import { convertCurrency, summarizeNetWorth, toISODate } from './analytics';
 import { createEmptyVault } from './defaults';
-import { isDraftDuplicateOfExisting } from './dedup';
+import {
+  buildCanonicalActivityBaseHash,
+  canonicalHoldingKey,
+  classifyIncomingInvestmentActivities,
+  classifyIncomingTransactions,
+  normalizeInvestmentActivityHash,
+  promotePendingTransactionWithPosted,
+  type TransactionLike,
+} from './dedup';
 import {
   applyLiveMarketPricesToHoldings,
   collectMarketRequestSymbols,
@@ -386,10 +393,18 @@ class VaultStore {
         const normalized = this.normalizeVault(decrypted);
         const healedOrDeduped =
           normalized.transactions.length !== (decrypted.transactions?.length ?? 0) ||
+          normalized.investmentActivities.length !== (decrypted.investmentActivities?.length ?? 0) ||
+          normalized.holdings.length !== (decrypted.holdings?.length ?? 0) ||
           normalized.merchantRules.length !== (decrypted.merchantRules?.length ?? 0) ||
           normalized.transactions.some((tx, idx) => {
             const orig = decrypted.transactions?.[idx];
-            return !orig || orig.direction !== tx.direction || orig.bucketId !== tx.bucketId;
+            return (
+              !orig ||
+              orig.direction !== tx.direction ||
+              orig.bucketId !== tx.bucketId ||
+              orig.note !== tx.note ||
+              orig.date !== tx.date
+            );
           });
         this.vault = normalized;
         this.vaultVersion = rec.version;
@@ -747,25 +762,17 @@ class VaultStore {
   isDraftAlreadyImported(
     draft: Pick<
       Transaction,
-      'date' | 'amount' | 'currency' | 'merchant' | 'direction' | 'importedHash' | 'source' | 'accountId' | 'note'
+      'date' | 'amount' | 'currency' | 'merchant' | 'direction' | 'importedHash' | 'source' | 'accountId' | 'account' | 'note' | 'status'
     >,
-    existingKeys = this.buildExistingTxFingerprints(),
+    _existingKeys?: Set<string>,
     extraExisting: Transaction[] = [],
   ): boolean {
-    if (draft.importedHash && existingKeys.has(draft.importedHash)) return true;
-    const base = buildImportHash(
-      draft.date,
-      draft.amount,
-      draft.currency,
-      draft.merchant,
-      draft.direction,
-      1,
-    );
-    if (!draft.importedHash?.includes('#') && existingKeys.has(base)) return true;
-    // Also catch merchant-drifted and ±1-2 day post-date duplicates automatically!
-    if (isDraftDuplicateOfExisting(draft, this.vault.transactions)) return true;
-    if (extraExisting.length > 0 && isDraftDuplicateOfExisting(draft, extraExisting)) return true;
-    return false;
+    void _existingKeys;
+    const pool =
+      extraExisting.length > 0
+        ? [...this.vault.transactions, ...extraExisting]
+        : this.vault.transactions;
+    return classifyIncomingTransactions([draft], pool).isDuplicate[0] ?? false;
   }
 
   hasAccountForInstitution(institution: string, type?: AccountType): boolean {
@@ -891,34 +898,76 @@ class VaultStore {
 
   // --- Domain Helpers ---
 
-  addTransactions(items: Omit<Transaction, 'id' | 'createdAt'>[]) {
-    const existingKeys = this.buildExistingTxFingerprints();
+  promotePendingTransactions(upgrades: { pendingId: string; posted: TransactionLike }[]): number {
+    if (upgrades.length === 0) return 0;
+    let upgraded = 0;
+    const seenPendingIds = new Set<string>();
+    this.mutate((v) => {
+      for (const { pendingId, posted } of upgrades) {
+        if (seenPendingIds.has(pendingId)) continue;
+        seenPendingIds.add(pendingId);
+        const idx = v.transactions.findIndex((t) => t.id === pendingId);
+        if (idx < 0) continue;
+        v.transactions[idx] = promotePendingTransactionWithPosted(v.transactions[idx], posted);
+        upgraded++;
+      }
+      if (upgraded > 0) {
+        v.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      }
+    });
+    return upgraded;
+  }
+
+  addTransactions(items: (Omit<Transaction, 'id' | 'createdAt'> & { _fileIdx?: number; status?: 'posted' | 'pending' })[]) {
     let added = 0;
     let skipped = 0;
+    let upgraded = 0;
 
     this.mutate((v) => {
       const now = new Date().toISOString();
-      for (const item of items) {
+      const prepared = items.map((item) => {
         const hash =
           item.importedHash ||
           buildImportHash(item.date, item.amount, item.currency, item.merchant, item.direction, 1);
+        return { ...item, importedHash: hash };
+      });
 
-        if (
-          existingKeys.has(hash) ||
-          isDraftDuplicateOfExisting({ ...item, importedHash: hash }, v.transactions)
-        ) {
+      const { isDuplicate, upgradeTargetIds } = classifyIncomingTransactions(
+        prepared,
+        v.transactions,
+      );
+
+      for (let i = 0; i < prepared.length; i++) {
+        const item = prepared[i];
+        const upgradeId = upgradeTargetIds[i];
+        if (upgradeId) {
+          const targetIdx = v.transactions.findIndex((t) => t.id === upgradeId);
+          if (targetIdx >= 0) {
+            v.transactions[targetIdx] = promotePendingTransactionWithPosted(
+              v.transactions[targetIdx],
+              item,
+            );
+            upgraded++;
+          } else {
+            skipped++;
+          }
+          continue;
+        }
+        if (isDuplicate[i]) {
           skipped++;
           continue;
         }
 
+        const { _fileIdx: _unusedFileIdx, ...txFields } = item;
+        void _unusedFileIdx;
         const id = crypto.randomUUID();
         v.transactions.unshift({
-          ...item,
-          importedHash: hash,
+          ...txFields,
+          status: item.status === 'pending' ? 'pending' : item.status === 'posted' ? 'posted' : undefined,
+          importedHash: item.importedHash,
           id,
           createdAt: now,
         });
-        existingKeys.add(hash);
         added++;
 
         // Auto-sync into subscription bucket if marked as subscription
@@ -942,10 +991,12 @@ class VaultStore {
           }
         }
       }
-      v.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      if (added > 0 || upgraded > 0) {
+        v.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      }
     });
 
-    return { added, skipped };
+    return { added, skipped, upgraded };
   }
 
   /**
@@ -1240,17 +1291,37 @@ class VaultStore {
     });
   }
 
-  upsertHoldings(incoming: Omit<InvestmentHolding, 'id' | 'updatedAt'>[]) {
+  upsertHoldings(
+    incoming: Omit<InvestmentHolding, 'id' | 'updatedAt'>[],
+    opts: { preserveExistingMark?: boolean } = {},
+  ) {
     const now = new Date().toISOString();
     this.mutate((v) => {
-      for (const h of incoming) {
+      for (const raw of incoming) {
+        const h = {
+          ...raw,
+          symbol: raw.symbol.trim().toUpperCase(),
+          broker: raw.broker.trim(),
+        };
+        const key = canonicalHoldingKey(h.broker, h.symbol);
         const idx = v.holdings.findIndex(
-          (ex) =>
-            ex.symbol.toLowerCase() === h.symbol.toLowerCase() &&
-            ex.broker.toLowerCase() === h.broker.toLowerCase(),
+          (ex) => canonicalHoldingKey(ex.broker, ex.symbol) === key,
         );
         if (idx >= 0) {
-          v.holdings[idx] = { ...h, id: v.holdings[idx].id, updatedAt: now };
+          const prev = v.holdings[idx];
+          if (opts.preserveExistingMark && prev.currentPrice > 0) {
+            const currentPrice = prev.currentPrice;
+            const marketValue = Math.round(h.quantity * currentPrice * 100) / 100;
+            v.holdings[idx] = {
+              ...h,
+              currentPrice,
+              marketValue,
+              id: prev.id,
+              updatedAt: prev.updatedAt || now,
+            };
+          } else {
+            v.holdings[idx] = { ...h, id: prev.id, updatedAt: now };
+          }
         } else {
           v.holdings.push({ ...h, id: crypto.randomUUID(), updatedAt: now });
         }
@@ -1270,20 +1341,17 @@ class VaultStore {
 
   buildExistingInvestmentActivityHashes(): Set<string> {
     const keys = new Set<string>();
+    const unhashedOccByMinute = new Map<string, number>();
     for (const act of this.vault.investmentActivities) {
-      if (act.importedHash) keys.add(act.importedHash);
-      else {
-        keys.add(
-          buildInvestmentActivityHash(
-            act.date,
-            act.kind,
-            act.ticker,
-            act.quantity,
-            act.amount,
-            act.transCode || act.kind,
-            act.broker || 'Robinhood',
-          ),
-        );
+      if (act.importedHash && act.importedHash.trim()) {
+        keys.add(normalizeInvestmentActivityHash(act.importedHash));
+      } else {
+        const base = buildCanonicalActivityBaseHash(act);
+        const minBucket = (act.createdAt || '').slice(0, 16);
+        const minKey = `${minBucket}::${base}`;
+        const occ = (unhashedOccByMinute.get(minKey) ?? 0) + 1;
+        unhashedOccByMinute.set(minKey, occ);
+        keys.add(occ > 1 ? `${base}#${occ}` : base);
       }
     }
     return keys;
@@ -1291,74 +1359,78 @@ class VaultStore {
 
   private syncBrokerHoldingsFromActivities(v: VaultData, brokers: Set<string>) {
     const now = new Date().toISOString();
-    const brokerLower = new Set(Array.from(brokers).map((b) => b.toLowerCase()));
+    const brokerLower = new Set(Array.from(brokers).map((b) => b.trim().toLowerCase()));
     const scopedActs = v.investmentActivities.filter((a) =>
-      brokerLower.has((a.broker || 'Robinhood').toLowerCase()),
+      brokerLower.has((a.broker || 'Robinhood').trim().toLowerCase()),
     );
     const derived = deriveHoldingsFromActivities(scopedActs, v.holdings, this.marketPrices);
-    const derivedKeys = new Set(
-      derived.map((h) => `${h.broker.toLowerCase()}::${h.symbol.toUpperCase()}`),
-    );
 
     // Keep holdings from other brokers intact; replace holdings for affected brokers with derived open positions
     const retained: InvestmentHolding[] = v.holdings.filter(
-      (h) => !brokerLower.has(h.broker.toLowerCase()),
+      (h) => !brokerLower.has(h.broker.trim().toLowerCase()),
     );
     for (const d of derived) {
+      const key = canonicalHoldingKey(d.broker, d.symbol);
       const prev = v.holdings.find(
-        (ex) =>
-          ex.symbol.toUpperCase() === d.symbol.toUpperCase() &&
-          ex.broker.toLowerCase() === d.broker.toLowerCase(),
+        (ex) => canonicalHoldingKey(ex.broker, ex.symbol) === key,
       );
       retained.push({
         ...d,
+        symbol: d.symbol.trim().toUpperCase(),
+        broker: d.broker.trim(),
         id: prev?.id ?? crypto.randomUUID(),
         updatedAt: now,
       });
     }
-    void derivedKeys;
     v.holdings = retained;
   }
 
-  addInvestmentActivities(items: Omit<InvestmentActivity, 'id' | 'createdAt'>[]) {
-    const existingKeys = this.buildExistingInvestmentActivityHashes();
+  addInvestmentActivities(
+    items: (Omit<InvestmentActivity, 'id' | 'createdAt' | 'importedHash'> & {
+      importedHash?: string;
+      _fileIdx?: number;
+    })[],
+  ) {
     let added = 0;
     let skipped = 0;
     const touchedBrokers = new Set<string>();
 
     this.mutate((v) => {
       const now = new Date().toISOString();
-      for (const item of items) {
-        const broker = item.broker || 'Robinhood';
-        const hash =
-          item.importedHash ||
-          buildInvestmentActivityHash(
-            item.date,
-            item.kind,
-            item.ticker,
-            item.quantity,
-            item.amount,
-            item.transCode || item.kind,
-            broker,
-          );
-        if (existingKeys.has(hash)) {
+      const { isDuplicate, canonicalHashes } = classifyIncomingInvestmentActivities(
+        items,
+        v.investmentActivities,
+      );
+
+      for (let i = 0; i < items.length; i++) {
+        if (isDuplicate[i]) {
           skipped++;
           continue;
         }
+        const item = items[i];
+        const { _fileIdx: _unusedFileIdx, ...actFields } = item;
+        void _unusedFileIdx;
+        const broker = (item.broker || 'Robinhood').trim() || 'Robinhood';
         v.investmentActivities.push({
-          ...item,
+          ...actFields,
           broker,
-          importedHash: hash,
+          ticker: (item.ticker || '').trim().replace(/\s+/g, '').toUpperCase(),
+          importedHash: canonicalHashes[i],
           id: crypto.randomUUID(),
           createdAt: now,
         });
-        existingKeys.add(hash);
         touchedBrokers.add(broker);
         added++;
       }
 
       if (added > 0) {
-        v.investmentActivities.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        v.investmentActivities.sort((a, b) => {
+          if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+          if (a.ticker !== b.ticker) return a.ticker < b.ticker ? -1 : 1;
+          if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+          if (a.amount !== b.amount) return a.amount - b.amount;
+          return a.importedHash.localeCompare(b.importedHash);
+        });
         this.syncBrokerHoldingsFromActivities(v, touchedBrokers);
       }
     });

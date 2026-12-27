@@ -212,6 +212,18 @@ export function inferSecurityAssetClass(ticker: string, description: string): As
 }
 
 /**
+ * Normalizes numeric values so `-0`, `-1e-9`, and precision jitter never produce
+ * divergent strings like `"-0.00"` or `"-0.000000"`.
+ */
+function normalizeDecimal(value: number, decimals: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  const factor = Math.pow(10, decimals);
+  const rounded = Math.round(safe * factor) / factor;
+  const clean = Math.abs(rounded) < 1e-9 ? 0 : rounded;
+  return clean.toFixed(decimals);
+}
+
+/**
  * Deterministic occurrence-aware hash for brokerage activity rows.
  * Re-uploading the exact same CSV or an expanded superset CSV produces identical
  * hashes for previously imported rows (zero duplicates).
@@ -226,10 +238,13 @@ export function buildInvestmentActivityHash(
   broker: string,
   occurrence = 1,
 ): string {
-  const normTicker = ticker.trim().toUpperCase();
-  const normCode = transCode.trim().toUpperCase();
-  const normBroker = broker.trim().toLowerCase().replace(/\s+/g, '');
-  const base = `inv|${date}|${kind}|${normTicker}|${quantity.toFixed(6)}|${amount.toFixed(2)}|${normCode}|${normBroker}`;
+  const normDate = date.trim();
+  const normTicker = ticker.trim().replace(/\s+/g, '').toUpperCase();
+  const normCode = transCode.trim().replace(/\s+/g, ' ').toUpperCase();
+  const normBroker = broker.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const normQty = normalizeDecimal(Math.abs(quantity), 6);
+  const normAmt = normalizeDecimal(amount, 2);
+  const base = `inv|${normDate}|${kind}|${normTicker}|${normQty}|${normAmt}|${normCode}|${normBroker}`;
   return occurrence > 1 ? `${base}#${occurrence}` : base;
 }
 
@@ -429,12 +444,17 @@ export function parseBrokerageActivityCsv(
     });
   }
 
-  // Sort chronologically so occurrence indices are deterministic even if a CSV is exported reverse-chronologically
+  // Sort chronologically with deterministic tie-breakers so occurrence indices are
+  // identical across differently sorted exports or overlapping date ranges.
   parsed.sort((a, b) => {
     if (a.date !== b.date) return a.date < b.date ? -1 : 1;
     if (a.ticker !== b.ticker) return a.ticker < b.ticker ? -1 : 1;
     if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
-    return a.amount - b.amount;
+    if (a.transCode !== b.transCode) return a.transCode < b.transCode ? -1 : 1;
+    if (a.quantity !== b.quantity) return a.quantity - b.quantity;
+    if (a.amount !== b.amount) return a.amount - b.amount;
+    if ((a.price ?? 0) !== (b.price ?? 0)) return (a.price ?? 0) - (b.price ?? 0);
+    return a.name.localeCompare(b.name);
   });
 
   const occCounts = new Map<string, number>();

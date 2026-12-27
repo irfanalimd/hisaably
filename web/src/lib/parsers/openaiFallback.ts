@@ -106,6 +106,7 @@ Use today's date (${new Date().toISOString().slice(0, 10)}) only if no date is v
   const parsed = JSON.parse(content);
 
   const validBuckets = new Set(opts.buckets.map((b) => b.id));
+  const occCounts = new Map<string, number>();
   const transactions: ParsedTransactionDraft[] = (parsed.transactions ?? [])
     .filter((t: Record<string, unknown>) => Number(t.amount) > 0)
     .map((t: Record<string, unknown>) => {
@@ -115,6 +116,9 @@ Use today's date (${new Date().toISOString().slice(0, 10)}) only if no date is v
       const merchant = String(t.merchant || 'Merchant').trim();
       const amount = Math.round(Math.abs(Number(t.amount)) * 100) / 100;
       const direction: 'debit' | 'credit' = t.direction === 'credit' ? 'credit' : 'debit';
+      const baseHash = buildImportHash(date, amount, currency, merchant, direction, 1);
+      const occ = (occCounts.get(baseHash) ?? 0) + 1;
+      occCounts.set(baseHash, occ);
       return {
         date,
         merchant,
@@ -126,7 +130,7 @@ Use today's date (${new Date().toISOString().slice(0, 10)}) only if no date is v
         source: String(t.source || 'OpenAI'),
         note: String(t.note || 'Parsed with OpenAI'),
         confidence: 0.95,
-        importedHash: buildImportHash(date, amount, currency, merchant, direction),
+        importedHash: buildImportHash(date, amount, currency, merchant, direction, occ),
         selected: bucketId !== 'transfers',
       };
     });
