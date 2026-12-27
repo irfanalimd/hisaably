@@ -678,4 +678,202 @@ describe('Robinhood Gold Card & Generic CSV Statement Parsers', () => {
     const postedRes = parseExtractedText('robinhood_jan.csv', postedCsv, false, 'local:csv');
     expect(postedRes.transactions[0].importedHash).toBe(res.transactions[0].importedHash);
   });
+
+  it('parses Chase Credit Card CSV exports (negative purchases, positive returns, neutral payments)', () => {
+    const chaseCardCsv = [
+      'Transaction Date,Post Date,Description,Category,Type,Amount,Memo',
+      '10/02/2026,10/03/2026,PHILZ COFFEE PALO ALTO CA,Food & Drink,Sale,-6.75,',
+      '10/04/2026,10/05/2026,LOCAL CORNER BISTRO,Food & Drink,Sale,-45.20,Team lunch',
+      '10/06/2026,10/07/2026,AMAZON MKTPL*8A91B,Shopping,Return,34.50,',
+      '10/09/2026,10/09/2026,Payment Thank You - Web,,Payment,500.00,',
+    ].join('\n');
+
+    const res = parseExtractedText(
+      'Chase0049_Activity20261001_20261031.CSV',
+      chaseCardCsv,
+      false,
+      'local:csv',
+    );
+    expect(res.kind).toBe('generic_csv_statement');
+    expect(res.accountHint).toMatchObject({
+      institution: 'Chase',
+      type: 'credit_card',
+      last4: '0049',
+      currency: 'USD',
+      fingerprint: 'chase:credit_card:0049',
+    });
+    expect(res.transactions).toHaveLength(4);
+    expect(res.transactions[0]).toMatchObject({
+      date: '2026-10-02',
+      direction: 'debit',
+      amount: 6.75,
+      bucketId: 'beverages-coffee',
+      selected: true,
+    });
+    expect(res.transactions[1]).toMatchObject({
+      date: '2026-10-04',
+      direction: 'debit',
+      amount: 45.2,
+      bucketId: 'food-dining',
+      selected: true,
+    });
+    expect(res.transactions[1].note).toContain('Team lunch');
+    expect(res.transactions[2]).toMatchObject({
+      date: '2026-10-06',
+      direction: 'credit',
+      amount: 34.5,
+      bucketId: 'shopping',
+      selected: true,
+    });
+    expect(res.transactions[3]).toMatchObject({
+      date: '2026-10-09',
+      direction: 'credit',
+      amount: 500,
+      bucketId: 'transfers',
+      selected: false,
+    });
+  });
+
+  it('parses Chase Checking CSV exports without confusing Details column for merchant', () => {
+    const chaseCheckingCsv = [
+      'Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #',
+      'CREDIT,10/23/2026,"ACME CORP PAYROLL PPD ID: 9111111101",2500.00,ACH_CREDIT,6561.30,',
+      'DEBIT,10/24/2026,"TRADER JOE S #501 BOSTON MA",-84.50,DEBIT_CARD,6476.80,',
+      'DEBIT,10/26/2026,"Payment To Chase Card Ending IN 0049",-365.21,LOAN_PMT,6111.59,',
+      'DEBIT,10/28/2026,"Online Transfer To Sav ...3997",-500.00,ACCT_XFER,5611.59,',
+    ].join('\n');
+
+    const res = parseExtractedText(
+      'Chase3931_Activity_20261031.CSV',
+      chaseCheckingCsv,
+      false,
+      'local:csv',
+      [],
+      { treatChasePaymentsAsTransfer: true },
+    );
+    expect(res.kind).toBe('generic_csv_statement');
+    expect(res.accountHint).toMatchObject({
+      institution: 'Chase',
+      type: 'checking',
+      last4: '3931',
+      currency: 'USD',
+      endingBalance: 5611.59,
+      balanceAsOf: '2026-10-28',
+    });
+    expect(res.transactions).toHaveLength(4);
+    expect(res.transactions[0]).toMatchObject({
+      date: '2026-10-23',
+      direction: 'credit',
+      amount: 2500,
+      bucketId: 'income-salary',
+      selected: true,
+    });
+    expect(res.transactions[0].merchant.toLowerCase()).not.toBe('credit');
+    expect(res.transactions[1]).toMatchObject({
+      date: '2026-10-24',
+      direction: 'debit',
+      amount: 84.5,
+      bucketId: 'groceries',
+      selected: true,
+    });
+    expect(res.transactions[1].merchant.toLowerCase()).toContain('trader joe');
+    expect(res.transactions[2]).toMatchObject({
+      direction: 'debit',
+      amount: 365.21,
+      bucketId: 'transfers',
+      selected: false,
+    });
+    expect(res.transactions[3]).toMatchObject({
+      direction: 'debit',
+      amount: 500,
+      bucketId: 'transfers',
+      selected: false,
+    });
+  });
+
+  it('parses BofA Checking & Savings CSVs past summary preamble, skips Beginning balance, and handles quoted comma amounts', () => {
+    const bofaCheckingCsv = [
+      'Description,,Summary Amt.',
+      'Beginning balance as of 05/09/2026,,"4,200.00"',
+      'Total credits,,"1,931.65"',
+      'Total debits,,"-4,002.83"',
+      'Ending balance as of 06/09/2026,,"2,128.82"',
+      '',
+      'Date,Description,Amount,Running Bal.',
+      '05/09/2026,Beginning balance as of 05/09/2026,,"4,200.00"',
+      '05/12/2026,"PMNT SENT 0511 RH BROKERAGE DEPOSIT ROBINHOOD.COMCA","-500.00","3,700.00"',
+      '05/22/2026,"BERKSHIRE GREY I DES:PAYROLL ID:659078462116KJV","1,931.65","5,631.65"',
+      '05/26/2026,"Online Banking transfer to SAV 7854 Confirmation# 827559851","-1,902.83","3,728.82"',
+      '06/05/2026,"Zelle payment to Osayd Conf# wpcnbutd8","-1,600.00","2,128.82"',
+    ].join('\n');
+
+    // Even with a generic filename like stmt.csv, BofA header + preamble signature detects BofA Checking
+    const chkRes = parseExtractedText('stmt.csv', bofaCheckingCsv, false, 'local:csv');
+    expect(chkRes.accountHint).toMatchObject({
+      institution: 'Bank of America',
+      suggestedName: 'BofA Checking',
+      type: 'checking',
+      currency: 'USD',
+      endingBalance: 2128.82,
+      balanceAsOf: '2026-06-09',
+    });
+    // Beginning balance row skipped -> 4 real transactions
+    expect(chkRes.transactions).toHaveLength(4);
+    expect(chkRes.transactions[0]).toMatchObject({
+      date: '2026-05-12',
+      amount: 500,
+      direction: 'debit',
+      bucketId: 'investments',
+      selected: true,
+    });
+    expect(chkRes.transactions[1]).toMatchObject({
+      date: '2026-05-22',
+      amount: 1931.65,
+      direction: 'credit',
+      bucketId: 'income-salary',
+      selected: true,
+    });
+    expect(chkRes.transactions[2]).toMatchObject({
+      date: '2026-05-26',
+      amount: 1902.83,
+      direction: 'debit',
+      bucketId: 'transfers',
+      selected: false,
+    });
+    expect(chkRes.transactions[3]).toMatchObject({
+      date: '2026-06-05',
+      amount: 1600,
+      direction: 'debit',
+      bucketId: 'other',
+      selected: true,
+    });
+
+    // BofA Savings CSV with generic filename should resolve as BofA Savings
+    const bofaSavingsCsv = [
+      'Description,,Summary Amt.',
+      'Beginning balance as of 05/16/2026,,"1,203.38"',
+      'Total credits,,"3,800.13"',
+      'Total debits,,"-21.27"',
+      'Ending balance as of 06/16/2026,,"4,982.24"',
+      '',
+      'Date,Description,Amount,Running Bal.',
+      '05/16/2026,Beginning balance as of 05/16/2026,,"1,203.38"',
+      '05/26/2026,"Online Banking transfer from CHK 7825 Confirmation# 827559851","3,800.00","5,003.38"',
+      '06/12/2026,"Online Scheduled Payment to ACCT# 1753 Confirmation# 2113090832","-21.27","4,982.11"',
+      '06/16/2026,"Interest Earned","0.13","4,982.24"',
+    ].join('\n');
+
+    const savRes = parseExtractedText('stmt.csv', bofaSavingsCsv, false, 'local:csv');
+    expect(savRes.accountHint).toMatchObject({
+      institution: 'Bank of America',
+      suggestedName: 'BofA Savings',
+      type: 'savings',
+      endingBalance: 4982.24,
+      balanceAsOf: '2026-06-16',
+    });
+    expect(savRes.transactions).toHaveLength(3);
+    expect(savRes.transactions[0]).toMatchObject({ amount: 3800, bucketId: 'transfers', selected: false });
+    expect(savRes.transactions[1]).toMatchObject({ amount: 21.27, bucketId: 'transfers', selected: false });
+    expect(savRes.transactions[2]).toMatchObject({ amount: 0.13, direction: 'credit', bucketId: 'income-other', selected: true });
+  });
 });

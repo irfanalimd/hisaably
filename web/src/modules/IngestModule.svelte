@@ -1,10 +1,69 @@
 <script lang="ts">
-  import { Check, ClipboardPaste, FileText, Image as ImageIcon, ShieldCheck, Sparkles, Upload } from 'lucide-svelte';
+  import {
+    Check,
+    ClipboardPaste,
+    FileText,
+    Image as ImageIcon,
+    Search,
+    ShieldCheck,
+    Sparkles,
+    Upload,
+    X,
+  } from 'lucide-svelte';
   import { onMount } from 'svelte';
+  import { isLikelyCsvText } from '../lib/parsers/csvParser';
   import { parseWithOpenAI } from '../lib/parsers/openaiFallback';
   import { ingestFile } from '../lib/parsers/pipeline';
-  import type { IngestResult } from '../lib/parsers/types';
+  import type {
+    DetectedAccountHint,
+    IngestResult,
+    ParsedTransactionDraft,
+  } from '../lib/parsers/types';
+  import type { MerchantRule } from '../lib/types';
+  import {
+    convertCurrency,
+    formatMoney,
+    getBucketDisplayPath,
+    isTransferBucket,
+  } from '../lib/vault/analytics';
+  import { suggestMerchantPattern } from '../lib/vault/ledger';
   import { vaultStore } from '../lib/vault/store.svelte';
+
+  const PAGE_SIZE = 60;
+
+  interface DraftTx extends ParsedTransactionDraft {
+    _uid: string;
+    _fileIdx: number;
+    _filename: string;
+    _accountKey: string;
+    _accountLabel: string;
+  }
+
+  interface FileBadge {
+    index: number;
+    filename: string;
+    kindLabel: string;
+    count: number;
+    dupes: number;
+    accountHint?: DetectedAccountHint;
+    accountHints?: DetectedAccountHint[];
+  }
+
+  interface DetectedAccountChip {
+    key: string;
+    label: string;
+    color?: string;
+    count: number;
+  }
+
+  interface BatchRulePrompt {
+    normMerchant: string;
+    merchantLabel: string;
+    bucketId: string;
+    bucketLabel: string;
+    otherCount: number;
+    learnRule: boolean;
+  }
 
   let dragging = $state(false);
   let processing = $state(false);
@@ -13,26 +72,294 @@
   let forceServerFallback = $state(false);
   let lastFile = $state<File | null>(null);
   let result = $state<IngestResult | null>(null);
-  let fileBadges = $state<
-    {
-      filename: string;
-      kindLabel: string;
-      count: number;
-      dupes: number;
-      accountHint?: IngestResult['accountHint'];
-      accountHints?: IngestResult['accountHints'];
-    }[]
-  >([]);
-  let reviewFilter = $state<'selected' | 'all' | 'other'>('selected');
+  let drafts = $state<DraftTx[]>([]);
+  let fileBadges = $state<FileBadge[]>([]);
+  let sourceFilter = $state<string>('all');
+  let reviewFilter = $state<'selected' | 'other' | 'saved' | 'all'>('selected');
+  let searchQuery = $state('');
+  let visibleCount = $state(PAGE_SIZE);
   let showRawText = $state(false);
+  let batchRulePrompt = $state<BatchRulePrompt | null>(null);
+  let pendingLearnedRules = $state<MerchantRule[]>([]);
   let toast = $state('');
   let aiBusy = $state(false);
   let error = $state('');
 
   let fileInputEl: HTMLInputElement | undefined = $state();
+  let uidCounter = 0;
 
-  const hasOpenAIKey = $derived(Boolean(vaultStore.vault.preferences.openaiApiKey?.trim()));
+  const prefs = $derived(vaultStore.vault.preferences);
+  const displayCurrency = $derived(prefs.displayCurrency);
+  const hasOpenAIKey = $derived(Boolean(prefs.openaiApiKey?.trim()));
   const serverAvailable = $derived(vaultStore.serverOcr.pdf || vaultStore.serverOcr.image);
+  const bucketMap = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
+
+  // Precomputed flat bucket list so each visible row renders cleanly without repeated O(N^2) filtering
+  const bucketOptions = $derived.by(() => {
+    const out: { id: string; label: string }[] = [];
+    const roots = vaultStore.vault.buckets.filter((b) => !b.parentId);
+    for (const root of roots) {
+      out.push({ id: root.id, label: root.name });
+      for (const sub of vaultStore.vault.buckets) {
+        if (sub.parentId === root.id) {
+          out.push({ id: sub.id, label: `↳ ${root.name} / ${sub.name}` });
+        }
+      }
+    }
+    return out;
+  });
+
+  // Deduplicated detected accounts across all imported files in the batch
+  const detectedAccounts = $derived.by<DetectedAccountChip[]>(() => {
+    const map = new Map<string, DetectedAccountChip>();
+    for (const fb of fileBadges) {
+      const hints = fb.accountHints?.length
+        ? fb.accountHints
+        : fb.accountHint
+          ? [fb.accountHint]
+          : [];
+      for (const h of hints) {
+        if (!map.has(h.fingerprint)) {
+          const matched = vaultStore.findMatchingAccount(h);
+          map.set(h.fingerprint, {
+            key: `acc:${h.fingerprint}`,
+            label: matched?.name || h.suggestedName,
+            color: matched?.color || h.color,
+            count: 0,
+          });
+        }
+      }
+    }
+    for (const tx of drafts) {
+      if (tx._accountKey.startsWith('acc:')) {
+        const fp = tx._accountKey.slice(4);
+        const existing = map.get(fp);
+        if (existing) {
+          existing.count++;
+        } else {
+          map.set(fp, {
+            key: tx._accountKey,
+            label: tx._accountLabel,
+            count: 1,
+          });
+        }
+      }
+    }
+    return Array.from(map.values());
+  });
+
+  // Files without any detected account hint (e.g. payment screenshots) still get a filter pill
+  const unattributedFiles = $derived.by(() => {
+    return fileBadges.filter((fb) => {
+      const hints = fb.accountHints?.length
+        ? fb.accountHints
+        : fb.accountHint
+          ? [fb.accountHint]
+          : [];
+      return hints.length === 0;
+    });
+  });
+
+  // Pre-Save Reconciliation Metrics (single O(N) pass across the batch)
+  const reconciliation = $derived.by(() => {
+    let newCount = 0;
+    let newOutflow = 0;
+    let newInflow = 0;
+    let alreadySavedCount = 0;
+    let neutralTransferCount = 0;
+    let neutralTransferVolume = 0;
+
+    for (const tx of drafts) {
+      if (tx.alreadyImported) {
+        alreadySavedCount++;
+        continue;
+      }
+      const amtDisplay = convertCurrency(
+        tx.amount,
+        tx.currency,
+        displayCurrency,
+        prefs.usdToInrRate,
+      );
+      if (tx.selected && tx.amount > 0) {
+        newCount++;
+        if (tx.direction === 'debit') {
+          newOutflow += amtDisplay;
+        } else {
+          newInflow += amtDisplay;
+        }
+      } else if (!tx.selected && isTransferBucket(tx.bucketId, bucketMap)) {
+        neutralTransferCount++;
+        neutralTransferVolume += amtDisplay;
+      }
+    }
+
+    const holdingsToSave = result
+      ? result.holdings.filter((h) => h.selected && h.marketValue > 0).length
+      : 0;
+
+    return {
+      newCount,
+      newOutflow,
+      newInflow,
+      alreadySavedCount,
+      neutralTransferCount,
+      neutralTransferVolume,
+      holdingsToSave,
+      totalToSave: newCount + holdingsToSave,
+    };
+  });
+
+  const scopedDrafts = $derived.by(() => {
+    if (sourceFilter === 'all') return drafts;
+    if (sourceFilter.startsWith('acc:')) {
+      return drafts.filter((tx) => tx._accountKey === sourceFilter);
+    }
+    if (sourceFilter.startsWith('file:')) {
+      const idx = Number(sourceFilter.slice(5));
+      return drafts.filter((tx) => tx._fileIdx === idx);
+    }
+    return drafts;
+  });
+
+  const filterCounts = $derived.by(() => {
+    let selected = 0;
+    let other = 0;
+    let saved = 0;
+    for (const tx of scopedDrafts) {
+      if (tx.alreadyImported) {
+        saved++;
+      } else if (tx.selected) {
+        selected++;
+        if (tx.bucketId === 'other') other++;
+      }
+    }
+    return {
+      selected,
+      other,
+      saved,
+      all: scopedDrafts.length,
+    };
+  });
+
+  const filteredDrafts = $derived.by(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const out: DraftTx[] = [];
+    for (const tx of scopedDrafts) {
+      if (reviewFilter === 'selected') {
+        if (!tx.selected || tx.alreadyImported) continue;
+      } else if (reviewFilter === 'other') {
+        if (!tx.selected || tx.alreadyImported || tx.bucketId !== 'other') continue;
+      } else if (reviewFilter === 'saved') {
+        if (!tx.alreadyImported) continue;
+      }
+
+      if (q) {
+        const catPath = getBucketDisplayPath(tx.bucketId, bucketMap).toLowerCase();
+        const hit =
+          tx.merchant.toLowerCase().includes(q) ||
+          (tx.note ?? '').toLowerCase().includes(q) ||
+          tx.source.toLowerCase().includes(q) ||
+          tx._accountLabel.toLowerCase().includes(q) ||
+          tx._filename.toLowerCase().includes(q) ||
+          tx.date.includes(q) ||
+          tx.amount.toFixed(2).includes(q) ||
+          catPath.includes(q);
+        if (!hit) continue;
+      }
+
+      out.push(tx);
+    }
+    return out;
+  });
+
+  const visibleDrafts = $derived(filteredDrafts.slice(0, visibleCount));
+  const remainingCount = $derived(Math.max(0, filteredDrafts.length - visibleDrafts.length));
+
+  function normalizeDraftMerchant(merchant: string): string {
+    return merchant.trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  function setSourceFilter(next: string) {
+    sourceFilter = next;
+    visibleCount = PAGE_SIZE;
+  }
+
+  function setReviewFilter(next: 'selected' | 'other' | 'saved' | 'all') {
+    reviewFilter = next;
+    visibleCount = PAGE_SIZE;
+  }
+
+  function clearBatch() {
+    result = null;
+    drafts = [];
+    fileBadges = [];
+    sourceFilter = 'all';
+    reviewFilter = 'selected';
+    searchQuery = '';
+    visibleCount = PAGE_SIZE;
+    showRawText = false;
+    batchRulePrompt = null;
+    pendingLearnedRules = [];
+    error = '';
+  }
+
+  function handleDraftBucketChange(tx: DraftTx) {
+    tx.isSubscription = tx.bucketId === 'subscriptions';
+    const norm = normalizeDraftMerchant(tx.merchant);
+    if (!norm) return;
+
+    let otherCount = 0;
+    for (const other of drafts) {
+      if (other._uid === tx._uid || other.alreadyImported) continue;
+      if (normalizeDraftMerchant(other.merchant) === norm && other.bucketId !== tx.bucketId) {
+        otherCount++;
+      }
+    }
+
+    if (otherCount > 0) {
+      batchRulePrompt = {
+        normMerchant: norm,
+        merchantLabel: tx.merchant.trim(),
+        bucketId: tx.bucketId,
+        bucketLabel: getBucketDisplayPath(tx.bucketId, bucketMap),
+        otherCount,
+        learnRule: true,
+      };
+    } else if (batchRulePrompt?.normMerchant === norm) {
+      batchRulePrompt = null;
+    }
+  }
+
+  function applyBatchMerchantRule() {
+    if (!batchRulePrompt) return;
+    const { normMerchant, merchantLabel, bucketId, learnRule } = batchRulePrompt;
+    for (const tx of drafts) {
+      if (tx.alreadyImported) continue;
+      if (normalizeDraftMerchant(tx.merchant) === normMerchant) {
+        tx.bucketId = bucketId;
+        tx.isSubscription = bucketId === 'subscriptions';
+      }
+    }
+
+    if (learnRule) {
+      const pattern = suggestMerchantPattern(merchantLabel);
+      if (pattern.length >= 2) {
+        const nextRule: MerchantRule = {
+          pattern,
+          bucketId,
+          isSubscription: bucketId === 'subscriptions',
+        };
+        const existingIdx = pendingLearnedRules.findIndex((r) => r.pattern === pattern);
+        if (existingIdx >= 0) {
+          pendingLearnedRules[existingIdx] = nextRule;
+        } else {
+          pendingLearnedRules = [...pendingLearnedRules, nextRule];
+        }
+      }
+    }
+
+    batchRulePrompt = null;
+  }
 
   async function processFiles(files: FileList | File[]) {
     const list = Array.from(files);
@@ -40,20 +367,16 @@
 
     error = '';
     toast = '';
+    batchRulePrompt = null;
+    pendingLearnedRules = [];
     processing = true;
     progressPct = 5;
 
     try {
       let combined: IngestResult | null = null;
       const filenames: string[] = [];
-      const badges: {
-        filename: string;
-        kindLabel: string;
-        count: number;
-        dupes: number;
-        accountHint?: IngestResult['accountHint'];
-        accountHints?: IngestResult['accountHints'];
-      }[] = [];
+      const badges: FileBadge[] = [];
+      const nextDrafts: DraftTx[] = [];
       const existingKeys = vaultStore.buildExistingTxFingerprints();
 
       for (let i = 0; i < list.length; i++) {
@@ -68,8 +391,11 @@
           forceServer: forceServerFallback,
           parseOpts: { treatChasePaymentsAsTransfer: true },
           onProgress: (p) => {
-            progressText = `${f.name}: ${p.stage}`;
-            progressPct = p.percent;
+            progressText = `${f.name} (${i + 1}/${list.length}): ${p.stage}`;
+            progressPct = Math.max(
+              5,
+              Math.min(99, Math.round(((i + p.percent / 100) / list.length) * 100)),
+            );
           },
         });
 
@@ -81,22 +407,33 @@
             : [];
         const hintMap = new Map(hints.map((h) => [h.fingerprint, h]));
 
-        const checkedTxs = res.transactions.map((t) => {
+        const checkedTxs: DraftTx[] = res.transactions.map((t) => {
           const alreadyImported = vaultStore.isDraftAlreadyImported(t, existingKeys);
           if (alreadyImported) dupes++;
           const rowFp = t.account ?? res.accountHint?.fingerprint;
           const rowHint = rowFp ? hintMap.get(rowFp) ?? res.accountHint : res.accountHint;
           const matchedAccount = rowHint ? vaultStore.findMatchingAccount(rowHint) : undefined;
+          const accountKey = rowFp ? `acc:${rowFp}` : `file:${i}`;
+          const accountLabel =
+            matchedAccount?.name || rowHint?.suggestedName || res.kindLabel || f.name;
           return {
             ...t,
             accountId: matchedAccount?.id,
             account: rowFp,
             alreadyImported,
             selected: alreadyImported ? false : t.selected,
+            _uid: `draft-${++uidCounter}`,
+            _fileIdx: i,
+            _filename: f.name,
+            _accountKey: accountKey,
+            _accountLabel: accountLabel,
           };
         });
 
+        nextDrafts.push(...checkedTxs);
+
         badges.push({
+          index: i,
           filename: f.name,
           kindLabel: res.kindLabel,
           count: checkedTxs.length + res.holdings.length,
@@ -113,20 +450,31 @@
             warnings: [...res.warnings],
           };
         } else {
-          combined.transactions.push(...checkedTxs);
           combined.holdings.push(...res.holdings);
           combined.warnings.push(...res.warnings);
           combined.rawText += `\n\n--- ${f.name} ---\n` + res.rawText;
         }
       }
+
       if (combined && filenames.length > 1) {
         combined.filename = `${filenames.length} files`;
         const distinctLabels = Array.from(new Set(badges.map((b) => b.kindLabel)));
         combined.kindLabel =
-          distinctLabels.length === 1 ? distinctLabels[0] : `${distinctLabels.length} Statement Types`;
+          distinctLabels.length === 1
+            ? distinctLabels[0]
+            : `${distinctLabels.length} Statement Types`;
       }
+
       fileBadges = badges;
-      reviewFilter = combined && combined.transactions.some((t) => t.selected) ? 'selected' : 'all';
+      drafts = nextDrafts;
+      sourceFilter = 'all';
+      searchQuery = '';
+      visibleCount = PAGE_SIZE;
+      reviewFilter = nextDrafts.some((t) => t.selected && !t.alreadyImported)
+        ? 'selected'
+        : nextDrafts.some((t) => t.alreadyImported)
+          ? 'saved'
+          : 'all';
       result = combined;
     } catch (err) {
       error = err instanceof Error ? err.message : 'Failed to parse document';
@@ -152,10 +500,36 @@
         imageFile: isImage && lastFile ? lastFile : undefined,
         filename: result.filename,
       });
+
+      const existingKeys = vaultStore.buildExistingTxFingerprints();
+      if (aiRes.transactions.length > 0) {
+        const fallbackHint = result.accountHint;
+        const matched = fallbackHint ? vaultStore.findMatchingAccount(fallbackHint) : undefined;
+        const accountKey = fallbackHint ? `acc:${fallbackHint.fingerprint}` : 'file:0';
+        const accountLabel =
+          matched?.name || fallbackHint?.suggestedName || result.kindLabel || result.filename;
+        drafts = aiRes.transactions.map((t) => {
+          const alreadyImported = vaultStore.isDraftAlreadyImported(t, existingKeys);
+          return {
+            ...t,
+            accountId: matched?.id,
+            account: t.account ?? fallbackHint?.fingerprint,
+            alreadyImported,
+            selected: alreadyImported ? false : t.selected,
+            _uid: `draft-${++uidCounter}`,
+            _fileIdx: 0,
+            _filename: result!.filename,
+            _accountKey: accountKey,
+            _accountLabel: accountLabel,
+          };
+        });
+        visibleCount = PAGE_SIZE;
+      }
+
       result = {
         ...result,
         engine: `openai:${vaultStore.vault.preferences.openaiModel || 'gpt-4o-mini'}`,
-        transactions: aiRes.transactions.length > 0 ? aiRes.transactions : result.transactions,
+        transactions: drafts,
         holdings: aiRes.holdings.length > 0 ? aiRes.holdings : result.holdings,
         warnings: [],
       };
@@ -168,7 +542,7 @@
 
   function commitImported() {
     if (!result) return;
-    let msgParts: string[] = [];
+    const msgParts: string[] = [];
 
     // Auto-create or update ALL detected accounts (including combined Chase Checking + Savings PDFs)
     const fpToAccountId = new Map<string, string>();
@@ -184,9 +558,14 @@
       }
     }
 
-    const selectedTxs = result.transactions.filter(
-      (t) => t.selected && !t.alreadyImported && t.amount > 0,
-    );
+    // Persist any merchant rules learned during batch propagation
+    if (pendingLearnedRules.length > 0) {
+      for (const rule of pendingLearnedRules) {
+        vaultStore.upsertMerchantRule(rule);
+      }
+    }
+
+    const selectedTxs = drafts.filter((t) => t.selected && !t.alreadyImported && t.amount > 0);
     if (selectedTxs.length > 0) {
       const { added, skipped } = vaultStore.addTransactions(
         selectedTxs.map((t) => ({
@@ -207,8 +586,10 @@
         `${added} new transaction${added === 1 ? '' : 's'} encrypted & saved` +
           (skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)` : ''),
       );
-    } else if (result.transactions.some((t) => t.alreadyImported)) {
-      msgParts.push('All transactions from this statement are already in your vault (0 duplicates added)');
+    } else if (drafts.some((t) => t.alreadyImported)) {
+      msgParts.push(
+        'All transactions from this statement are already in your vault (0 duplicates added)',
+      );
     }
 
     const selectedHoldings = result.holdings.filter((h) => h.selected && h.marketValue > 0);
@@ -227,11 +608,19 @@
           broker: h.broker,
         })),
       );
-      msgParts.push(`${selectedHoldings.length} investment holding${selectedHoldings.length === 1 ? '' : 's'} updated`);
+      msgParts.push(
+        `${selectedHoldings.length} investment holding${selectedHoldings.length === 1 ? '' : 's'} updated`,
+      );
+    }
+
+    if (pendingLearnedRules.length > 0) {
+      msgParts.push(
+        `${pendingLearnedRules.length} merchant rule${pendingLearnedRules.length === 1 ? '' : 's'} learned`,
+      );
     }
 
     toast = msgParts.length > 0 ? msgParts.join(' · ') : 'Nothing selected to save.';
-    result = null;
+    clearBatch();
   }
 
   onMount(() => {
@@ -255,9 +644,9 @@
         return;
       }
 
-      // Also support pasting raw CSV text directly (e.g., Robinhood Gold Card CSV)
+      // Support pasting raw CSV text directly (Robinhood Gold, Chase, or BofA with summary preamble)
       const pastedText = e.clipboardData?.getData('text/plain') ?? '';
-      if (pastedText.includes('\n') && pastedText.includes(',') && /date/i.test(pastedText.split('\n')[0] ?? '')) {
+      if (pastedText.includes('\n') && pastedText.includes(',') && isLikelyCsvText('', pastedText)) {
         e.preventDefault();
         const csvFile = new File([pastedText], 'pasted_statement.csv', { type: 'text/csv' });
         void processFiles([csvFile]);
@@ -296,7 +685,10 @@
     class="w-full rounded-2xl border-2 border-dashed p-8 sm:p-10 text-center transition-colors cursor-pointer {dragging
       ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
       : 'border-[var(--border-strong)] hover:border-[var(--text)] surface-subtle'}"
-    ondragover={(e) => { e.preventDefault(); dragging = true; }}
+    ondragover={(e) => {
+      e.preventDefault();
+      dragging = true;
+    }}
     ondragleave={() => (dragging = false)}
     ondrop={(e) => {
       e.preventDefault();
@@ -344,8 +736,8 @@
   {#if processing}
     <div class="surface rounded-2xl p-5 space-y-2.5">
       <div class="flex items-center justify-between text-xs font-medium">
-        <span>{progressText || 'Extracting locally...'}</span>
-        <span class="tabular text-[var(--text-muted)]">{progressPct}%</span>
+        <span class="truncate pr-3">{progressText || 'Extracting locally...'}</span>
+        <span class="tabular text-[var(--text-muted)] shrink-0">{progressPct}%</span>
       </div>
       <div class="h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
         <div
@@ -357,28 +749,31 @@
   {/if}
 
   {#if error}
-    <div class="text-xs text-[var(--danger)] bg-[var(--danger-soft)] px-4 py-3 rounded-xl">{error}</div>
+    <div class="text-xs text-[var(--danger)] bg-[var(--danger-soft)] px-4 py-3 rounded-xl">
+      {error}
+    </div>
   {/if}
 
   {#if toast}
     <div class="text-xs text-[var(--accent)] bg-[var(--accent-soft)] px-4 py-3 rounded-xl flex items-center gap-2 font-medium">
-      <Check class="w-4 h-4" />
-      {toast}
+      <Check class="w-4 h-4 shrink-0" />
+      <span>{toast}</span>
     </div>
   {/if}
 
   <!-- Parsed Review & Confirm Studio -->
   {#if result}
     <div class="surface rounded-2xl overflow-hidden">
+      <!-- Studio Header -->
       <div class="px-4 py-3.5 hairline-b flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-subtle)]">
-        <div>
-          <div class="text-sm font-semibold">{result.kindLabel}</div>
+        <div class="min-w-0">
+          <div class="text-sm font-semibold truncate">{result.kindLabel}</div>
           <div class="text-[11px] text-[var(--text-muted)]">
             {result.filename} · engine: <code class="font-mono">{result.engine}</code>
           </div>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
             class="btn-ghost px-2.5 py-1.5 text-xs"
@@ -401,16 +796,78 @@
 
           <button
             type="button"
+            class="btn-ghost px-2.5 py-1.5 text-xs inline-flex items-center gap-1"
+            onclick={clearBatch}
+          >
+            <X class="w-3.5 h-3.5" />
+            Clear Batch
+          </button>
+
+          <button
+            type="button"
             class="btn-accent px-4 py-1.5 text-xs"
             onclick={commitImported}
           >
-            Encrypt & Save ({result.transactions.filter((t) => t.selected).length + result.holdings.filter((h) => h.selected).length})
+            Encrypt & Save ({reconciliation.totalToSave})
           </button>
         </div>
       </div>
 
+      <!-- Pre-Save Reconciliation Summary Bar -->
+      {#if drafts.length > 0 || detectedAccounts.length > 0}
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[var(--border)] hairline-b">
+          <div class="bg-[var(--bg-elevated)] px-4 py-3">
+            <div class="text-[11px] font-medium text-[var(--text-muted)]">New to Save</div>
+            <div class="mt-1 flex items-baseline gap-2">
+              <span class="text-lg font-semibold tabular">{reconciliation.newCount}</span>
+              {#if reconciliation.holdingsToSave > 0}
+                <span class="text-[11px] text-[var(--text-muted)] tabular">
+                  +{reconciliation.holdingsToSave} holding{reconciliation.holdingsToSave === 1 ? '' : 's'}
+                </span>
+              {/if}
+            </div>
+            <div class="mt-0.5 text-[11px] text-[var(--text-muted)] tabular truncate">
+              Out {formatMoney(reconciliation.newOutflow, displayCurrency)} · In {formatMoney(reconciliation.newInflow, displayCurrency)}
+            </div>
+          </div>
+
+          <div class="bg-[var(--bg-elevated)] px-4 py-3">
+            <div class="text-[11px] font-medium text-[var(--text-muted)]">Already Saved</div>
+            <div class="mt-1 text-lg font-semibold tabular {reconciliation.alreadySavedCount > 0 ? 'text-[var(--accent)]' : ''}">
+              {reconciliation.alreadySavedCount}
+            </div>
+            <div class="mt-0.5 text-[11px] text-[var(--text-muted)]">
+              {reconciliation.alreadySavedCount > 0 ? 'Duplicates skipped' : 'Zero duplicates'}
+            </div>
+          </div>
+
+          <div class="bg-[var(--bg-elevated)] px-4 py-3">
+            <div class="text-[11px] font-medium text-[var(--text-muted)]">Neutral Transfers</div>
+            <div class="mt-1 text-lg font-semibold tabular">{reconciliation.neutralTransferCount}</div>
+            <div class="mt-0.5 text-[11px] text-[var(--text-muted)] tabular truncate">
+              {reconciliation.neutralTransferCount > 0
+                ? `Unchecked · ${formatMoney(reconciliation.neutralTransferVolume, displayCurrency)}`
+                : 'No internal payoffs'}
+            </div>
+          </div>
+
+          <div class="bg-[var(--bg-elevated)] px-4 py-3">
+            <div class="text-[11px] font-medium text-[var(--text-muted)]">Accounts Synced</div>
+            <div class="mt-1 text-lg font-semibold tabular">{detectedAccounts.length}</div>
+            <div
+              class="mt-0.5 text-[11px] text-[var(--text-muted)] truncate"
+              title={detectedAccounts.map((a) => a.label).join(' · ')}
+            >
+              {detectedAccounts.length > 0
+                ? detectedAccounts.map((a) => a.label).join(' · ')
+                : `${fileBadges.length} file${fileBadges.length === 1 ? '' : 's'} parsed`}
+            </div>
+          </div>
+        </div>
+      {/if}
+
       {#if result.warnings.length > 0}
-        <div class="px-4 py-2.5 text-xs text-amber-600 dark:text-amber-400 hairline-b bg-amber-500/5">
+        <div class="px-4 py-2.5 text-xs text-amber-600 dark:text-amber-400 hairline-b bg-amber-500/5 space-y-0.5">
           {#each result.warnings as w}
             <p>{w}</p>
           {/each}
@@ -421,117 +878,311 @@
         <pre class="p-4 text-[11px] font-mono text-[var(--text-muted)] max-h-48 overflow-auto hairline-b whitespace-pre-wrap">{result.rawText}</pre>
       {/if}
 
-      <!-- Transactions Draft Table -->
-      {#if result.transactions.length > 0}
-        {#if fileBadges.length > 0}
-          <div class="px-4 py-2 hairline-b flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div class="flex flex-wrap items-center gap-1.5">
-              {#each fileBadges as fb}
-                <span class="px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)]">
-                  <strong class="text-[var(--text)]">{fb.kindLabel}</strong> · {fb.filename} ({fb.count}{#if fb.dupes > 0}, <span class="text-[var(--accent)]">{fb.dupes} already saved</span>{/if})
-                </span>
-              {/each}
+      <!-- Transactions Draft Controls & Table -->
+      {#if drafts.length > 0}
+        <div class="px-4 py-2.5 hairline-b space-y-2.5 bg-[var(--bg-subtle)]/40">
+          <!-- Row 1: Per-Account / Per-File Filter Pills + File Picker -->
+          {#if detectedAccounts.length > 0 || fileBadges.length > 1}
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-full font-medium transition-colors {sourceFilter === 'all'
+                    ? 'bg-[var(--text)] text-[var(--bg)]'
+                    : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                  onclick={() => setSourceFilter('all')}
+                >
+                  All Files ({drafts.length})
+                </button>
+
+                {#each detectedAccounts as acc (acc.key)}
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-medium transition-colors {sourceFilter === acc.key
+                      ? 'bg-[var(--text)] text-[var(--bg)]'
+                      : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                    onclick={() => setSourceFilter(acc.key)}
+                  >
+                    {#if acc.color}
+                      <span
+                        class="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={`background-color: ${acc.color}`}
+                      ></span>
+                    {/if}
+                    <span>{acc.label}</span>
+                    <span class="tabular opacity-75">({acc.count})</span>
+                  </button>
+                {/each}
+
+                {#each unattributedFiles as fb (fb.index)}
+                  <button
+                    type="button"
+                    class="px-2.5 py-1 rounded-full font-medium transition-colors {sourceFilter === `file:${fb.index}`
+                      ? 'bg-[var(--text)] text-[var(--bg)]'
+                      : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                    onclick={() => setSourceFilter(`file:${fb.index}`)}
+                  >
+                    {fb.filename} ({fb.count})
+                  </button>
+                {/each}
+              </div>
+
+              {#if fileBadges.length > 1}
+                <select
+                  aria-label="Filter by specific imported file"
+                  class="input-clean py-1 px-2.5 text-[11px] max-w-[240px]"
+                  value={sourceFilter.startsWith('file:') ? sourceFilter : 'all'}
+                  onchange={(e) => setSourceFilter(e.currentTarget.value)}
+                >
+                  <option value="all">Filter by file ({fileBadges.length} files)</option>
+                  {#each fileBadges as fb (fb.index)}
+                    <option value={`file:${fb.index}`}>
+                      {fb.filename} ({fb.count}{fb.dupes > 0 ? `, ${fb.dupes} saved` : ''})
+                    </option>
+                  {/each}
+                </select>
+              {/if}
             </div>
-            <div class="flex items-center gap-1 rounded-full surface-subtle p-0.5 font-medium">
+          {/if}
+
+          <!-- Row 2: Live Search Box + Status Segmented Pills -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="relative flex-1 min-w-[200px] max-w-md">
+              <Search class="w-3.5 h-3.5 text-[var(--text-faint)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                aria-label="Search imported transactions"
+                placeholder="Search merchant, note, category, amount..."
+                value={searchQuery}
+                oninput={(e) => {
+                  searchQuery = e.currentTarget.value;
+                  visibleCount = PAGE_SIZE;
+                }}
+                class="input-clean w-full py-1.5 pl-8 pr-7 text-xs"
+              />
+              {#if searchQuery}
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  class="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-faint)] hover:text-[var(--text)]"
+                  onclick={() => {
+                    searchQuery = '';
+                    visibleCount = PAGE_SIZE;
+                  }}
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              {/if}
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1 rounded-full surface-subtle p-0.5 text-[11px] font-medium">
               <button
                 type="button"
-                class="px-2.5 py-0.5 rounded-full {reviewFilter === 'selected' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
-                onclick={() => (reviewFilter = 'selected')}
+                class="px-2.5 py-1 rounded-full transition-colors {reviewFilter === 'selected'
+                  ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                  : 'text-[var(--text-muted)]'}"
+                onclick={() => setReviewFilter('selected')}
               >
-                Selected ({result.transactions.filter((t) => t.selected).length})
+                Selected ({filterCounts.selected})
               </button>
               <button
                 type="button"
-                class="px-2.5 py-0.5 rounded-full {reviewFilter === 'other' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
-                onclick={() => (reviewFilter = 'other')}
+                class="px-2.5 py-1 rounded-full transition-colors {reviewFilter === 'other'
+                  ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                  : 'text-[var(--text-muted)]'}"
+                onclick={() => setReviewFilter('other')}
               >
-                Other ({result.transactions.filter((t) => t.selected && t.bucketId === 'other').length})
+                Other ({filterCounts.other})
               </button>
               <button
                 type="button"
-                class="px-2.5 py-0.5 rounded-full {reviewFilter === 'all' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
-                onclick={() => (reviewFilter = 'all')}
+                class="px-2.5 py-1 rounded-full transition-colors {reviewFilter === 'saved'
+                  ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                  : 'text-[var(--text-muted)]'}"
+                onclick={() => setReviewFilter('saved')}
               >
-                All ({result.transactions.length})
+                Already Saved ({filterCounts.saved})
+              </button>
+              <button
+                type="button"
+                class="px-2.5 py-1 rounded-full transition-colors {reviewFilter === 'all'
+                  ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                  : 'text-[var(--text-muted)]'}"
+                onclick={() => setReviewFilter('all')}
+              >
+                All ({filterCounts.all})
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 1-Click Batch Merchant Propagation Inline Strip -->
+        {#if batchRulePrompt}
+          <div class="px-4 py-2.5 hairline-b bg-[var(--accent-soft)] flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div class="flex items-center gap-2 min-w-0">
+              <Sparkles class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span class="truncate">
+                Apply <strong class="font-semibold">{batchRulePrompt.bucketLabel}</strong> to
+                <strong class="tabular">{batchRulePrompt.otherCount}</strong> other
+                '<span class="font-medium">{batchRulePrompt.merchantLabel}</span>'
+                {batchRulePrompt.otherCount === 1 ? 'row' : 'rows'} in this batch?
+              </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <label class="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  bind:checked={batchRulePrompt.learnRule}
+                  class="accent-[var(--accent)]"
+                />
+                Learn rule on save
+              </label>
+              <button
+                type="button"
+                class="btn-accent px-3 py-1 text-[11px]"
+                onclick={applyBatchMerchantRule}
+              >
+                Apply to all
+              </button>
+              <button
+                type="button"
+                class="btn-ghost px-2.5 py-1 text-[11px]"
+                onclick={() => (batchRulePrompt = null)}
+              >
+                Dismiss
               </button>
             </div>
           </div>
         {/if}
 
-        <div class="divide-y divide-[var(--border)]">
-          {#each result.transactions.filter((t) =>
-            reviewFilter === 'selected'
-              ? t.selected
-              : reviewFilter === 'other'
-                ? t.selected && t.bucketId === 'other'
-                : true
-          ) as tx}
-            <div class="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs {tx.alreadyImported ? 'opacity-45' : ''}">
-              <input
-                type="checkbox"
-                bind:checked={tx.selected}
-                disabled={tx.alreadyImported}
-                title={tx.alreadyImported ? 'Already in your vault — skipped to prevent duplicates' : 'Include transaction'}
-                class="accent-[var(--accent)] w-4 h-4 shrink-0"
-              />
-              {#if tx.alreadyImported}
-                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
-                  Saved
-                </span>
-              {:else if tx.status === 'pending'}
-                <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
-                  Pending
-                </span>
-              {/if}
-              <input
-                type="date"
-                bind:value={tx.date}
-                class="input-clean py-1.5 px-2 text-xs w-[132px] shrink-0 tabular"
-              />
-              <input
-                type="text"
-                bind:value={tx.merchant}
-                class="input-clean py-1.5 px-2.5 text-xs flex-1 min-w-[160px] font-medium"
-              />
-              <select
-                bind:value={tx.bucketId}
-                class="input-clean py-1.5 px-2 text-xs w-[148px] shrink-0"
-              >
-                {#each vaultStore.vault.buckets.filter((b) => !b.parentId) as root}
-                  <option value={root.id}>{root.name}</option>
-                  {#each vaultStore.vault.buckets.filter((s) => s.parentId === root.id) as sub}
-                    <option value={sub.id}>↳ {root.name} / {sub.name}</option>
+        <!-- Paginated Draft Rows (max 60 mounted initially for smooth desktop & iOS Safari perf) -->
+        {#if visibleDrafts.length > 0}
+          <div class="divide-y divide-[var(--border)]">
+            {#each visibleDrafts as tx (tx._uid)}
+              <div class="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs {tx.alreadyImported ? 'opacity-45' : ''}">
+                <input
+                  type="checkbox"
+                  bind:checked={tx.selected}
+                  disabled={tx.alreadyImported}
+                  title={tx.alreadyImported
+                    ? 'Already in your vault — skipped to prevent duplicates'
+                    : 'Include transaction'}
+                  class="accent-[var(--accent)] w-4 h-4 shrink-0"
+                />
+                {#if tx.alreadyImported}
+                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                    Saved
+                  </span>
+                {:else if tx.status === 'pending'}
+                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                    Pending
+                  </span>
+                {/if}
+                <input
+                  type="date"
+                  bind:value={tx.date}
+                  class="input-clean py-1.5 px-2 text-xs w-[132px] shrink-0 tabular"
+                />
+                <input
+                  type="text"
+                  bind:value={tx.merchant}
+                  title={tx.note ? `${tx._accountLabel} · ${tx.note}` : tx._accountLabel}
+                  class="input-clean py-1.5 px-2.5 text-xs flex-1 min-w-[160px] font-medium"
+                />
+                <select
+                  bind:value={tx.bucketId}
+                  onchange={() => handleDraftBucketChange(tx)}
+                  class="input-clean py-1.5 px-2 text-xs w-[148px] shrink-0"
+                >
+                  {#each bucketOptions as opt (opt.id)}
+                    <option value={opt.id}>{opt.label}</option>
                   {/each}
-                {/each}
-              </select>
-              <select
-                bind:value={tx.currency}
-                class="input-clean py-1.5 px-1.5 text-xs w-[54px] shrink-0"
-              >
-                <option value="INR">₹</option>
-                <option value="USD">$</option>
-              </select>
-              <input
-                type="number"
-                step="0.01"
-                bind:value={tx.amount}
-                class="input-clean py-1.5 px-2.5 text-xs w-[104px] shrink-0 text-right font-semibold tabular"
-              />
-              <select
-                bind:value={tx.direction}
-                class="input-clean py-1.5 px-2 text-xs w-[72px] shrink-0"
-              >
-                <option value="debit">Out</option>
-                <option value="credit">In</option>
-              </select>
+                </select>
+                <select
+                  bind:value={tx.currency}
+                  class="input-clean py-1.5 px-1.5 text-xs w-[54px] shrink-0"
+                >
+                  <option value="INR">₹</option>
+                  <option value="USD">$</option>
+                </select>
+                <input
+                  type="number"
+                  step="0.01"
+                  bind:value={tx.amount}
+                  class="input-clean py-1.5 px-2.5 text-xs w-[104px] shrink-0 text-right font-semibold tabular"
+                />
+                <select
+                  bind:value={tx.direction}
+                  class="input-clean py-1.5 px-2 text-xs w-[72px] shrink-0"
+                >
+                  <option value="debit">Out</option>
+                  <option value="credit">In</option>
+                </select>
+              </div>
+            {/each}
+          </div>
+
+          <!-- Smart Batch Pagination Controls -->
+          {#if filteredDrafts.length > PAGE_SIZE || remainingCount > 0}
+            <div class="px-4 py-3 hairline-t bg-[var(--bg-subtle)]/50 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span class="text-[var(--text-muted)] tabular">
+                Showing <strong class="text-[var(--text)]">{visibleDrafts.length}</strong> of
+                <strong class="text-[var(--text)]">{filteredDrafts.length}</strong>
+              </span>
+
+              <div class="flex items-center gap-2">
+                {#if remainingCount > 0}
+                  <button
+                    type="button"
+                    class="surface px-3 py-1 rounded-full text-xs font-medium hover:border-[var(--text)] transition-colors"
+                    onclick={() => (visibleCount += PAGE_SIZE)}
+                  >
+                    Show {Math.min(PAGE_SIZE, remainingCount)} more
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-ghost px-3 py-1 text-xs font-medium"
+                    onclick={() => (visibleCount = filteredDrafts.length)}
+                  >
+                    Show all
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="btn-ghost px-3 py-1 text-xs font-medium"
+                    onclick={() => (visibleCount = PAGE_SIZE)}
+                  >
+                    Show first {PAGE_SIZE}
+                  </button>
+                {/if}
+              </div>
             </div>
-          {/each}
-        </div>
+          {/if}
+        {:else}
+          <div class="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
+            No transactions match the current filter.
+            {#if searchQuery || sourceFilter !== 'all' || reviewFilter !== 'all'}
+              <button
+                type="button"
+                class="ml-1.5 underline text-[var(--text)] font-medium"
+                onclick={() => {
+                  searchQuery = '';
+                  sourceFilter = 'all';
+                  reviewFilter = 'all';
+                  visibleCount = PAGE_SIZE;
+                }}
+              >
+                Reset filters
+              </button>
+            {/if}
+          </div>
+        {/if}
       {/if}
 
       <!-- Investment Holdings Draft Table -->
       {#if result.holdings.length > 0}
-        <div class="divide-y divide-[var(--border)]">
+        <div class="divide-y divide-[var(--border)] {drafts.length > 0 ? 'hairline-t' : ''}">
           {#each result.holdings as h}
             <div class="px-4 py-3 grid grid-cols-12 gap-2 items-center text-xs">
               <div class="col-span-1">
