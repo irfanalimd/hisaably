@@ -1,17 +1,38 @@
 [Unit]
 Description=Hisably Personal Finance Hub
-After=network.target postgresql.service
+Documentation=https://github.com/irfanalimd/hisably
+After=network-online.target postgresql.service
+Wants=network-online.target
 
 [Service]
 Type=simple
 User=hisably
+Group=hisably
 WorkingDirectory=/opt/hisably
 EnvironmentFile=/opt/hisably/.env
 ExecStart=/opt/hisably/hisably
 Restart=on-failure
 RestartSec=3
+
+# Resource bounds tuned for modest Ubuntu VPS hardware (e.g. 4 vCPU, 2 GB RAM)
+MemoryHigh=384M
+MemoryMax=512M
+TasksMax=128
+LimitNOFILE=65536
+
+# Systemd sandboxing & privilege hardening
 NoNewPrivileges=true
 PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/hisably
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
 
 [Install]
 WantedBy=multi-user.target

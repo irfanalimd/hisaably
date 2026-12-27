@@ -1,0 +1,229 @@
+package api
+
+import (
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/irfanalimd/hisably/internal/config"
+)
+
+func newTestHandler() http.Handler {
+	spa := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/assets/app.js":
+			body := strings.Repeat("export const hisably = 'zero-knowledge-finance';\n", 40)
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			w.Header().Set("Content-Length", "1960")
+			_, _ = w.Write([]byte(body))
+		case "/assets/logo.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("\x89PNG\r\n\x1a\nfake-png-payload"))
+		case "/assets/font.woff2":
+			w.Header().Set("Content-Type", "font/woff2")
+			_, _ = w.Write([]byte("wOF2fake-woff2-payload"))
+		case "/assets/ocr.wasm":
+			w.Header().Set("Content-Type", "application/wasm")
+			_, _ = w.Write([]byte("\x00asm\x01\x00\x00\x00"))
+		case "/manifest.webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json")
+			_, _ = w.Write([]byte(`{"name":"Hisably","short_name":"Hisably","display":"standalone"}`))
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<!doctype html><html><body>Hisably</body></html>"))
+		}
+	})
+
+	srv := NewServer(config.Config{}, nil, nil, nil, nil, spa)
+	return srv.Handler()
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	h := newTestHandler()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("expected X-Content-Type-Options=nosniff, got %q", got)
+	}
+	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("expected X-Frame-Options=DENY, got %q", got)
+	}
+	if got := rec.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Fatalf("expected Referrer-Policy=no-referrer, got %q", got)
+	}
+}
+
+func TestHealthEndpoint(t *testing.T) {
+	h := newTestHandler()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("expected JSON content type, got %q", ct)
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode health JSON: %v", err)
+	}
+	if payload["status"] != "ok" {
+		t.Fatalf("expected status=ok, got %v", payload["status"])
+	}
+	if payload["time"] == nil || payload["time"] == "" {
+		t.Fatalf("expected non-empty time field, got %v", payload["time"])
+	}
+}
+
+func TestGzipMiddlewareCompressesJSONAndJS(t *testing.T) {
+	h := newTestHandler()
+
+	t.Run("compresses JSON when Accept-Encoding includes gzip", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+		req.Header.Set("Accept-Encoding", "gzip, deflate, br")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+		if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("expected Content-Encoding=gzip, got %q", got)
+		}
+		if vary := rec.Header().Get("Vary"); !strings.Contains(vary, "Accept-Encoding") {
+			t.Fatalf("expected Vary to include Accept-Encoding, got %q", vary)
+		}
+
+		gr, err := gzip.NewReader(rec.Body)
+		if err != nil {
+			t.Fatalf("open gzip reader: %v", err)
+		}
+		defer gr.Close()
+
+		raw, err := io.ReadAll(gr)
+		if err != nil {
+			t.Fatalf("read gzip body: %v", err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil || payload["status"] != "ok" {
+			t.Fatalf("unexpected decompressed health payload: %s (err=%v)", string(raw), err)
+		}
+	})
+
+	t.Run("compresses JS bundle and removes stale Content-Length", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+		if got := rec.Header().Get("Content-Encoding"); got != "gzip" {
+			t.Fatalf("expected Content-Encoding=gzip, got %q", got)
+		}
+		if cl := rec.Header().Get("Content-Length"); cl != "" {
+			t.Fatalf("expected stale Content-Length to be removed, got %q", cl)
+		}
+		if vary := rec.Header().Get("Vary"); !strings.Contains(vary, "Accept-Encoding") {
+			t.Fatalf("expected Vary to include Accept-Encoding, got %q", vary)
+		}
+
+		compressedLen := rec.Body.Len()
+		gr, err := gzip.NewReader(rec.Body)
+		if err != nil {
+			t.Fatalf("open gzip reader: %v", err)
+		}
+		defer gr.Close()
+
+		raw, err := io.ReadAll(gr)
+		if err != nil {
+			t.Fatalf("read gzip body: %v", err)
+		}
+		if !strings.Contains(string(raw), "zero-knowledge-finance") {
+			t.Fatalf("unexpected decompressed JS content: %q", string(raw))
+		}
+		if compressedLen >= len(raw) {
+			t.Fatalf("expected compressed size (%d) < raw size (%d)", compressedLen, len(raw))
+		}
+	})
+
+	t.Run("leaves response uncompressed when Accept-Encoding is omitted", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", rec.Code)
+		}
+		if got := rec.Header().Get("Content-Encoding"); got != "" {
+			t.Fatalf("expected empty Content-Encoding, got %q", got)
+		}
+		if !strings.Contains(rec.Body.String(), "zero-knowledge-finance") {
+			t.Fatalf("expected raw JS body, got %q", rec.Body.String())
+		}
+	})
+
+	t.Run("skips already-compressed binary files", func(t *testing.T) {
+		for _, p := range []string{"/assets/logo.png", "/assets/font.woff2", "/assets/ocr.wasm"} {
+			req := httptest.NewRequest(http.MethodGet, p, nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if got := rec.Header().Get("Content-Encoding"); got != "" {
+				t.Fatalf("expected %s not to be gzipped, got Content-Encoding=%q", p, got)
+			}
+		}
+	})
+
+	t.Run("respects gzip;q=0 opt-out", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+		req.Header.Set("Accept-Encoding", "gzip;q=0, identity")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+
+		if got := rec.Header().Get("Content-Encoding"); got != "" {
+			t.Fatalf("expected no compression when gzip;q=0, got %q", got)
+		}
+	})
+}
+
+func TestProtectedEndpointsRequireAuth(t *testing.T) {
+	h := newTestHandler()
+
+	cases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/vault"},
+		{http.MethodPut, "/api/v1/vault"},
+		{http.MethodGet, "/api/v1/vault/backups"},
+		{http.MethodGet, "/api/v1/vault/backups/latest"},
+		{http.MethodGet, "/api/v1/auth/sessions"},
+		{http.MethodDelete, "/api/v1/auth/sessions/11111111-1111-1111-1111-111111111111"},
+		{http.MethodGet, "/api/v1/admin/users"},
+		{http.MethodGet, "/api/v1/admin/invites"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401 Unauthorized for %s %s, got %d (body=%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}

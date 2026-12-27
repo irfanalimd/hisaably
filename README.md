@@ -63,7 +63,7 @@ go build -trimpath -ldflags="-s -w" -o hisably ./cmd/hisably
 DATABASE_URL="postgres://hisably:pass@localhost:5432/hisably?sslmode=disable" ./hisably
 ```
 
-See [`deploy/hisably.service`](./deploy/hisably.service) for a hardened `systemd` unit.
+See [`deploy/hisably.service`](./deploy/hisably.service) for a hardened `systemd` unit (`MemoryMax=512M`, non-root user, strict filesystem sandboxing) and [`deploy/Caddyfile.example`](./deploy/Caddyfile.example) for a drop-in Caddy reverse proxy with automatic HTTPS (`127.0.0.1:9480`).
 
 ---
 

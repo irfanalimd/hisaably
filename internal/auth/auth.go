@@ -30,6 +30,7 @@ var (
 	ErrEmailExists        = errors.New("an account with this email already exists")
 	ErrInvalidRecovery    = errors.New("invalid recovery key or token")
 	ErrUnauthorized       = errors.New("unauthorized")
+	ErrSessionNotFound    = errors.New("session not found")
 )
 
 type User struct {
@@ -448,6 +449,59 @@ func (s *Service) AuthenticateSession(ctx context.Context, rawToken string) (*Us
 		return nil, err
 	}
 	return &u, nil
+}
+
+type SessionInfo struct {
+	ID        string    `json:"id"`
+	UserAgent string    `json:"userAgent"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	IsCurrent bool      `json:"isCurrent"`
+}
+
+func (s *Service) ListUserSessions(ctx context.Context, userID, currentRawToken string) ([]SessionInfo, error) {
+	currentHash := ""
+	if currentRawToken != "" {
+		currentHash = hashToken(currentRawToken)
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, token_hash, user_agent, created_at, expires_at
+		FROM sessions
+		WHERE user_id = $1 AND expires_at > NOW()
+		ORDER BY created_at DESC
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	sessions := make([]SessionInfo, 0)
+	for rows.Next() {
+		var item SessionInfo
+		var tokHash string
+		if err := rows.Scan(&item.ID, &tokHash, &item.UserAgent, &item.CreatedAt, &item.ExpiresAt); err != nil {
+			return nil, err
+		}
+		item.IsCurrent = currentHash != "" && tokHash == currentHash
+		sessions = append(sessions, item)
+	}
+	return sessions, rows.Err()
+}
+
+func (s *Service) RevokeUserSession(ctx context.Context, userID, sessionID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	if _, err := uuid.Parse(sessionID); err != nil {
+		return ErrSessionNotFound
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1 AND user_id = $2`, sessionID, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrSessionNotFound
+	}
+	return nil
 }
 
 func (s *Service) Logout(ctx context.Context, rawToken string) error {
