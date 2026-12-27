@@ -109,3 +109,40 @@ Light and Dark themes are composed explicitly — never mechanically inverted.
   - *Fixed P1:* Upgraded Ecosystem card grid to `sm:grid-cols-2 lg:grid-cols-4` when 4 institutions exist so `Chase` never sits orphaned on row 2.
   - *Fixed P2:* Removed the standalone `Local-First` kicker above `Import` in `IngestModule.svelte` and integrated local-parsing confirmation cleanly into the subtitle line.
 - **Verified Craft Check:** Warm paper (`#F5F3EE`) & obsidian (`#131312`) depth reads consistently across all 7 tabs, zero neon remnants, crisp dashed gridlines & tabular axis ticks on every SVG chart, instant `⌘K` Ask Drawer, 1:1 pointer hit-testing preserved.
+
+---
+
+## 8. Mobile-First & iOS Safari Craft (Cycle 1)
+
+Target viewports: **`390×844` (iOS Safari & Mobile Chrome)** and **`1440×920` (Desktop)**.
+
+### Mobile Navigation Architecture
+- **Calm Top Header (`md:hidden`, sticky, `.chrome-bar`, `.safe-top`):** Left `Hisaably` wordmark (`17px`, `-0.025em`) + 6px sync status dot; right holds exactly **2** generous `44×44px` controls (`Search` → `AskDrawer` and `NotificationBell`).
+- **Bottom Tab Bar (`md:hidden`, fixed, `.chrome-bar`, `.safe-bottom`, `min-h-[52px]`):** 5-slot thumb zone — `Home` · `Spend` · centered elevated **`+`** Quick Entry (`44×44px` circular `--text` fill) · `Invest` · `More`.
+- **`MobileMoreSheet.svelte`:** iOS bottom sheet (`rounded-t-[20px]`, `.sheet-grab`, `safe-bottom`) housing a 2×2 destination grid (`Import`, `Subscriptions`, `Net Worth`, `Settings`) plus hairline utility rows (Display Currency `$ USD` / `₹ INR`, Appearance Light/Dark, Sync Status, Lock Vault).
+- **Desktop Sidebar Alignment:** Centered `Hisaably` wordmark (`20px`, `-0.03em`) at the top of the `236px` left rail; currency toggle pill moved cleanly into the bottom utility bar alongside Theme, Shortcuts, and Lock controls.
+
+### Responsive Bottom-Sheet System (`<640px`)
+- All 11 overlays, drawers, and popovers adapt into bottom sheets on `<640px` (`rounded-t-[20px]`, `.sheet-grab`, `max-h-[88dvh]`, `overscroll-contain`, `safe-bottom`, `260ms var(--ease-drawer)` slide-up compositor animation) while preserving desktop modals, right slide-overs, and trigger-anchored popovers on `sm:`+.
+- `AskDrawer` preserves **0ms instant open with no animation** on `sm:`+ (`⌘K` frequency rule) via `.animate-sheet-instant`.
+- `NotificationBell` portals its mobile bottom sheet to `document.body` so the sticky header's `backdrop-filter` never creates a `position: fixed` containing-block trap.
+
+### Dynamic Code-Splitting & Fast Mobile Boot
+- `AuthGate` stays static for fastest cold-start login; `Shell` and `QuickAddModal` load asynchronously after unlock (`QuickAddModal` idle-prefetched so `+` taps stay instant).
+- All 7 modules load via `MODULE_LOADERS` dynamic `import()` with an in-memory component cache (0ms repeat switches, zero flicker), immediate `overview` prefetch, `requestIdleCallback` soft prefetching for remaining tabs, `onpointerenter`/`ontouchstart` intent prefetching, URL hash sync (`#overview` … `#settings`) for iOS refresh and swipe-back preservation, and a calm editorial skeleton placeholder on rare uncached loads.
+- Google Fonts load non-render-blocking (`media="print" onload="this.media='all'"` with `<noscript>` fallback).
+- `pdfjs` and `tesseract` remain isolated async vendor chunks.
+
+### MIME, Cache & ETag Hardening (`internal/web/embed.go`)
+- Registers and explicitly enforces `text/javascript; charset=utf-8` on `.mjs` (`pdf.worker.min-*.mjs`) and `application/manifest+json; charset=utf-8` on `.webmanifest`.
+- Startup SHA-256 `ETag` with RFC 9110 `If-None-Match` → `304 Not Modified` handling for `index.html`, `manifest.webmanifest`, and `icon.svg` (`Cache-Control: no-cache`), while `/assets/*` stays `public, max-age=31536000, immutable`.
+
+### iOS Safari & Accessibility Foundations
+- Removed `maximum-scale=1` from viewport meta tag; switched `apple-mobile-web-app-status-bar-style` to `default`; updated `manifest.webmanifest` to `#f5f3ee` and `icon.svg` to Warm Editorial `#1C1B19` / `#FCFBF8` / `#34C78A`.
+- Unlayered `@media (max-width: 639px)` rule forces `font-size: 16px` on form controls (`<16px`) to eliminate iOS Safari focus auto-zoom without shrinking intentionally large inputs (`.text-lg`/`.text-xl`/`.text-2xl`).
+- `store.svelte.ts` `applyTheme()` toggles both `.dark` and `.light` classes and dynamically syncs `<meta name="theme-color">` (`#131312` dark / `#f5f3ee` light).
+- Added `touch-action: manipulation`, `-webkit-tap-highlight-color: transparent`, `.safe-top`, `@media (prefers-reduced-transparency: reduce)` solid surface fallback for `.chrome-bar`, and `prefers-reduced-motion: reduce` coverage for all sheet animations. Removed the last `transition-all` (`TriageDrawer.svelte`).
+
+### Mobile Layout Polish & Cycle 2 Backlog
+- **Completed in Cycle 1 (`390×844`):** `OverviewModule` hero stack + compact metric strip + sticky `Month` column with swipe cue + wrapping Recent Activity header; `ExpensesModule` 2-line mobile ledger rows (category pill on line 2, trailing delete hidden on `<640px`, safe-area bulk bar offset); `IngestModule` responsive stacked cards for transactions, brokerage activity, and holdings; `SubscriptionsModule` 2-row mobile commitments; `InvestmentsModule` tighter `2×3` KPI tiles + 2-line activity log + `px-3.5` tables; `NetWorthModule` clean non-colliding account rows; `SettingsModule` `min-w-0 truncate` on invites, backups, and users rows.
+- **Cycle 2 Backlog:** Gesture-driven interactive drag-to-dismiss sheets (Pointer Events + velocity projection per Apple Fluid Interfaces); swipe-to-edit/categorize row actions in Expenses; dedicated compact mobile card layout for `HoldingsTable.svelte`; self-hosted font subsetting evaluation (`woff2`); PWA offline read-only banner + install prompt; real-device iOS Safari keyboard & Dynamic Island feel-check.

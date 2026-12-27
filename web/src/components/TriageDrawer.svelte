@@ -249,10 +249,11 @@
     ></button>
 
     <div
-      class="relative z-10 surface animate-modal w-full sm:max-w-xl rounded-t-2xl sm:rounded-2xl overflow-hidden flex flex-col max-h-[88dvh]"
+      class="relative z-10 surface animate-sheet w-full sm:max-w-xl rounded-t-[20px] sm:rounded-2xl overflow-hidden flex flex-col max-h-[88dvh]"
     >
+      <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
       <!-- Header + Progress Bar -->
-      <div class="px-5 pt-4 pb-3 hairline-b space-y-2.5">
+      <div class="px-5 pt-2 sm:pt-4 pb-3 hairline-b space-y-2.5">
         <div class="flex items-center justify-between gap-3">
           <div class="flex items-center gap-2 min-w-0">
             <Sparkles class="w-4 h-4 text-[var(--accent)] shrink-0" />
@@ -268,7 +269,7 @@
 
           <button
             type="button"
-            class="btn-ghost p-1.5"
+            class="btn-ghost min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 p-1.5 inline-flex items-center justify-center"
             onclick={() => (open = false)}
             aria-label="Close triage drawer"
           >
@@ -278,14 +279,14 @@
 
         <div class="h-1 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
           <div
-            class="h-full rounded-full bg-[var(--accent)] transition-all duration-200"
+            class="h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ease-[var(--ease-out)]"
             style={`width:${stepDisplay.pct}%`}
           ></div>
         </div>
       </div>
 
       <!-- Body -->
-      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+      <div class="flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
         {#if currentTx}
           <!-- Active Transaction Card -->
           <div class="surface-subtle rounded-2xl p-4 space-y-2.5">
@@ -449,7 +450,7 @@
       <!-- Footer -->
       {#if currentTx}
         <div
-          class="px-5 py-3 hairline-t bg-[var(--bg-subtle)] flex items-center justify-between gap-3 text-[11px] text-[var(--text-muted)]"
+          class="px-5 py-3 safe-bottom sm:pb-3 hairline-t bg-[var(--bg-subtle)] flex items-center justify-between gap-3 text-[11px] text-[var(--text-muted)]"
         >
           <div class="hidden sm:flex items-center gap-3">
             <span class="inline-flex items-center gap-1">

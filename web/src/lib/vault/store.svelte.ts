@@ -618,13 +618,26 @@ class VaultStore {
   applyTheme(theme: UserPreferences['theme']) {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else if (theme === 'light') {
-      root.classList.remove('dark');
-    } else {
-      const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
-      root.classList.toggle('dark', prefersDark);
+    const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+    const effectiveDark = theme === 'dark' || (theme === 'system' && prefersDark);
+    root.classList.toggle('dark', effectiveDark);
+    root.classList.toggle('light', theme === 'light' || (theme === 'system' && !prefersDark));
+
+    const metaList = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+    if (metaList.length > 0) {
+      const effectiveColor = effectiveDark ? '#131312' : '#f5f3ee';
+      for (const meta of metaList) {
+        if (theme === 'system') {
+          const media = meta.getAttribute('media') ?? '';
+          meta.content = media.includes('dark')
+            ? '#131312'
+            : media.includes('light')
+              ? '#f5f3ee'
+              : effectiveColor;
+        } else {
+          meta.content = effectiveColor;
+        }
+      }
     }
   }
 

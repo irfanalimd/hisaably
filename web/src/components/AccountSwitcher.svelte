@@ -174,11 +174,32 @@
     {/if}
 
     {#if open}
+      <!-- Mobile bottom-sheet backdrop -->
+      <button
+        type="button"
+        class="sm:hidden fixed inset-0 z-40 bg-black/45 backdrop-blur-xs animate-backdrop cursor-default"
+        aria-label="Close account picker"
+        onclick={() => (open = false)}
+      ></button>
+
       <div
-        class="absolute left-0 top-full mt-2 z-40 w-[300px] sm:w-[330px] max-h-[70dvh] overflow-y-auto surface rounded-2xl animate-popover origin-top-left py-1.5"
+        class="fixed inset-x-0 bottom-0 z-50 w-full max-h-[82dvh] rounded-t-[20px] pb-[max(0.5rem,env(safe-area-inset-bottom))] animate-sheet sm:absolute sm:inset-auto sm:left-0 sm:top-full sm:mt-2 sm:z-40 sm:w-[330px] sm:max-h-[70dvh] sm:rounded-2xl sm:animate-popover sm:origin-top-left sm:py-1.5 surface flex flex-col overflow-hidden"
         role="listbox"
         aria-label="Select bank account or credit card"
       >
+        <div class="sheet-grab sm:hidden" aria-hidden="true"></div>
+        <div class="px-4 pt-1 pb-2.5 hairline-b flex items-center justify-between sm:hidden">
+          <span class="text-sm font-semibold text-[var(--text)]">Accounts</span>
+          <button
+            type="button"
+            class="btn-ghost min-w-[40px] min-h-[40px] -mr-2 inline-flex items-center justify-center"
+            aria-label="Close"
+            onclick={() => (open = false)}
+          >
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+        <div class="overflow-y-auto overscroll-contain pt-1.5 sm:pt-0">
         <!-- Top-level Portfolio Views -->
         <div class="px-1.5 pb-1.5 hairline-b space-y-0.5">
           <button
@@ -299,6 +320,7 @@
               {/each}
             </div>
           {/each}
+        </div>
         </div>
       </div>
     {/if}

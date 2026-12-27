@@ -221,9 +221,9 @@
   </div>
 
   <!-- Hero Cashflow Header + Single Diverging Cashflow Plot -->
-  <section class="surface rounded-2xl p-5 sm:p-6">
-    <div class="flex items-start justify-between gap-4">
-      <div>
+  <section class="surface rounded-2xl p-4 sm:p-6">
+    <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
+      <div class="min-w-0">
         <div class="text-xs font-medium text-[var(--text-muted)] tracking-tight flex flex-wrap items-center gap-2">
           <span>
             {#if hovered}
@@ -252,7 +252,7 @@
         <div class="mt-1.5 flex flex-wrap items-baseline gap-2.5">
           {#if hasAnyEarningsInWindow}
             <div
-              class="text-4xl sm:text-[44px] font-semibold leading-none hero-num {activeNet > 0
+              class="text-[34px] sm:text-[44px] font-semibold leading-none hero-num {activeNet > 0
                 ? 'text-[var(--accent)]'
                 : activeNet < 0
                   ? 'text-[var(--danger)]'
@@ -272,7 +272,7 @@
               </span>
             {/if}
           {:else}
-            <div class="text-4xl sm:text-[44px] font-semibold leading-none hero-num">
+            <div class="text-[34px] sm:text-[44px] font-semibold leading-none hero-num">
               {formatMoney(activeSpent, currency)}
             </div>
           {/if}
@@ -286,7 +286,7 @@
           onclick={() => (vaultStore.activeModule = 'ingest')}
         >
           <ScanLine class="w-3.5 h-3.5 text-[var(--accent)]" />
-          <span class="hidden sm:inline">Import</span>
+          <span>Import</span>
         </button>
         <button
           type="button"
@@ -300,10 +300,10 @@
     </div>
 
     <!-- Locked Earnings / Spending / Invested / Savings Rate Strip -->
-    <div class="mt-5 grid {cashflow.invested > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-4 py-3 hairline-t hairline-b">
-      <div>
+    <div class="mt-5 grid {cashflow.invested > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} gap-2.5 sm:gap-4 py-3 hairline-t hairline-b">
+      <div class="min-w-0">
         <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-          <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
+          <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] shrink-0"></span>
           Earned
           {#if !hovered && periodDelta.earnedDeltaPct !== null}
             <span
@@ -316,14 +316,14 @@
             </span>
           {/if}
         </div>
-        <div class="text-base sm:text-lg font-semibold tabular mt-0.5">
+        <div class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate">
           {formatMoney(activeEarned, currency)}
         </div>
       </div>
 
-      <div>
+      <div class="min-w-0">
         <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-          <span class="w-1.5 h-1.5 rounded-full bg-[var(--danger)]"></span>
+          <span class="w-1.5 h-1.5 rounded-full bg-[var(--danger)] shrink-0"></span>
           Spent
           {#if !hovered && periodDelta.spentDeltaPct !== null}
             <span
@@ -336,30 +336,30 @@
             </span>
           {/if}
         </div>
-        <div class="text-base sm:text-lg font-semibold tabular mt-0.5">
+        <div class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate">
           {formatMoney(activeSpent, currency)}
         </div>
       </div>
 
       {#if cashflow.invested > 0}
-        <div>
+        <div class="min-w-0">
           <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-            <span class="w-1.5 h-1.5 rounded-full bg-[var(--info)]"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-[var(--info)] shrink-0"></span>
             Invested
           </div>
-          <div class="text-base sm:text-lg font-semibold tabular mt-0.5">
+          <div class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate">
             {formatMoney(cashflow.invested, currency)}
           </div>
         </div>
       {/if}
 
-      <div>
+      <div class="min-w-0">
         <div class="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-          <span class="w-1.5 h-1.5 rounded-full bg-[var(--text)]"></span>
+          <span class="w-1.5 h-1.5 rounded-full bg-[var(--text)] shrink-0"></span>
           {hovered || !hasAnyEarningsInWindow ? 'Net' : 'Savings Rate'}
         </div>
         <div
-          class="text-base sm:text-lg font-semibold tabular mt-0.5 {activeNet > 0 && hasAnyEarningsInWindow
+          class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate {activeNet > 0 && hasAnyEarningsInWindow
             ? 'text-[var(--accent)]'
             : activeNet < 0 && hasAnyEarningsInWindow
               ? 'text-[var(--danger)]'
@@ -385,14 +385,17 @@
           No monthly cashflow activity yet for this account scope.
         </div>
       {:else}
-        <div class="overflow-hidden rounded-xl">
-          <div class="overflow-x-auto">
+        <div class="relative overflow-hidden rounded-xl">
+          <div class="sm:hidden pb-1.5 text-[10px] font-medium text-[var(--text-faint)] text-right">
+            Swipe for more →
+          </div>
+          <div class="overflow-x-auto no-scrollbar sm:overflow-x-auto">
             <div class="min-w-[540px]">
               <!-- Table Header -->
               <div
-                class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 px-3 py-2.5 hairline-b bg-[var(--bg-subtle)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 pr-3 py-2.5 hairline-b bg-[var(--bg-subtle)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
               >
-                <div>Month</div>
+                <div class="sticky left-0 z-10 bg-[var(--bg-subtle)] pl-3 pr-2">Month</div>
                 <div class="text-right">Earned</div>
                 <div class="text-right">Spent</div>
                 <div class="text-right">Invested</div>
@@ -405,7 +408,7 @@
                 {#each monthlyTable.rows as row (row.monthKey)}
                   <button
                     type="button"
-                    class="w-full grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 px-4 py-2.5 text-xs text-left items-center hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer group"
+                    class="w-full grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 pr-3 py-2.5 text-xs text-left items-center hover:bg-[var(--bg-subtle)]/70 transition-colors cursor-pointer group"
                     onclick={() =>
                       vaultStore.navigateToExpenses({
                         bucketId: 'all',
@@ -414,7 +417,7 @@
                       })}
                     title={`Open ${row.label} in Expenses (${row.txCount} entries)`}
                   >
-                    <div class="flex items-center gap-1.5 min-w-0">
+                    <div class="sticky left-0 z-10 bg-[var(--bg-elevated)] group-hover:bg-[var(--bg-subtle)] pl-3 pr-2 flex items-center gap-1.5 min-w-0 transition-colors">
                       <span class="font-medium text-[var(--text)] truncate">{row.label}</span>
                       <ChevronRight class="w-3 h-3 text-[var(--text-faint)] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                     </div>
@@ -450,11 +453,11 @@
               </div>
 
               <!-- Average & Total Footer -->
-              <div class="hairline-t bg-[var(--bg-subtle)]/60 divide-y divide-[var(--border)]">
+              <div class="hairline-t bg-[var(--bg-subtle)] divide-y divide-[var(--border)]">
                 <div
-                  class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 px-4 py-2 text-[11px] text-[var(--text-muted)] tabular"
+                  class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 pr-3 py-2 text-[11px] text-[var(--text-muted)] tabular"
                 >
-                  <div class="font-medium">Monthly Avg</div>
+                  <div class="sticky left-0 z-10 bg-[var(--bg-subtle)] pl-3 pr-2 font-medium">Monthly Avg</div>
                   <div class="text-right">
                     {monthlyTable.averages.earned > 0
                       ? formatMoney(monthlyTable.averages.earned, currency)
@@ -477,9 +480,9 @@
                 </div>
 
                 <div
-                  class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 px-4 py-2.5 text-xs font-semibold tabular"
+                  class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 pr-3 py-2.5 text-xs font-semibold tabular"
                 >
-                  <div>Total ({monthlyTable.rows.length}m)</div>
+                  <div class="sticky left-0 z-10 bg-[var(--bg-subtle)] pl-3 pr-2">Total ({monthlyTable.rows.length}m)</div>
                   <div class="text-right">{formatMoney(monthlyTable.totals.earned, currency)}</div>
                   <div class="text-right">{formatMoney(monthlyTable.totals.spent, currency)}</div>
                   <div class="text-right text-[var(--text-muted)]">
@@ -512,30 +515,34 @@
               </div>
             </div>
           </div>
+          <div
+            class="sm:hidden pointer-events-none absolute top-6 bottom-0 right-0 w-6 bg-gradient-to-l from-[var(--bg-elevated)] to-transparent"
+            aria-hidden="true"
+          ></div>
         </div>
       {/if}
     </div>
 
     <!-- Window Selector Bar + Chart | Monthly Toggle + Granularity Tag -->
-    <div class="mt-2 pt-2 hairline-t flex items-center justify-between gap-2">
-      <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+    <div class="mt-2 pt-2 hairline-t flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div class="flex items-center justify-between sm:justify-start gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar">
         {#each windowPills as pill}
           <button
             type="button"
-            class="px-2.5 py-1.5 text-xs font-semibold tracking-tight transition-[color] duration-[120ms] ease-[var(--ease-out)] relative shrink-0 {isWindowActive(pill.id)
+            class="px-2 sm:px-2.5 py-1.5 text-xs font-semibold tracking-tight transition-[color] duration-[120ms] ease-[var(--ease-out)] relative shrink-0 {isWindowActive(pill.id)
               ? 'text-[var(--accent)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => selectWindow(pill.id)}
           >
             {pill.label}
             {#if isWindowActive(pill.id)}
-              <span class="absolute left-2 right-2 bottom-0 h-[2px] rounded-full bg-[var(--accent)]"></span>
+              <span class="absolute left-1.5 right-1.5 sm:left-2 sm:right-2 bottom-0 h-[2px] rounded-full bg-[var(--accent)]"></span>
             {/if}
           </button>
         {/each}
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="flex items-center justify-end gap-2 shrink-0">
         {#if cashflowView === 'chart' && series.granularity.toLowerCase() !== 'monthly'}
           <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline">{series.granularity}</span>
         {/if}
@@ -1022,8 +1029,8 @@
 
     <!-- Recent Activity (Segregated: All | Income | Spend) -->
     <div class="lg:col-span-7 space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2.5">
           <h2 class="text-sm font-semibold tracking-tight">Recent Activity</h2>
           <div class="flex rounded-full surface-subtle p-0.5 text-[11px] font-medium">
             {#each ['all', 'income', 'spend'] as mode}
@@ -1042,7 +1049,7 @@
 
         <button
           type="button"
-          class="text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
+          class="text-xs text-[var(--text-muted)] hover:text-[var(--text)] shrink-0"
           onclick={() => (vaultStore.activeModule = 'expenses')}
         >
           View all

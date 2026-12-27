@@ -6,6 +6,7 @@
     HelpCircle,
     Landmark,
     Lock,
+    Menu,
     Moon,
     Plus,
     Receipt,
@@ -17,20 +18,28 @@
     Sun,
     TrendingUp,
   } from 'lucide-svelte';
-  import { onMount } from 'svelte';
+  import { onMount, type Component } from 'svelte';
   import { MODULE_REGISTRY, type HisaablyModuleMeta } from '../lib/modules/registry';
   import { vaultStore } from '../lib/vault/store.svelte';
   import AskDrawer from './AskDrawer.svelte';
+  import MobileMoreSheet from './MobileMoreSheet.svelte';
   import NotificationBell from './NotificationBell.svelte';
   import ShortcutsModal from './ShortcutsModal.svelte';
-  import ExpensesModule from '../modules/ExpensesModule.svelte';
-  import IngestModule from '../modules/IngestModule.svelte';
-  import InvestmentsModule from '../modules/InvestmentsModule.svelte';
-  import NetWorthModule from '../modules/NetWorthModule.svelte';
-  import OverviewModule from '../modules/OverviewModule.svelte';
-  import SettingsModule from '../modules/SettingsModule.svelte';
-  import SubscriptionsModule from '../modules/SubscriptionsModule.svelte';
 
+  type ModuleLoader = () => Promise<{ default: Component }>;
+
+  const MODULE_LOADERS: Record<string, ModuleLoader> = {
+    overview: () => import('../modules/OverviewModule.svelte'),
+    expenses: () => import('../modules/ExpensesModule.svelte'),
+    subscriptions: () => import('../modules/SubscriptionsModule.svelte'),
+    investments: () => import('../modules/InvestmentsModule.svelte'),
+    'net-worth': () => import('../modules/NetWorthModule.svelte'),
+    ingest: () => import('../modules/IngestModule.svelte'),
+    settings: () => import('../modules/SettingsModule.svelte'),
+  };
+
+  const VALID_MODULE_IDS = new Set(Object.keys(MODULE_LOADERS));
+  const MORE_MODULE_IDS = new Set(['ingest', 'subscriptions', 'net-worth', 'settings']);
   const SHORTCUT_MODULES: Record<string, string> = {
     '1': 'overview',
     '2': 'expenses',
@@ -40,15 +49,110 @@
     '6': 'ingest',
   };
 
+  const moduleCache = new Map<string, Component>();
+  const inflightLoads = new Map<string, Promise<Component | null>>();
+
+  let activeMod = $state<{ id: string; comp: Component } | null>(null);
+  let loadError = $state<string | null>(null);
   let copiedRecovery = $state(false);
   let askOpen = $state(false);
   let shortcutsOpen = $state(false);
+  let moreOpen = $state(false);
   let systemDark = $state(false);
+  let hashSyncReady = $state(false);
 
   const isDark = $derived(
     vaultStore.vault.preferences.theme === 'dark' ||
       (vaultStore.vault.preferences.theme === 'system' && systemDark),
   );
+
+  const ActiveComp = $derived(
+    moduleCache.get(vaultStore.activeModule) ??
+      (activeMod?.id === vaultStore.activeModule ? activeMod.comp : null),
+  );
+
+  const isMoreActive = $derived(moreOpen || MORE_MODULE_IDS.has(vaultStore.activeModule));
+
+  function readHashModule(): string | null {
+    if (typeof window === 'undefined') return null;
+    const raw = window.location.hash.replace(/^#\/?/, '').trim();
+    return VALID_MODULE_IDS.has(raw) ? raw : null;
+  }
+
+  function loadModule(id: string): Promise<Component | null> {
+    const cached = moduleCache.get(id);
+    if (cached) return Promise.resolve(cached);
+    const pending = inflightLoads.get(id);
+    if (pending) return pending;
+    const loader = MODULE_LOADERS[id] ?? MODULE_LOADERS.overview;
+    const promise = loader()
+      .then((mod) => {
+        moduleCache.set(id, mod.default);
+        return mod.default;
+      })
+      .catch(() => null)
+      .finally(() => {
+        inflightLoads.delete(id);
+      });
+    inflightLoads.set(id, promise);
+    return promise;
+  }
+
+  function prefetchModule(id: string) {
+    if (!VALID_MODULE_IDS.has(id) || moduleCache.has(id)) return;
+    void loadModule(id);
+  }
+
+  function selectModule(id: string) {
+    if (!VALID_MODULE_IDS.has(id)) return;
+    vaultStore.activeModule = id;
+    loadError = null;
+  }
+
+  function retryActiveModule() {
+    const id = vaultStore.activeModule;
+    loadError = null;
+    void loadModule(id).then((comp) => {
+      if (vaultStore.activeModule !== id) return;
+      if (comp) activeMod = { id, comp };
+      else loadError = 'Unable to load this section. Check your connection and try again.';
+    });
+  }
+
+  // Keep active component in sync with zero flicker on cached tabs
+  $effect(() => {
+    const targetId = VALID_MODULE_IDS.has(vaultStore.activeModule)
+      ? vaultStore.activeModule
+      : 'overview';
+    const cached = moduleCache.get(targetId);
+    if (cached) {
+      loadError = null;
+      if (activeMod?.id !== targetId) {
+        activeMod = { id: targetId, comp: cached };
+      }
+      return;
+    }
+    loadError = null;
+    void loadModule(targetId).then((comp) => {
+      if (vaultStore.activeModule !== targetId) return;
+      if (comp) {
+        activeMod = { id: targetId, comp };
+      } else {
+        loadError = 'Unable to load this section. Check your connection and try again.';
+      }
+    });
+  });
+
+  // Sync active module -> URL hash so iOS refresh & swipe-back preserve the user's tab
+  $effect(() => {
+    if (!hashSyncReady || typeof window === 'undefined') return;
+    const id = VALID_MODULE_IDS.has(vaultStore.activeModule)
+      ? vaultStore.activeModule
+      : 'overview';
+    if (readHashModule() !== id) {
+      window.history.pushState(null, '', `#${id}`);
+    }
+  });
 
   function isEditableTarget(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) return false;
@@ -59,27 +163,70 @@
   }
 
   onMount(() => {
-    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
-    if (mq) {
-      systemDark = mq.matches;
-      const onThemeChange = (ev: MediaQueryListEvent) => {
-        systemDark = ev.matches;
-        if (vaultStore.vault.preferences.theme === 'system') {
-          vaultStore.applyTheme('system');
-        }
-      };
-      mq.addEventListener('change', onThemeChange);
-      const onKey = (e: KeyboardEvent) => handleGlobalKeydown(e);
-      window.addEventListener('keydown', onKey);
-      return () => {
-        mq.removeEventListener('change', onThemeChange);
-        window.removeEventListener('keydown', onKey);
-      };
+    const initialHash = readHashModule();
+    if (initialHash) {
+      vaultStore.activeModule = initialHash;
+    } else if (VALID_MODULE_IDS.has(vaultStore.activeModule)) {
+      window.history.replaceState(null, '', `#${vaultStore.activeModule}`);
     }
+    hashSyncReady = true;
+
+    // Immediately prefetch overview chunk (and initial active tab if different)
+    prefetchModule('overview');
+    if (vaultStore.activeModule !== 'overview') {
+      prefetchModule(vaultStore.activeModule);
+    }
+
+    // Softly prefetch remaining tab chunks during idle time
+    let idleHandle: number | null = null;
+    let timerHandle: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const queueRest = () => {
+      for (const id of VALID_MODULE_IDS) {
+        if (id !== 'overview' && id !== vaultStore.activeModule) {
+          prefetchModule(id);
+        }
+      }
+    };
+    if (win.requestIdleCallback) {
+      idleHandle = win.requestIdleCallback(queueRest, { timeout: 2500 });
+    } else {
+      timerHandle = window.setTimeout(queueRest, 1200);
+    }
+
+    const onHashChange = () => {
+      const target = readHashModule();
+      if (target && target !== vaultStore.activeModule) {
+        vaultStore.activeModule = target;
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
 
     const onKey = (e: KeyboardEvent) => handleGlobalKeydown(e);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const onThemeChange = (ev: MediaQueryListEvent) => {
+      systemDark = ev.matches;
+      if (vaultStore.vault.preferences.theme === 'system') {
+        vaultStore.applyTheme('system');
+      }
+    };
+    if (mq) {
+      systemDark = mq.matches;
+      mq.addEventListener('change', onThemeChange);
+    }
+
+    return () => {
+      if (idleHandle !== null) win.cancelIdleCallback?.(idleHandle);
+      if (timerHandle !== null) window.clearTimeout(timerHandle);
+      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('keydown', onKey);
+      mq?.removeEventListener('change', onThemeChange);
+    };
   });
 
   function handleGlobalKeydown(e: KeyboardEvent) {
@@ -87,12 +234,17 @@
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       shortcutsOpen = false;
+      moreOpen = false;
       askOpen = !askOpen;
       return;
     }
 
     // Esc closes top-level shell overlays cleanly
     if (e.key === 'Escape') {
+      if (moreOpen) {
+        moreOpen = false;
+        return;
+      }
       if (shortcutsOpen) {
         shortcutsOpen = false;
         return;
@@ -123,6 +275,7 @@
     // Don't fire navigation/create shortcuts while Ask, QuickAdd, or any modal dialog is open
     if (
       askOpen ||
+      moreOpen ||
       vaultStore.quickAddOpen ||
       (typeof document !== 'undefined' &&
         Boolean(document.querySelector('[role="dialog"][aria-modal="true"]')))
@@ -140,13 +293,13 @@
     if (lower === 'i') {
       e.preventDefault();
       shortcutsOpen = false;
-      vaultStore.activeModule = 'ingest';
+      selectModule('ingest');
       return;
     }
     if (SHORTCUT_MODULES[e.key]) {
       e.preventDefault();
       shortcutsOpen = false;
-      vaultStore.activeModule = SHORTCUT_MODULES[e.key];
+      selectModule(SHORTCUT_MODULES[e.key]);
     }
   }
 
@@ -161,7 +314,6 @@
   };
 
   const navItems = MODULE_REGISTRY.map((mod) => ({ ...mod, Icon: iconMap[mod.icon] }));
-  const mobileTabs = $derived(navItems.filter((m) => m.mobilePin));
 
   function toggleCurrency() {
     const next = vaultStore.vault.preferences.displayCurrency === 'INR' ? 'USD' : 'INR';
@@ -186,23 +338,32 @@
   function isActive(m: HisaablyModuleMeta) {
     return vaultStore.activeModule === m.id;
   }
+
+  const syncDotClass = $derived(
+    vaultStore.syncState === 'error'
+      ? 'bg-[var(--danger)]'
+      : vaultStore.syncState === 'syncing'
+        ? 'bg-[var(--warning)] animate-pulse'
+        : 'bg-[var(--accent)]',
+  );
+
+  const syncLabel = $derived(
+    vaultStore.syncState === 'syncing'
+      ? 'Encrypting...'
+      : vaultStore.syncState === 'offline'
+        ? 'Offline Cache'
+        : vaultStore.syncState === 'error'
+          ? 'Sync Error'
+          : 'E2EE Synced',
+  );
 </script>
 
 <div class="min-h-dvh flex flex-col md:flex-row">
   <!-- Desktop Hairline Sidebar -->
   <aside class="hidden md:flex md:w-[236px] md:shrink-0 md:flex-col bg-[var(--bg-rail)] hairline-r sticky top-0 h-dvh px-3.5 py-5 justify-between">
     <div class="space-y-6">
-      <div class="flex items-center justify-between px-2">
-        <span class="font-semibold tracking-[-0.025em] text-[19px] text-[var(--text)]">Hisaably</span>
-
-        <button
-          type="button"
-          class="text-[11px] font-semibold px-2 py-0.5 rounded-full surface-subtle hover:border-[var(--border-strong)] transition-[border-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] tabular"
-          title="Toggle INR / USD"
-          onclick={toggleCurrency}
-        >
-          {vaultStore.vault.preferences.displayCurrency === 'INR' ? '₹ INR' : '$ USD'}
-        </button>
+      <div class="flex items-center justify-center pt-1 pb-0.5">
+        <span class="text-[20px] font-semibold tracking-[-0.03em] text-[var(--text)]">Hisaably</span>
       </div>
 
       <button
@@ -224,7 +385,9 @@
             class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] transition-[background-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985] {isActive(mod)
               ? 'bg-[var(--bg-active)] text-[var(--text)] font-semibold'
               : 'text-[var(--text-muted)] font-medium hover:text-[var(--text)] hover:bg-[var(--bg-subtle)]'}"
-            onclick={() => (vaultStore.activeModule = mod.id)}
+            onpointerenter={() => prefetchModule(mod.id)}
+            ontouchstart={() => prefetchModule(mod.id)}
+            onclick={() => selectModule(mod.id)}
           >
             <mod.Icon class="w-4 h-4 {isActive(mod) ? 'text-[var(--accent)]' : ''}" />
             <span>{mod.label}</span>
@@ -243,28 +406,20 @@
         Quick Expense
       </button>
 
-      <div class="flex items-center justify-between px-1.5 pt-1 text-[11px] text-[var(--text-faint)]">
-        <span class="inline-flex items-center gap-1.5">
-          <span
-            class="w-1.5 h-1.5 rounded-full {vaultStore.syncState === 'error'
-              ? 'bg-[var(--danger)]'
-              : vaultStore.syncState === 'syncing'
-                ? 'bg-[var(--warning)] animate-pulse'
-                : 'bg-[var(--accent)]'}"
-          ></span>
-          {vaultStore.syncState === 'syncing'
-            ? 'Encrypting...'
-            : vaultStore.syncState === 'offline'
-              ? 'Offline Cache'
-              : vaultStore.syncState === 'error'
-                ? 'Sync Error'
-                : 'E2EE Synced'}
-        </span>
+      <div class="flex items-center justify-between gap-2 px-1 pt-2 hairline-t">
+        <button
+          type="button"
+          class="text-[11px] font-semibold px-2.5 py-1 rounded-full surface-subtle hover:border-[var(--border-strong)] transition-[border-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] tabular shrink-0"
+          title="Toggle INR / USD"
+          onclick={toggleCurrency}
+        >
+          {vaultStore.vault.preferences.displayCurrency === 'INR' ? '₹ INR' : '$ USD'}
+        </button>
 
-        <div class="flex items-center gap-1">
+        <div class="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
-            class="btn-ghost p-1"
+            class="btn-ghost p-1.5"
             title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             onclick={toggleTheme}
@@ -277,7 +432,7 @@
           </button>
           <button
             type="button"
-            class="btn-ghost p-1"
+            class="btn-ghost p-1.5"
             title="Keyboard shortcuts (?)"
             aria-label="Keyboard shortcuts"
             onclick={() => (shortcutsOpen = !shortcutsOpen)}
@@ -286,7 +441,7 @@
           </button>
           <button
             type="button"
-            class="btn-ghost p-1"
+            class="btn-ghost p-1.5"
             title="Lock Vault"
             aria-label="Lock Vault"
             onclick={() => vaultStore.lockVault()}
@@ -295,55 +450,36 @@
           </button>
         </div>
       </div>
+
+      <div class="flex items-center justify-center gap-1.5 text-[11px] text-[var(--text-faint)]">
+        <span class="w-1.5 h-1.5 rounded-full {syncDotClass}"></span>
+        <span>{syncLabel}</span>
+      </div>
     </div>
   </aside>
 
-  <!-- Mobile iOS Sticky Top Header -->
-  <header class="md:hidden sticky top-0 z-30 backdrop-blur-md bg-[var(--bg)]/85 hairline-b px-4 py-2.5 flex items-center justify-between">
-    <span class="font-semibold text-[16px] tracking-[-0.02em] text-[var(--text)]">Hisaably</span>
+  <!-- Calm Mobile iOS Sticky Top Header -->
+  <header class="md:hidden sticky top-0 z-30 chrome-bar hairline-b safe-top px-4 pb-2 flex items-center justify-between">
+    <div class="inline-flex items-center gap-2">
+      <span class="text-[17px] font-semibold tracking-[-0.025em] text-[var(--text)]">Hisaably</span>
+      <span class="w-1.5 h-1.5 rounded-full {syncDotClass}" title={syncLabel} aria-label={syncLabel}></span>
+    </div>
 
-    <div class="flex items-center gap-1.5">
-      <NotificationBell compact />
+    <div class="flex items-center gap-0.5 -mr-2">
       <button
         type="button"
-        class="btn-ghost p-1.5"
+        class="btn-ghost min-w-[44px] min-h-[44px] inline-flex items-center justify-center"
         onclick={() => (askOpen = true)}
-        aria-label="Ask Hisaably"
+        aria-label="Search vault"
       >
-        <Search class="w-4 h-4" />
+        <Search class="w-[18px] h-[18px]" />
       </button>
-      <button
-        type="button"
-        class="btn-ghost p-1.5"
-        onclick={toggleTheme}
-        aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-      >
-        {#if isDark}
-          <Sun class="w-4 h-4" />
-        {:else}
-          <Moon class="w-4 h-4" />
-        {/if}
-      </button>
-      <button
-        type="button"
-        class="text-[11px] font-semibold px-2.5 py-1 rounded-full surface-subtle transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] tabular"
-        onclick={toggleCurrency}
-      >
-        {vaultStore.vault.preferences.displayCurrency === 'INR' ? '₹ INR' : '$ USD'}
-      </button>
-      <button
-        type="button"
-        class="btn-ghost p-1.5"
-        onclick={() => (vaultStore.activeModule = 'settings')}
-        aria-label="Settings"
-      >
-        <Sliders class="w-4 h-4" />
-      </button>
+      <NotificationBell compact />
     </div>
   </header>
 
   <!-- Main Content Canvas -->
-  <main class="flex-1 min-w-0 px-4 sm:px-8 lg:px-10 py-6 sm:py-8 pb-24 md:pb-12 max-w-5xl w-full mx-auto">
+  <main class="flex-1 min-w-0 px-4 sm:px-8 lg:px-10 py-6 sm:py-8 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-12 max-w-5xl w-full mx-auto">
     <!-- One-Time Recovery Key Reveal Banner -->
     {#if vaultStore.pendingRecoveryKey}
       <div class="mb-6 rounded-2xl p-4 sm:p-5 border border-[var(--accent)]/35 bg-[var(--accent-soft)] space-y-3">
@@ -391,49 +527,124 @@
         <button
           type="button"
           class="font-semibold text-[var(--text)] hover:underline"
-          onclick={() => (vaultStore.activeModule = 'settings')}
+          onclick={() => selectModule('settings')}
         >
           Auto-create / Connect →
         </button>
       </div>
     {/if}
 
-    <!-- Active Module View -->
-    {#if vaultStore.activeModule === 'overview'}
-      <OverviewModule />
-    {:else if vaultStore.activeModule === 'expenses'}
-      <ExpensesModule />
-    {:else if vaultStore.activeModule === 'subscriptions'}
-      <SubscriptionsModule />
-    {:else if vaultStore.activeModule === 'investments'}
-      <InvestmentsModule />
-    {:else if vaultStore.activeModule === 'net-worth'}
-      <NetWorthModule />
-    {:else if vaultStore.activeModule === 'ingest'}
-      <IngestModule />
-    {:else if vaultStore.activeModule === 'settings'}
-      <SettingsModule />
+    <!-- Active Module View (dynamically split & cached for 0ms repeat switches) -->
+    {#if ActiveComp}
+      <ActiveComp />
+    {:else if loadError}
+      <div class="surface-subtle rounded-2xl p-8 text-center space-y-3">
+        <p class="text-sm font-medium text-[var(--text)]">{loadError}</p>
+        <button type="button" class="btn-primary px-4 py-2 text-xs" onclick={retryActiveModule}>
+          Try again
+        </button>
+      </div>
+    {:else}
+      <!-- Quiet Editorial Skeleton Placeholder (rare first-time chunk load) -->
+      <div class="space-y-6 animate-pulse" aria-busy="true" aria-label="Loading view">
+        <div class="h-8 w-40 rounded-lg bg-[var(--bg-subtle)]"></div>
+        <div class="surface rounded-2xl p-6 space-y-4">
+          <div class="h-3.5 w-28 rounded bg-[var(--bg-subtle)]"></div>
+          <div class="h-10 w-52 rounded-lg bg-[var(--bg-subtle)]"></div>
+          <div class="h-36 w-full rounded-xl bg-[var(--bg-subtle)]"></div>
+        </div>
+        <div class="surface rounded-2xl divide-y divide-[var(--border)]">
+          <div class="h-14 px-4 flex items-center justify-between">
+            <div class="h-3.5 w-36 rounded bg-[var(--bg-subtle)]"></div>
+            <div class="h-3.5 w-16 rounded bg-[var(--bg-subtle)]"></div>
+          </div>
+          <div class="h-14 px-4 flex items-center justify-between">
+            <div class="h-3.5 w-44 rounded bg-[var(--bg-subtle)]"></div>
+            <div class="h-3.5 w-20 rounded bg-[var(--bg-subtle)]"></div>
+          </div>
+          <div class="h-14 px-4 flex items-center justify-between">
+            <div class="h-3.5 w-32 rounded bg-[var(--bg-subtle)]"></div>
+            <div class="h-3.5 w-16 rounded bg-[var(--bg-subtle)]"></div>
+          </div>
+        </div>
+      </div>
     {/if}
   </main>
 
   <!-- Mobile iOS Bottom Tab Bar -->
-  <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 backdrop-blur-lg bg-[var(--bg)]/90 hairline-t safe-bottom">
-    <div class="grid grid-cols-5 px-1 pt-1.5 pb-1">
-      {#each mobileTabs as mod (mod.id)}
-        <button
-          type="button"
-          class="flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium transition-[color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.96] {isActive(mod)
-            ? 'text-[var(--accent)]'
-            : 'text-[var(--text-muted)]'}"
-          onclick={() => (vaultStore.activeModule = mod.id)}
-        >
-          <mod.Icon class="w-[19px] h-[19px]" />
-          <span>{mod.shortLabel}</span>
-        </button>
-      {/each}
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 chrome-bar hairline-t safe-bottom" aria-label="Primary">
+    <div class="grid grid-cols-5 items-center min-h-[52px] px-1 pt-1 pb-0.5">
+      <button
+        type="button"
+        class="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-[color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.95] {vaultStore.activeModule === 'overview'
+          ? 'text-[var(--accent)]'
+          : 'text-[var(--text-muted)]'}"
+        onpointerenter={() => prefetchModule('overview')}
+        ontouchstart={() => prefetchModule('overview')}
+        onclick={() => selectModule('overview')}
+      >
+        <Activity class="w-[19px] h-[19px]" />
+        <span>Home</span>
+      </button>
+
+      <button
+        type="button"
+        class="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-[color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.95] {vaultStore.activeModule === 'expenses'
+          ? 'text-[var(--accent)]'
+          : 'text-[var(--text-muted)]'}"
+        onpointerenter={() => prefetchModule('expenses')}
+        ontouchstart={() => prefetchModule('expenses')}
+        onclick={() => selectModule('expenses')}
+      >
+        <Receipt class="w-[19px] h-[19px]" />
+        <span>Spend</span>
+      </button>
+
+      <button
+        type="button"
+        class="w-11 h-11 mx-auto rounded-full bg-[var(--text)] text-[var(--bg)] shadow-[var(--shadow-surface)] flex items-center justify-center transition-[opacity,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.92]"
+        aria-label="Quick expense"
+        onclick={() => (vaultStore.quickAddOpen = true)}
+      >
+        <Plus class="w-5 h-5" />
+      </button>
+
+      <button
+        type="button"
+        class="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-[color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.95] {vaultStore.activeModule === 'investments'
+          ? 'text-[var(--accent)]'
+          : 'text-[var(--text-muted)]'}"
+        onpointerenter={() => prefetchModule('investments')}
+        ontouchstart={() => prefetchModule('investments')}
+        onclick={() => selectModule('investments')}
+      >
+        <TrendingUp class="w-[19px] h-[19px]" />
+        <span>Invest</span>
+      </button>
+
+      <button
+        type="button"
+        class="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-[color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.95] {isMoreActive
+          ? 'text-[var(--accent)]'
+          : 'text-[var(--text-muted)]'}"
+        onclick={() => (moreOpen = true)}
+        aria-haspopup="dialog"
+        aria-expanded={moreOpen}
+      >
+        <Menu class="w-[19px] h-[19px]" />
+        <span>More</span>
+      </button>
     </div>
   </nav>
 </div>
 
+<MobileMoreSheet
+  bind:open={moreOpen}
+  {isDark}
+  onSelectModule={selectModule}
+  onPrefetch={prefetchModule}
+  onToggleCurrency={toggleCurrency}
+  onToggleTheme={toggleTheme}
+/>
 <AskDrawer bind:open={askOpen} />
 <ShortcutsModal bind:open={shortcutsOpen} />

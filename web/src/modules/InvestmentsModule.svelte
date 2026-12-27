@@ -684,17 +684,17 @@
 
       <!-- 6 KPI Tiles -->
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-px bg-[var(--border)]">
-        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+        <div class="bg-[var(--bg-elevated)] p-3.5 sm:p-6 min-w-0">
           <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Net deposits</div>
-          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5">{formatMoney(analysis.summary.netInvested, currency, { decimals: 0 })}</div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular">
+          <div class="text-[18px] sm:text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate">{formatMoney(analysis.summary.netInvested, currency, { decimals: 0 })}</div>
+          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular truncate">
             {formatMoney(analysis.summary.cash, currency)} cash
           </div>
         </div>
 
-        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+        <div class="bg-[var(--bg-elevated)] p-3.5 sm:p-6 min-w-0">
           <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Unrealized gain</div>
-          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 {analysis.summary.unrealized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+          <div class="text-[18px] sm:text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate {analysis.summary.unrealized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedMoney(analysis.summary.unrealized, currency)}
           </div>
           <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular">
@@ -702,20 +702,20 @@
           </div>
         </div>
 
-        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+        <div class="bg-[var(--bg-elevated)] p-3.5 sm:p-6 min-w-0">
           <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Realized gain</div>
-          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 {analysis.summary.realized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+          <div class="text-[18px] sm:text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate {analysis.summary.realized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedMoney(analysis.summary.realized, currency)}
           </div>
           <div class="text-[11px] text-[var(--text-faint)] mt-1">Closed trades</div>
         </div>
 
-        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+        <div class="bg-[var(--bg-elevated)] p-3.5 sm:p-6 min-w-0">
           <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Time-weighted return</div>
-          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 {analysis.summary.twr >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+          <div class="text-[18px] sm:text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate {analysis.summary.twr >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedPct(analysis.summary.twr)}
           </div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular">
+          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular truncate">
             {#if analysis.summary.benchTwr !== null && analysis.benchmarkLabel}
               {analysis.benchmarkLabel} {fmtSignedPct(analysis.summary.benchTwr)}
             {:else}
@@ -724,20 +724,20 @@
           </div>
         </div>
 
-        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+        <div class="bg-[var(--bg-elevated)] p-3.5 sm:p-6 min-w-0">
           <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Annualized return</div>
-          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 {(analysis.summary.xirr ?? 0) >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+          <div class="text-[18px] sm:text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate {(analysis.summary.xirr ?? 0) >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedPct(analysis.summary.xirr)}
           </div>
           <div class="text-[11px] text-[var(--text-faint)] mt-1">XIRR</div>
         </div>
 
-        <div class="bg-[var(--bg-elevated)] p-5 sm:p-6">
+        <div class="bg-[var(--bg-elevated)] p-3.5 sm:p-6 min-w-0">
           <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Dividends</div>
-          <div class="text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5">
+          <div class="text-[18px] sm:text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate">
             {formatMoney(analysis.summary.dividends + analysis.summary.divtax, currency)}
           </div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular">
+          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular truncate">
             {formatMoney(analysis.summary.dividends, currency)} gross · −{formatMoney(Math.abs(analysis.summary.divtax), currency)} tax
           </div>
         </div>
@@ -987,7 +987,7 @@
       <!-- RISK & RETURN + INCOME & COSTS -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <section class="surface rounded-2xl overflow-hidden">
-          <div class="px-5 py-4 hairline-b">
+          <div class="px-3.5 sm:px-5 py-4 hairline-b">
             <h3 class="text-sm font-semibold tracking-tight">Risk &amp; return</h3>
             <p class="text-xs text-[var(--text-muted)] mt-0.5">
               Daily TWR · 0% risk-free Sharpe
@@ -997,72 +997,72 @@
             <table class="w-full text-xs tabular">
               <thead>
                 <tr class="bg-[var(--bg-subtle)]/55 hairline-b text-[11px] text-[var(--text-muted)]">
-                  <th class="text-left font-medium py-2.5 px-5">Metric</th>
-                  <th class="text-right font-medium py-2.5 px-4">Portfolio</th>
+                  <th class="text-left font-medium py-2.5 px-3.5 sm:px-5">Metric</th>
+                  <th class="text-right font-medium py-2.5 px-2.5 sm:px-4">Portfolio</th>
                   {#if analysis.stats.benchmark}
-                    <th class="text-right font-medium py-2.5 px-5">{analysis.benchmarkLabel}</th>
+                    <th class="text-right font-medium py-2.5 px-3.5 sm:px-5">{analysis.benchmarkLabel}</th>
                   {/if}
                 </tr>
               </thead>
               <tbody class="divide-y divide-[var(--border)]">
                 <tr>
-                  <td class="py-2.5 px-5 text-[var(--text-muted)]">Total return</td>
-                  <td class="py-2.5 px-4 text-right font-semibold">{fmtSignedPct(analysis.stats.portfolio.total)}</td>
-                  {#if analysis.stats.benchmark}<td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{fmtSignedPct(analysis.stats.benchmark.total)}</td>{/if}
+                  <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Total return</td>
+                  <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold">{fmtSignedPct(analysis.stats.portfolio.total)}</td>
+                  {#if analysis.stats.benchmark}<td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{fmtSignedPct(analysis.stats.benchmark.total)}</td>{/if}
                 </tr>
                 {#if analysis.stats.portfolio.cagr !== null}
                   <tr>
-                    <td class="py-2.5 px-5 text-[var(--text-muted)]">Annualized (CAGR)</td>
-                    <td class="py-2.5 px-4 text-right font-semibold">{fmtSignedPct(analysis.stats.portfolio.cagr)}</td>
-                    {#if analysis.stats.benchmark}<td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{fmtSignedPct(analysis.stats.benchmark.cagr)}</td>{/if}
+                    <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Annualized (CAGR)</td>
+                    <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold">{fmtSignedPct(analysis.stats.portfolio.cagr)}</td>
+                    {#if analysis.stats.benchmark}<td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{fmtSignedPct(analysis.stats.benchmark.cagr)}</td>{/if}
                   </tr>
                 {/if}
                 <tr>
-                  <td class="py-2.5 px-5 text-[var(--text-muted)]">Volatility (annual)</td>
-                  <td class="py-2.5 px-4 text-right font-semibold">{fmtPct(analysis.stats.portfolio.vol)}</td>
-                  {#if analysis.stats.benchmark}<td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{fmtPct(analysis.stats.benchmark.vol)}</td>{/if}
+                  <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Volatility (annual)</td>
+                  <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold">{fmtPct(analysis.stats.portfolio.vol)}</td>
+                  {#if analysis.stats.benchmark}<td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{fmtPct(analysis.stats.benchmark.vol)}</td>{/if}
                 </tr>
                 <tr>
-                  <td class="py-2.5 px-5 text-[var(--text-muted)]">Sharpe ratio</td>
-                  <td class="py-2.5 px-4 text-right font-semibold">{formatRatio(analysis.stats.portfolio.sharpe)}</td>
-                  {#if analysis.stats.benchmark}<td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{formatRatio(analysis.stats.benchmark.sharpe)}</td>{/if}
+                  <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Sharpe ratio</td>
+                  <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold">{formatRatio(analysis.stats.portfolio.sharpe)}</td>
+                  {#if analysis.stats.benchmark}<td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{formatRatio(analysis.stats.benchmark.sharpe)}</td>{/if}
                 </tr>
                 <tr>
-                  <td class="py-2.5 px-5 text-[var(--text-muted)]">Sortino ratio</td>
-                  <td class="py-2.5 px-4 text-right font-semibold">{formatRatio(analysis.stats.portfolio.sortino)}</td>
-                  {#if analysis.stats.benchmark}<td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{formatRatio(analysis.stats.benchmark.sortino)}</td>{/if}
+                  <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Sortino ratio</td>
+                  <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold">{formatRatio(analysis.stats.portfolio.sortino)}</td>
+                  {#if analysis.stats.benchmark}<td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{formatRatio(analysis.stats.benchmark.sortino)}</td>{/if}
                 </tr>
                 <tr>
-                  <td class="py-2.5 px-5 text-[var(--text-muted)]">Max drawdown</td>
-                  <td class="py-2.5 px-4 text-right font-semibold">{fmtPct(analysis.stats.portfolio.maxdd)}</td>
-                  {#if analysis.stats.benchmark}<td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{fmtPct(analysis.stats.benchmark.maxdd)}</td>{/if}
+                  <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Max drawdown</td>
+                  <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold">{fmtPct(analysis.stats.portfolio.maxdd)}</td>
+                  {#if analysis.stats.benchmark}<td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{fmtPct(analysis.stats.benchmark.maxdd)}</td>{/if}
                 </tr>
                 {#if analysis.stats.benchmark}
                   <tr>
-                    <td class="py-2.5 px-5 text-[var(--text-muted)]">Beta</td>
-                    <td class="py-2.5 px-4 text-right font-semibold">{formatRatio(analysis.stats.portfolio.beta)}</td>
-                    <td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{formatRatio(analysis.stats.benchmark.beta)}</td>
+                    <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Beta</td>
+                    <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold">{formatRatio(analysis.stats.portfolio.beta)}</td>
+                    <td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{formatRatio(analysis.stats.benchmark.beta)}</td>
                   </tr>
                   <tr>
-                    <td class="py-2.5 px-5 text-[var(--text-muted)]">Correlation</td>
-                    <td class="py-2.5 px-4 text-right font-semibold">{formatRatio(analysis.stats.portfolio.correlation)}</td>
-                    <td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{formatRatio(analysis.stats.benchmark.correlation)}</td>
+                    <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Correlation</td>
+                    <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold">{formatRatio(analysis.stats.portfolio.correlation)}</td>
+                    <td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{formatRatio(analysis.stats.benchmark.correlation)}</td>
                   </tr>
                 {/if}
                 <tr>
-                  <td class="py-2.5 px-5 text-[var(--text-muted)]">Best day</td>
-                  <td class="py-2.5 px-4 text-right font-semibold text-[var(--accent)]">{fmtSignedPct(analysis.stats.portfolio.best)}</td>
-                  {#if analysis.stats.benchmark}<td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{fmtSignedPct(analysis.stats.benchmark.best)}</td>{/if}
+                  <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Best day</td>
+                  <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold text-[var(--accent)]">{fmtSignedPct(analysis.stats.portfolio.best)}</td>
+                  {#if analysis.stats.benchmark}<td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{fmtSignedPct(analysis.stats.benchmark.best)}</td>{/if}
                 </tr>
                 <tr>
-                  <td class="py-2.5 px-5 text-[var(--text-muted)]">Worst day</td>
-                  <td class="py-2.5 px-4 text-right font-semibold text-[var(--danger)]">{fmtSignedPct(analysis.stats.portfolio.worst)}</td>
-                  {#if analysis.stats.benchmark}<td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{fmtSignedPct(analysis.stats.benchmark.worst)}</td>{/if}
+                  <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Worst day</td>
+                  <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold text-[var(--danger)]">{fmtSignedPct(analysis.stats.portfolio.worst)}</td>
+                  {#if analysis.stats.benchmark}<td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{fmtSignedPct(analysis.stats.benchmark.worst)}</td>{/if}
                 </tr>
                 <tr>
-                  <td class="py-2.5 px-5 text-[var(--text-muted)]">Up days</td>
-                  <td class="py-2.5 px-4 text-right font-semibold">{fmtPct(analysis.stats.portfolio.winrate, 0)}</td>
-                  {#if analysis.stats.benchmark}<td class="py-2.5 px-5 text-right text-[var(--text-muted)]">{fmtPct(analysis.stats.benchmark.winrate, 0)}</td>{/if}
+                  <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Up days</td>
+                  <td class="py-2.5 px-2.5 sm:px-4 text-right font-semibold">{fmtPct(analysis.stats.portfolio.winrate, 0)}</td>
+                  {#if analysis.stats.benchmark}<td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--text-muted)]">{fmtPct(analysis.stats.benchmark.winrate, 0)}</td>{/if}
                 </tr>
               </tbody>
             </table>
@@ -1074,66 +1074,66 @@
         </section>
 
         <section class="surface rounded-2xl overflow-hidden">
-          <div class="px-5 py-4 hairline-b">
+          <div class="px-3.5 sm:px-5 py-4 hairline-b">
             <h3 class="text-sm font-semibold tracking-tight">Income &amp; costs</h3>
           </div>
           <table class="w-full text-xs tabular">
             <thead>
               <tr class="bg-[var(--bg-subtle)]/55 hairline-b text-[11px] text-[var(--text-muted)]">
-                <th class="text-left font-medium py-2.5 px-5">Item</th>
-                <th class="text-right font-medium py-2.5 px-5">Amount</th>
+                <th class="text-left font-medium py-2.5 px-3.5 sm:px-5">Item</th>
+                <th class="text-right font-medium py-2.5 px-3.5 sm:px-5">Amount</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-[var(--border)]">
               <tr>
-                <td class="py-2.5 px-5 text-[var(--text-muted)]">
+                <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">
                   Deposits (net){analysis.impliedDeposits ? ' · implied' : ''}
                 </td>
-                <td class="py-2.5 px-5 text-right">{formatMoney(analysis.summary.netInvested, currency)}</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-right">{formatMoney(analysis.summary.netInvested, currency)}</td>
               </tr>
               {#if analysis.summary.cashback > 0.005}
                 <tr>
-                  <td class="py-2.5 px-5 text-[var(--text-muted)]">of which credit card cash back</td>
-                  <td class="py-2.5 px-5 text-right">{formatMoney(analysis.summary.cashback, currency)}</td>
+                  <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">of which credit card cash back</td>
+                  <td class="py-2.5 px-3.5 sm:px-5 text-right">{formatMoney(analysis.summary.cashback, currency)}</td>
                 </tr>
               {/if}
               <tr>
-                <td class="py-2.5 px-5 text-[var(--text-muted)]">Dividends received</td>
-                <td class="py-2.5 px-5 text-right text-[var(--accent)]">{fmtSignedMoney(analysis.summary.dividends, currency)}</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Dividends received</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-right text-[var(--accent)]">{fmtSignedMoney(analysis.summary.dividends, currency)}</td>
               </tr>
               <tr>
-                <td class="py-2.5 px-5 text-[var(--text-muted)]">Dividend tax withheld</td>
-                <td class="py-2.5 px-5 text-right">{fmtSignedMoney(analysis.summary.divtax, currency)}</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Dividend tax withheld</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-right">{fmtSignedMoney(analysis.summary.divtax, currency)}</td>
               </tr>
               {#if Math.abs(analysis.summary.interest) > 0.005}
                 <tr>
-                  <td class="py-2.5 px-5 text-[var(--text-muted)]">Interest</td>
-                  <td class="py-2.5 px-5 text-right">{fmtSignedMoney(analysis.summary.interest, currency)}</td>
+                  <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Interest</td>
+                  <td class="py-2.5 px-3.5 sm:px-5 text-right">{fmtSignedMoney(analysis.summary.interest, currency)}</td>
                 </tr>
               {/if}
               <tr>
-                <td class="py-2.5 px-5 text-[var(--text-muted)]">Fees &amp; subscriptions</td>
-                <td class="py-2.5 px-5 text-right">{fmtSignedMoney(analysis.summary.fees, currency)}</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Fees &amp; subscriptions</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-right">{fmtSignedMoney(analysis.summary.fees, currency)}</td>
               </tr>
               <tr>
-                <td class="py-2.5 px-5 text-[var(--text-muted)]">Realized gains</td>
-                <td class="py-2.5 px-5 text-right {analysis.summary.realized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+                <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Realized gains</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-right {analysis.summary.realized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
                   {fmtSignedMoney(analysis.summary.realized, currency)}
                 </td>
               </tr>
               <tr>
-                <td class="py-2.5 px-5 text-[var(--text-muted)]">Unrealized gains</td>
-                <td class="py-2.5 px-5 text-right {analysis.summary.unrealized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+                <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Unrealized gains</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-right {analysis.summary.unrealized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
                   {fmtSignedMoney(analysis.summary.unrealized, currency)}
                 </td>
               </tr>
               <tr>
-                <td class="py-2.5 px-5 text-[var(--text-muted)]">Cash balance</td>
-                <td class="py-2.5 px-5 text-right">{formatMoney(analysis.summary.cash, currency)}</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-[var(--text-muted)]">Cash balance</td>
+                <td class="py-2.5 px-3.5 sm:px-5 text-right">{formatMoney(analysis.summary.cash, currency)}</td>
               </tr>
               <tr class="bg-[var(--bg-subtle)]/40">
-                <td class="py-3 px-5 font-semibold">Total value</td>
-                <td class="py-3 px-5 text-right font-semibold">{formatMoney(analysis.summary.value, currency)}</td>
+                <td class="py-3 px-3.5 sm:px-5 font-semibold">Total value</td>
+                <td class="py-3 px-3.5 sm:px-5 text-right font-semibold">{formatMoney(analysis.summary.value, currency)}</td>
               </tr>
             </tbody>
           </table>
@@ -1236,30 +1236,40 @@
 
       <div class="divide-y divide-[var(--border)]">
         {#each filteredActivityLog.slice(0, actLimit) as act (act.id)}
-          <div class="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-[var(--bg-subtle)]/45 transition-colors duration-120">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <span class="tabular text-[var(--text-muted)] w-[82px] shrink-0">{act.date}</span>
-              <span class="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
-                {act.transCode}
-              </span>
-              <span class="font-semibold w-[56px] shrink-0">{act.ticker || '—'}</span>
-              <span class="text-[var(--text-muted)] truncate">{act.name}</span>
-            </div>
-            <div class="flex items-center gap-3 shrink-0 tabular">
-              {#if act.quantity > 0}
-                <span class="text-[var(--text-faint)] hidden sm:inline">
-                  {act.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 })}
-                  {#if act.price}
-                    @ {formatMoney(act.price, act.currency)}
-                  {/if}
+          <div class="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 text-xs hover:bg-[var(--bg-subtle)]/45 transition-colors duration-120">
+            <div class="flex items-center justify-between gap-2 sm:flex-1 sm:min-w-0">
+              <div class="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                <span class="hidden sm:inline tabular text-[var(--text-muted)] w-[82px] shrink-0">{act.date}</span>
+                <span class="font-semibold sm:w-[56px] shrink-0">{act.ticker || '—'}</span>
+                <span class="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                  {act.transCode}
                 </span>
-              {/if}
-              <span class="font-semibold w-24 text-right {act.amount >= 0 ? 'text-[var(--accent)]' : ''}">
+                <span class="text-[var(--text-muted)] truncate">{act.name}</span>
+              </div>
+              <span class="sm:hidden font-semibold tabular shrink-0 {act.amount >= 0 ? 'text-[var(--accent)]' : ''}">
+                {fmtSignedMoney(act.amount, act.currency)}
+              </span>
+            </div>
+
+            <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0 tabular">
+              <div class="flex items-center gap-1.5 text-[11px] sm:text-xs text-[var(--text-faint)] sm:text-[var(--text-muted)] min-w-0 truncate">
+                <span class="sm:hidden">{act.date}</span>
+                {#if act.quantity > 0}
+                  <span class="sm:hidden">·</span>
+                  <span>
+                    {act.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 })}
+                    {#if act.price}
+                      @ {formatMoney(act.price, act.currency)}
+                    {/if}
+                  </span>
+                {/if}
+              </div>
+              <span class="hidden sm:inline font-semibold w-24 text-right {act.amount >= 0 ? 'text-[var(--accent)]' : ''}">
                 {fmtSignedMoney(act.amount, act.currency)}
               </span>
               <button
                 type="button"
-                class="btn-ghost p-1 hover:text-[var(--danger)]"
+                class="btn-ghost p-1.5 sm:p-1 hover:text-[var(--danger)] shrink-0"
                 aria-label="Delete activity row"
                 onclick={() => vaultStore.deleteInvestmentActivity(act.id)}
               >
