@@ -1,8 +1,12 @@
 <script lang="ts">
   import {
+    AlertTriangle,
     ArrowRightLeft,
+    ArrowUpDown,
+    Calendar,
     Download,
     FolderTree,
+    ListChecks,
     Plus,
     Search,
     Sparkles,
@@ -15,6 +19,7 @@
   import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
   import MerchantRulesDrawer from '../components/MerchantRulesDrawer.svelte';
   import TransactionDrawer from '../components/TransactionDrawer.svelte';
+  import TriageDrawer from '../components/TriageDrawer.svelte';
   import type { Transaction } from '../lib/types';
   import {
     convertCurrency,
@@ -28,6 +33,12 @@
     resolveRootBucketId,
     toISODate,
   } from '../lib/vault/analytics';
+  import {
+    findPotentialDuplicates,
+    formatMonthLabel,
+    getAvailableMonths,
+    type DuplicateGroup,
+  } from '../lib/vault/audit';
   import { exportTransactionsToCsv } from '../lib/vault/ledger';
   import { vaultStore } from '../lib/vault/store.svelte';
 
@@ -37,8 +48,13 @@
   let query = $state(vaultStore.expenseSearchQuery);
   let selectedBucket = $state<string>(vaultStore.expenseFilterBucket);
   let scope = $state<'window' | 'all'>('window');
+  let directionFilter = $state<'all' | 'debit' | 'credit'>('all');
+  let sortBy = $state<'newest' | 'highest' | 'lowest'>('newest');
   let managerOpen = $state(false);
   let rulesOpen = $state(false);
+  let triageOpen = $state(false);
+  let duplicatesOpen = $state(false);
+  let dismissedDupIds = $state<string[]>([]);
 
   // Slide-over transaction detail & split inspector
   let drawerOpen = $state(false);
@@ -82,6 +98,27 @@
     return accountMap.get(sel)?.name ?? null;
   });
 
+  const availableMonths = $derived.by(() => {
+    const list = getAvailableMonths(vaultStore.vault.transactions);
+    const activeMonth = vaultStore.expenseMonthFilter;
+    if (activeMonth !== 'all' && !list.some((m) => m.key === activeMonth)) {
+      return [{ key: activeMonth, label: formatMonthLabel(activeMonth) }, ...list];
+    }
+    return list;
+  });
+
+  const periodPickerValue = $derived(
+    vaultStore.expenseMonthFilter !== 'all' ? vaultStore.expenseMonthFilter : scope,
+  );
+
+  const periodLabel = $derived(
+    vaultStore.expenseMonthFilter !== 'all'
+      ? formatMonthLabel(vaultStore.expenseMonthFilter)
+      : scope === 'window'
+        ? range.label
+        : 'All time',
+  );
+
   // Subcategories under the currently selected parent category (if any)
   const activeParentId = $derived(
     selectedBucket === 'all' ? null : resolveRootBucketId(selectedBucket, bucketMap),
@@ -90,18 +127,25 @@
     activeParentId ? vaultStore.vault.buckets.filter((b) => b.parentId === activeParentId) : [],
   );
 
-  const filteredRows = $derived.by(() => {
+  const periodTxs = $derived.by(() => {
     const byAcc = filterTransactionsByAccount(
       vaultStore.vault.transactions,
       vaultStore.selectedAccountId,
       vaultStore.vault.accounts,
     );
-    const base = scope === 'window' ? filterTransactionsInRange(byAcc, range) : byAcc;
+    if (vaultStore.expenseMonthFilter !== 'all') {
+      return byAcc.filter((t) => t.date.startsWith(vaultStore.expenseMonthFilter));
+    }
+    return scope === 'window' ? filterTransactionsInRange(byAcc, range) : byAcc;
+  });
 
+  const filteredRows = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    const out: { tx: Transaction; isSecondary: boolean }[] = [];
+    const out: { tx: Transaction; isSecondary: boolean; displayAmount: number }[] = [];
 
-    for (const tx of base) {
+    for (const tx of periodTxs) {
+      if (directionFilter !== 'all' && tx.direction !== directionFilter) continue;
+
       const match = matchTransactionBucket(tx, selectedBucket, bucketMap);
       if (!match.matched) continue;
 
@@ -122,16 +166,49 @@
         if (!hit) continue;
       }
 
-      out.push({ tx, isSecondary: match.isSecondary });
+      const displayAmount = convertCurrency(tx.amount, tx.currency, currency, prefs.usdToInrRate);
+      out.push({ tx, isSecondary: match.isSecondary, displayAmount });
     }
+
+    if (sortBy === 'highest') {
+      out.sort((a, b) => b.displayAmount - a.displayAmount || b.tx.date.localeCompare(a.tx.date));
+    } else if (sortBy === 'lowest') {
+      out.sort((a, b) => a.displayAmount - b.displayAmount || b.tx.date.localeCompare(a.tx.date));
+    } else {
+      out.sort(
+        (a, b) =>
+          b.tx.date.localeCompare(a.tx.date) || b.tx.createdAt.localeCompare(a.tx.createdAt),
+      );
+    }
+
     return out;
   });
 
-  const filteredDebitTotal = $derived(
+  const uncategorizedIds = $derived(
+    filteredRows.filter((r) => r.tx.bucketId === 'other').map((r) => r.tx.id),
+  );
+
+  const duplicateGroups = $derived.by(() => {
+    const dismissedSet = new Set(dismissedDupIds);
+    return findPotentialDuplicates(periodTxs).filter((g) => !dismissedSet.has(g.id));
+  });
+
+  $effect(() => {
+    if (duplicateGroups.length === 0 && duplicatesOpen) {
+      duplicatesOpen = false;
+    }
+  });
+
+  const filteredHeroTotal = $derived(
     filteredRows.reduce((sum, r) => {
+      if (directionFilter === 'credit') {
+        if (r.tx.direction !== 'credit') return sum;
+        if (selectedBucket !== 'transfers' && isTransferBucket(r.tx.bucketId, bucketMap)) return sum;
+        return sum + r.displayAmount;
+      }
       if (r.tx.direction !== 'debit') return sum;
       if (selectedBucket !== 'transfers' && isTransferBucket(r.tx.bucketId, bucketMap)) return sum;
-      return sum + convertCurrency(r.tx.amount, r.tx.currency, currency, prefs.usdToInrRate);
+      return sum + r.displayAmount;
     }, 0),
   );
 
@@ -140,6 +217,36 @@
   const activeTx = $derived(
     activeTxId ? vaultStore.vault.transactions.find((t) => t.id === activeTxId) ?? null : null,
   );
+
+  function handlePeriodChange(value: string) {
+    if (value === 'window') {
+      scope = 'window';
+      vaultStore.expenseMonthFilter = 'all';
+    } else if (value === 'all') {
+      scope = 'all';
+      vaultStore.expenseMonthFilter = 'all';
+    } else {
+      vaultStore.expenseMonthFilter = value;
+    }
+    selectedIds = [];
+  }
+
+  function keepOneFromDuplicateGroup(group: DuplicateGroup) {
+    if (group.transactions.length < 2) return;
+    // Prefer keeping a categorized row over an uncategorized 'other' row, else keep the first
+    const preferred =
+      group.transactions.find((t) => t.bucketId !== 'other') ?? group.transactions[0];
+    const removeIds = group.transactions.filter((t) => t.id !== preferred.id).map((t) => t.id);
+    if (removeIds.length > 0) {
+      vaultStore.bulkDeleteTransactions(removeIds);
+    }
+  }
+
+  function dismissDuplicateGroup(groupId: string) {
+    if (!dismissedDupIds.includes(groupId)) {
+      dismissedDupIds = [...dismissedDupIds, groupId];
+    }
+  }
 
   function openInspector(tx: Transaction) {
     drawerTxId = tx.id;
@@ -253,13 +360,17 @@
         {#if scopeLabel}
           <span class="text-[var(--text)] font-semibold">{scopeLabel}</span> ·
         {/if}
-        {scope === 'window' ? range.label : 'All time'} · {filteredRows.length} {filteredRows.length === 1 ? 'entry' : 'entries'}
+        {periodLabel} · {filteredRows.length} {filteredRows.length === 1 ? 'entry' : 'entries'}
         {#if secondaryCount > 0}
           <span class="text-[var(--accent)]">· includes {secondaryCount} cross-tagged</span>
         {/if}
       </div>
-      <h1 class="text-3xl font-semibold tracking-tight hero-num mt-1">
-        {formatMoney(filteredDebitTotal, currency)}
+      <h1
+        class="text-3xl font-semibold tracking-tight hero-num mt-1 {directionFilter === 'credit'
+          ? 'text-[var(--accent)]'
+          : ''}"
+      >
+        {directionFilter === 'credit' ? '+' : ''}{formatMoney(filteredHeroTotal, currency)}
       </h1>
     </div>
 
@@ -299,23 +410,6 @@
         <Download class="w-3.5 h-3.5" />
       </button>
 
-      <div class="flex rounded-full surface-subtle p-0.5 text-xs font-medium">
-        <button
-          type="button"
-          class="px-3 py-1.5 rounded-full {scope === 'window' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
-          onclick={() => (scope = 'window')}
-        >
-          {range.label.split(' ')[0]}
-        </button>
-        <button
-          type="button"
-          class="px-3 py-1.5 rounded-full {scope === 'all' ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
-          onclick={() => (scope = 'all')}
-        >
-          All
-        </button>
-      </div>
-
       <button
         type="button"
         class="btn-primary px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
@@ -327,7 +421,7 @@
     </div>
   </div>
 
-  <!-- Search + Hierarchical Category / Subcategory Pills -->
+  <!-- Search + Compact Pro Ledger Control Bar + Category Pills -->
   <div class="space-y-2.5">
     <div class="relative">
       <Search class="w-4 h-4 text-[var(--text-faint)] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -337,6 +431,110 @@
         placeholder="Search merchant, category, subcategory, UPI app, or bank..."
         bind:value={query}
       />
+    </div>
+
+    <!-- Single-Line Pro Ledger Filter & Hygiene Strip -->
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Month Picker -->
+        <label class="inline-flex items-center gap-1.5 surface-subtle rounded-full px-2.5 py-1 text-xs">
+          <Calendar class="w-3.5 h-3.5 text-[var(--text-faint)] shrink-0" />
+          <select
+            class="bg-transparent text-xs font-medium text-[var(--text)] focus:outline-none cursor-pointer pr-1"
+            aria-label="Filter by period or month"
+            value={periodPickerValue}
+            onchange={(e) => handlePeriodChange(e.currentTarget.value)}
+          >
+            <option value="window">Active Window ({range.label.split(' ')[0]})</option>
+            <option value="all">All Time</option>
+            {#if availableMonths.length > 0}
+              <optgroup label="By Month">
+                {#each availableMonths as m (m.key)}
+                  <option value={m.key}>{m.label}</option>
+                {/each}
+              </optgroup>
+            {/if}
+          </select>
+        </label>
+
+        <!-- Direction Pill (All | Out | In) -->
+        <div class="flex rounded-full surface-subtle p-0.5 text-xs font-medium">
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded-full transition-colors {directionFilter === 'all'
+              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            onclick={() => (directionFilter = 'all')}
+          >
+            All
+          </button>
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded-full transition-colors {directionFilter === 'debit'
+              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            onclick={() => (directionFilter = 'debit')}
+          >
+            Out
+          </button>
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded-full transition-colors {directionFilter === 'credit'
+              ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            onclick={() => (directionFilter = 'credit')}
+          >
+            In
+          </button>
+        </div>
+
+        <!-- Sort Selector -->
+        <label class="inline-flex items-center gap-1.5 surface-subtle rounded-full px-2.5 py-1 text-xs">
+          <ArrowUpDown class="w-3 h-3 text-[var(--text-faint)] shrink-0" />
+          <select
+            class="bg-transparent text-xs font-medium text-[var(--text)] focus:outline-none cursor-pointer pr-1"
+            aria-label="Sort transactions"
+            bind:value={sortBy}
+          >
+            <option value="newest">Newest</option>
+            <option value="highest">Highest</option>
+            <option value="lowest">Lowest</option>
+          </select>
+        </label>
+      </div>
+
+      <!-- Subtle Inline Hygiene Triggers -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        {#if uncategorizedIds.length > 0}
+          <button
+            type="button"
+            class="surface-subtle hover:border-[var(--text)] rounded-full px-3 py-1 text-xs font-medium inline-flex items-center gap-1.5 transition-colors"
+            onclick={() => (triageOpen = true)}
+          >
+            <ListChecks class="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>Triage Other</span>
+            <span class="text-[10px] font-semibold tabular px-1.5 py-0.2 rounded-full bg-[var(--bg)] text-[var(--text)]">
+              {uncategorizedIds.length}
+            </span>
+          </button>
+        {/if}
+
+        {#if duplicateGroups.length > 0}
+          <button
+            type="button"
+            class="rounded-full px-3 py-1 text-xs font-medium inline-flex items-center gap-1.5 transition-colors border {duplicatesOpen
+              ? 'bg-[var(--danger-soft)] border-[var(--danger)]/40 text-[var(--danger)]'
+              : 'surface-subtle hover:border-[var(--danger)]/50 text-[var(--text)]'}"
+            onclick={() => (duplicatesOpen = !duplicatesOpen)}
+          >
+            <AlertTriangle class="w-3.5 h-3.5 text-[var(--danger)]" />
+            <span>Review Duplicates</span>
+            <span class="text-[10px] font-semibold tabular px-1.5 py-0.2 rounded-full bg-[var(--danger-soft)] text-[var(--danger)]">
+              {duplicateGroups.length}
+            </span>
+          </button>
+        {/if}
+      </div>
     </div>
 
     <!-- Top-Level Categories -->
@@ -398,6 +596,87 @@
       </div>
     {/if}
   </div>
+
+  <!-- Inline Potential Duplicates Review Panel -->
+  {#if duplicatesOpen && duplicateGroups.length > 0}
+    <div class="surface rounded-2xl overflow-hidden">
+      <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
+        <div>
+          <div class="text-xs font-semibold tracking-tight flex items-center gap-1.5">
+            <AlertTriangle class="w-3.5 h-3.5 text-[var(--danger)]" />
+            <span>Potential Duplicates ({duplicateGroups.length})</span>
+          </div>
+          <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
+            Matching merchant, amount, and date within 1 day · intentional multi-charges and splits are already excluded.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="btn-ghost p-1"
+          onclick={() => (duplicatesOpen = false)}
+          aria-label="Close duplicate review"
+        >
+          <X class="w-4 h-4" />
+        </button>
+      </div>
+
+      <div class="divide-y divide-[var(--border)]">
+        {#each duplicateGroups as group (group.id)}
+          <div class="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="min-w-0 space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm font-semibold truncate">{group.merchant}</span>
+                <span class="text-xs font-semibold tabular {group.direction === 'credit' ? 'text-[var(--accent)]' : ''}">
+                  {group.direction === 'credit' ? '+' : '-'}{formatMoney(group.amount, group.currency)}
+                </span>
+                <span class="text-[10px] font-medium px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)] tabular">
+                  {group.transactions.length} matching
+                </span>
+              </div>
+
+              <div class="space-y-1">
+                {#each group.transactions as tx (tx.id)}
+                  <div class="text-[11px] text-[var(--text-muted)] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular">
+                    <span>{tx.date}</span>
+                    <span>·</span>
+                    <span>{tx.source}</span>
+                    <span>·</span>
+                    <span class="inline-flex items-center gap-1">
+                      <span
+                        class="w-1.5 h-1.5 rounded-full"
+                        style={`background:${bucketColor(tx.bucketId)}`}
+                      ></span>
+                      {getBucketDisplayPath(tx.bucketId, bucketMap)}
+                    </span>
+                    {#if tx.note}
+                      <span class="text-[var(--text-faint)] truncate max-w-[160px]">· {tx.note}</span>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                class="btn-primary px-3 py-1.5 text-xs"
+                onclick={() => keepOneFromDuplicateGroup(group)}
+              >
+                Keep 1
+              </button>
+              <button
+                type="button"
+                class="btn-ghost surface px-3 py-1.5 text-xs font-medium"
+                onclick={() => dismissDuplicateGroup(group.id)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        {/each}
+      </div>
+    </div>
+  {/if}
 
   <!-- Ledger List -->
   {#if filteredRows.length === 0}
@@ -609,6 +888,7 @@
   onToggleExtra={handleToggleExtra}
 />
 
+<TriageDrawer bind:open={triageOpen} transactionIds={uncategorizedIds} />
 <TransactionDrawer bind:open={drawerOpen} transactionId={drawerTxId} />
 <MerchantRulesDrawer bind:open={rulesOpen} />
 <CategoryManagerDrawer bind:open={managerOpen} />
