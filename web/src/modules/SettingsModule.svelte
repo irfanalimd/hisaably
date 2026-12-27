@@ -250,14 +250,14 @@
   <div>
     <h1 class="text-3xl font-semibold tracking-tight">Settings</h1>
     <p class="text-xs text-[var(--text-muted)] mt-1">
-      Preferences and optional OpenAI API keys are encrypted inside your personal E2EE vault.
+      Encrypted in your personal vault.
     </p>
   </div>
 
   <!-- Personal Finance Preferences -->
   <form onsubmit={savePreferences} class="surface rounded-2xl p-5 space-y-5">
     <div class="flex items-center justify-between">
-      <h2 class="text-sm font-semibold">Currencies, Windows & Appearance</h2>
+      <h2 class="text-sm font-semibold">Preferences</h2>
       {#if savedPrefsNotice}
         <span class="text-xs text-[var(--accent)] font-medium">{savedPrefsNotice}</span>
       {/if}
@@ -330,9 +330,9 @@
 
     <div class="pt-4 hairline-t space-y-3">
       <div>
-        <h3 class="text-xs font-semibold">Optional OpenAI Fallback (Encrypted in Your Vault)</h3>
+        <h3 class="text-xs font-semibold">OpenAI Fallback</h3>
         <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-          Not required—local PDF.js & Tesseract.js handle standard statements and screenshots offline. Add an OpenAI key only if you want one-click AI parsing for unusual PDFs or messy receipts.
+          Optional key for messy PDFs or receipts. Local parsing works offline.
         </p>
       </div>
 
@@ -340,7 +340,7 @@
         <input
           type="password"
           class="input-clean sm:col-span-2 font-mono text-xs"
-          placeholder="sk-... (optional, stays encrypted in your vault)"
+          placeholder="sk-... (optional)"
           bind:value={openaiKey}
         />
         <input
@@ -365,7 +365,7 @@
         Merchant Auto-Rules
       </div>
       <p class="text-xs text-[var(--text-muted)] mt-0.5 tabular">
-        {vaultStore.vault.merchantRules.length} custom {vaultStore.vault.merchantRules.length === 1 ? 'rule' : 'rules'} · automatically categorizes matching merchants on import or across your ledger.
+        {vaultStore.vault.merchantRules.length} {vaultStore.vault.merchantRules.length === 1 ? 'rule' : 'rules'} · auto-categorizes imports.
       </p>
     </div>
     <button
@@ -386,7 +386,7 @@
           Vault Session ({vaultStore.user?.email})
         </div>
         <p class="text-xs text-[var(--text-muted)] mt-0.5">
-          AES-256-GCM key lives strictly in browser memory. Lock clears it immediately.
+          Keys stay in memory only; Lock clears them.
         </p>
       </div>
       <div class="flex items-center gap-2">
@@ -488,10 +488,10 @@
       <div>
         <div class="text-sm font-semibold flex items-center gap-2">
           <CloudDownload class="w-4 h-4 text-[var(--accent)]" />
-          Encrypted Cloud Backups & Recovery
+          Encrypted Backups
         </div>
         <p class="text-xs text-[var(--text-muted)] mt-0.5">
-          Your entire transaction history is backed up nightly as zero-knowledge AES-256-GCM ciphertext. Only you can decrypt and restore it with your password or One-Time Recovery Key.
+          Nightly zero-knowledge backups, restorable with your password or recovery key.
         </p>
       </div>
       <button
@@ -506,13 +506,10 @@
 
     {#if userBackups.length > 0}
       <div class="space-y-2">
-        <div class="text-[11px] text-[var(--text-muted)]">
-          Optional: paste your One-Time Recovery Key only if restoring a snapshot encrypted before a key rotation.
-        </div>
         <input
           type="text"
           class="input-clean w-full font-mono text-xs"
-          placeholder="Optional One-Time Recovery Key (HSBR-XXXX-...)"
+          placeholder="Recovery key (optional, only if rotated)"
           bind:value={restoreRecoveryKey}
         />
         <div class="divide-y divide-[var(--border)] surface-subtle rounded-xl">
@@ -541,8 +538,8 @@
     {:else}
       <div class="text-xs text-[var(--text-faint)] surface-subtle rounded-xl px-3.5 py-2.5">
         {vaultStore.gitSync.configured
-          ? 'No encrypted snapshots found yet — your next edit or nightly backup (03:00 UTC) will create one automatically.'
-          : 'Private GitHub backup repository is not connected yet on this server.'}
+          ? 'No snapshots yet — created on your next edit or nightly at 03:00 UTC.'
+          : 'Backup repository not connected.'}
       </div>
     {/if}
 
@@ -568,10 +565,10 @@
           <div>
             <div class="text-sm font-semibold flex items-center gap-2">
               <GitBranch class="w-4 h-4" />
-              Private Encrypted Data Repository
+              Backup Repository
             </div>
             <p class="text-xs text-[var(--text-muted)] mt-0.5">
-              Automatically pushes every user's encrypted vault file (<code class="font-mono">vaults/&lt;userId&gt;.enc.json</code>) to a private GitHub repo. If the repo doesn't exist yet on a new VPS, Hisably creates it automatically.
+              Syncs encrypted vaults to a private GitHub repo (auto-created if missing).
             </p>
           </div>
           <span
@@ -609,7 +606,7 @@
                 class="btn-primary px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
                 onclick={runNightlyBackupNow}
               >
-                Run Nightly Backup Now
+                Run Backup Now
               </button>
             </div>
           </div>
@@ -646,9 +643,9 @@
       <!-- Invite-Only Codes -->
       <div class="surface rounded-2xl p-5 space-y-4">
         <div>
-          <div class="text-sm font-semibold">Invite-Only Access Codes</div>
+          <div class="text-sm font-semibold">Invite Codes</div>
           <p class="text-xs text-[var(--text-muted)] mt-0.5">
-            Open signup is disabled. Generate single-use or multi-use codes for people you invite.
+            Generate invite codes for new accounts.
           </p>
         </div>
 
@@ -719,7 +716,7 @@
             <Users class="w-4 h-4" />
             Vault Accounts ({adminUsers.length})
           </div>
-          <span class="text-[11px] text-[var(--text-faint)]">Encrypted blobs only — zero plaintext access</span>
+          <span class="text-[11px] text-[var(--text-faint)]">Encrypted only</span>
         </div>
         <div class="divide-y divide-[var(--border)] text-xs">
           {#each adminUsers as u}

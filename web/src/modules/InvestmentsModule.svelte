@@ -471,16 +471,16 @@
         {#if analysis}
           <span>·</span>
           {#if analysis.hasLivePrices}
-            <span>Market prices through <strong class="text-[var(--text)] font-medium">{fmtShortDate(analysis.asOf)}</strong></span>
+            <span>Prices as of <strong class="text-[var(--text)] font-medium">{fmtShortDate(analysis.asOf)}</strong></span>
           {:else}
-            <span>Activity through <strong class="text-[var(--text)] font-medium">{fmtShortDate(analysis.dataThrough)}</strong></span>
+            <span>Through <strong class="text-[var(--text)] font-medium">{fmtShortDate(analysis.dataThrough)}</strong></span>
           {/if}
         {/if}
         {#if hasMarketPositions}
           {#if marketRefreshing}
             <span class="inline-flex items-center gap-1 rounded-full surface-subtle px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
               <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse"></span>
-              Refreshing prices…
+              Updating…
             </span>
           {:else if marketUpdatedLabel && vaultStore.marketRefreshState !== 'error'}
             <span
@@ -488,7 +488,7 @@
               title={`Public ticker quotes updated ${vaultStore.lastMarketRefreshAt} — share counts & balances stay 100% E2EE`}
             >
               <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
-              Live prices · updated {marketUpdatedLabel}
+              Live · {marketUpdatedLabel}
             </span>
           {:else if vaultStore.marketRefreshState === 'error'}
             <span
@@ -496,7 +496,7 @@
               title={vaultStore.lastMarketError || 'Market quotes temporarily unreachable — using cached/local marks'}
             >
               <span class="w-1.5 h-1.5 rounded-full bg-[var(--text-faint)]"></span>
-              Cached prices
+              Cached
             </span>
           {/if}
         {/if}
@@ -553,7 +553,7 @@
             : 'Refresh live market prices (auto-updates once daily)'}
         >
           <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)] {marketRefreshing ? 'animate-spin' : ''}" />
-          Refresh Prices
+          Refresh
         </button>
       {/if}
 
@@ -563,7 +563,7 @@
         onclick={() => (vaultStore.activeModule = 'ingest')}
       >
         <FileUp class="w-3.5 h-3.5 text-[var(--accent)]" />
-        Import CSV / PDF
+        Import
       </button>
 
       <button
@@ -656,18 +656,18 @@
 
         <div class="mt-auto rounded-xl bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs text-[var(--text-muted)] leading-relaxed">
           {#if analysis.summary.benchValue !== null && summaryBenchDiff !== null && analysis.benchmarkLabel}
-            If every deposit had gone into {analysis.benchmarkLabel}, you'd have
-            <strong class="text-[var(--text)] font-semibold tabular">{formatMoney(analysis.summary.benchValue, currency)}</strong>.
-            You're
+            Same deposits in {analysis.benchmarkLabel}:
+            <strong class="text-[var(--text)] font-semibold tabular">{formatMoney(analysis.summary.benchValue, currency)}</strong>
+            ·
             <strong class={summaryBenchDiff >= 0 ? 'text-[var(--accent)] font-semibold tabular' : 'text-[var(--danger)] font-semibold tabular'}>
-              {summaryBenchDiff >= 0 ? 'ahead by ' : 'behind by '}{formatMoney(Math.abs(summaryBenchDiff), currency)}
-            </strong>.
+              {summaryBenchDiff >= 0 ? 'ahead ' : 'behind '}{formatMoney(Math.abs(summaryBenchDiff), currency)}
+            </strong>
           {:else}
             <span class="inline-flex items-center gap-1.5 font-medium text-[var(--text)]">
               <ShieldCheck class="w-3.5 h-3.5 text-[var(--accent)]" />
-              100% client-side E2EE valuation
+              Client-side E2EE valuation
             </span>
-            — only public ticker symbols are ever fetched; share counts and P&amp;L stay encrypted in your vault.
+            · only ticker symbols are fetched.
           {/if}
         </div>
       </div>
@@ -678,7 +678,7 @@
           <div class="text-xs text-[var(--text-muted)]">Net deposits</div>
           <div class="text-xl font-semibold tabular mt-1">{formatMoney(analysis.summary.netInvested, currency, { decimals: 0 })}</div>
           <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
-            Cash {formatMoney(analysis.summary.cash, currency)} uninvested
+            {formatMoney(analysis.summary.cash, currency)} cash
           </div>
         </div>
 
@@ -688,7 +688,7 @@
             {fmtSignedMoney(analysis.summary.unrealized, currency)}
           </div>
           <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
-            {analysis.summary.positions} open position{analysis.summary.positions === 1 ? '' : 's'}
+            {analysis.summary.positions} open
           </div>
         </div>
 
@@ -697,7 +697,7 @@
           <div class="text-xl font-semibold tabular mt-1 {analysis.summary.realized >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedMoney(analysis.summary.realized, currency)}
           </div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-0.5">From shares sold</div>
+          <div class="text-[11px] text-[var(--text-faint)] mt-0.5">Closed trades</div>
         </div>
 
         <div class="bg-[var(--bg-elevated)] p-4 sm:p-5">
@@ -709,7 +709,7 @@
             {#if analysis.summary.benchTwr !== null && analysis.benchmarkLabel}
               {analysis.benchmarkLabel} {fmtSignedPct(analysis.summary.benchTwr)}
             {:else}
-              Deposits excluded
+              Excludes deposits
             {/if}
           </div>
         </div>
@@ -719,7 +719,7 @@
           <div class="text-xl font-semibold tabular mt-1 {(analysis.summary.xirr ?? 0) >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedPct(analysis.summary.xirr)}
           </div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-0.5">Money-weighted (XIRR)</div>
+          <div class="text-[11px] text-[var(--text-faint)] mt-0.5">XIRR</div>
         </div>
 
         <div class="bg-[var(--bg-elevated)] p-4 sm:p-5">
@@ -728,7 +728,7 @@
             {formatMoney(analysis.summary.dividends + analysis.summary.divtax, currency)}
           </div>
           <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
-            {formatMoney(analysis.summary.dividends, currency)} gross · {formatMoney(Math.abs(analysis.summary.divtax), currency)} withheld
+            {formatMoney(analysis.summary.dividends, currency)} gross · -{formatMoney(Math.abs(analysis.summary.divtax), currency)} tax
           </div>
         </div>
       </div>
@@ -779,7 +779,7 @@
                 <span class={rangeSlice.periodGain >= 0 ? 'text-[var(--accent)] font-medium' : 'text-[var(--danger)] font-medium'}>
                   {fmtSignedMoney(rangeSlice.periodGain, currency)}
                 </span>
-                market gain over this period, excluding deposits
+                market gain
               {/if}
             </p>
           </div>
@@ -787,16 +787,16 @@
           <div class="flex flex-wrap items-center gap-3 text-[11.5px] text-[var(--text-muted)]">
             <span class="inline-flex items-center gap-1.5">
               <span class="w-3 h-0.5 rounded-full" style={`background:${SERIES_PALETTE[0]}`}></span>
-              Portfolio value
+              Portfolio
             </span>
             <span class="inline-flex items-center gap-1.5">
               <span class="w-3 h-0.5 rounded-full bg-[var(--text-faint)]"></span>
-              Net deposits
+              Deposits
             </span>
             {#if analysis.hasBenchmark}
               <span class="inline-flex items-center gap-1.5">
                 <span class="w-3 h-0.5 rounded-full" style={`background:${SERIES_PALETTE[1]}`}></span>
-                Same deposits in {analysis.benchmarkLabel}
+                {analysis.benchmarkLabel}
               </span>
             {/if}
           </div>
@@ -821,7 +821,7 @@
               <h3 class="text-sm font-semibold tracking-tight">
                 {analysis.hasBenchmark ? `Return vs ${analysis.benchmarkLabel}` : 'Time-weighted return'}
               </h3>
-              <p class="text-xs text-[var(--text-muted)] mt-0.5">Time-weighted, deposits excluded</p>
+              <p class="text-xs text-[var(--text-muted)] mt-0.5">Time-weighted</p>
             </div>
             <div class="flex items-center gap-3 text-xs tabular">
               <span class="inline-flex items-center gap-1.5">
@@ -853,7 +853,7 @@
           <div class="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 class="text-sm font-semibold tracking-tight">Drawdown</h3>
-              <p class="text-xs text-[var(--text-muted)] mt-0.5">Distance below previous high</p>
+              <p class="text-xs text-[var(--text-muted)] mt-0.5">Below peak</p>
             </div>
             <div class="flex items-center gap-3 text-xs tabular">
               <span class="inline-flex items-center gap-1.5">
@@ -899,7 +899,7 @@
           <div>
             <h3 class="text-sm font-semibold tracking-tight">Allocation</h3>
             <p class="text-xs text-[var(--text-muted)] mt-0.5">
-              {analysis.summary.positions} open position{analysis.summary.positions === 1 ? '' : 's'}{analysis.summary.cash > 0.5 ? ' plus cash' : ''}
+              {analysis.summary.positions} open{analysis.summary.cash > 0.5 ? ' + cash' : ''}
             </p>
           </div>
           <AllocationDonut
@@ -912,10 +912,7 @@
         </section>
 
         <section class="surface rounded-2xl p-5 space-y-3">
-          <div>
-            <h3 class="text-sm font-semibold tracking-tight">Value by holding</h3>
-            <p class="text-xs text-[var(--text-muted)] mt-0.5">Market value of each position over time</p>
-          </div>
+          <h3 class="text-sm font-semibold tracking-tight">Value by holding</h3>
           <StackedHoldingsChart
             dates={rangeSlice.dates}
             layers={stackedLayers}
@@ -929,7 +926,7 @@
         <section class="surface rounded-2xl p-5 space-y-3">
           <div>
             <h3 class="text-sm font-semibold tracking-tight">Gain / loss by holding</h3>
-            <p class="text-xs text-[var(--text-muted)] mt-0.5">Unrealized + realized + dividends</p>
+            <p class="text-xs text-[var(--text-muted)] mt-0.5">Total P&amp;L incl. dividends</p>
           </div>
           <HoldingPlChart holdings={analysis.holdings} {currency} />
         </section>
@@ -956,7 +953,7 @@
           Holdings ({analysis.summary.positions} open{analysis.summary.closedPositions > 0 ? ` · ${analysis.summary.closedPositions} closed` : ''})
         </h2>
         <span class="text-[11px] text-[var(--text-faint)]">
-          Hover any price to update local mark
+          Hover price to edit
         </span>
       </div>
 
@@ -973,7 +970,7 @@
           <div class="px-5 py-4 hairline-b">
             <h3 class="text-sm font-semibold tracking-tight">Risk &amp; return</h3>
             <p class="text-xs text-[var(--text-muted)] mt-0.5">
-              Daily, time-weighted. Sharpe assumes a 0% risk-free rate.
+              Daily TWR · 0% risk-free Sharpe
             </p>
           </div>
           {#if analysis.stats.portfolio}
@@ -1059,9 +1056,6 @@
         <section class="surface rounded-2xl overflow-hidden">
           <div class="px-5 py-4 hairline-b">
             <h3 class="text-sm font-semibold tracking-tight">Income &amp; costs</h3>
-            <p class="text-xs text-[var(--text-muted)] mt-0.5">
-              Everything that moved brokerage cash besides trades
-            </p>
           </div>
           <table class="w-full text-xs tabular">
             <thead>
@@ -1127,8 +1121,7 @@
       </div>
 
       <p class="text-[11px] text-center text-[var(--text-faint)] pt-1">
-        100% client-side zero-knowledge E2EE · Started {fmtShortDate(analysis.firstDate)} · Average-cost basis ·
-        Fees paid {formatMoney(Math.abs(analysis.summary.fees), currency)}
+        E2EE · Since {fmtShortDate(analysis.firstDate)} · Avg-cost basis
       </p>
     {/if}
   {/if}
@@ -1356,16 +1349,16 @@
     </section>
   {:else if !hasActivities}
     <div class="surface-subtle rounded-2xl p-10 text-center">
-      <p class="text-sm font-medium">Drop a Robinhood activity CSV or investment PDF to analyze your portfolio</p>
-      <p class="text-xs text-[var(--text-muted)] mt-1 max-w-lg mx-auto">
-        Import a Robinhood Account Activity CSV for full TWR, XIRR, drawdown, allocation, monthly returns, dividends &amp; P&amp;L analytics — or drop Indian MF CAS (CAMS/KFintech), Zerodha, Groww, Fidelity, Schwab, or Vanguard PDFs.
+      <p class="text-sm font-medium">No holdings yet</p>
+      <p class="text-xs text-[var(--text-muted)] mt-1 max-w-md mx-auto">
+        Import a brokerage CSV (Robinhood) or investment PDF (MF CAS, Zerodha, Fidelity, Schwab, Vanguard).
       </p>
       <button
         type="button"
         class="btn-primary mt-4 px-4 py-2 text-xs"
         onclick={() => (vaultStore.activeModule = 'ingest')}
       >
-        Import Brokerage CSV / PDF
+        Import
       </button>
     </div>
   {/if}
@@ -1376,13 +1369,8 @@
   {#if brokerageContributions.count > 0}
     <section class="surface rounded-2xl overflow-hidden">
       <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between gap-3">
-        <div>
-          <div class="text-xs font-semibold tracking-tight">
-            Detected Brokerage Contributions ({ytdRange.label})
-          </div>
-          <p class="text-[11px] text-[var(--text-faint)] mt-0.5">
-            Cash transferred from checking into brokerage accounts (tracked separately from spending)
-          </p>
+        <div class="text-xs font-semibold tracking-tight">
+          Brokerage Contributions ({ytdRange.label})
         </div>
         <div class="flex items-center gap-3 shrink-0">
           <div class="text-right tabular">

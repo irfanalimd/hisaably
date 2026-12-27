@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUpRight, Car, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-svelte';
+  import { ArrowUpRight, Car, HelpCircle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-svelte';
   import AccountEditModal from '../components/AccountEditModal.svelte';
   import InteractiveChart, { type ChartPoint } from '../components/InteractiveChart.svelte';
   import type { Account, AccountType, Currency, NetWorthAccount } from '../lib/types';
@@ -117,6 +117,7 @@
 
   let hovered = $state<ChartPoint | null>(null);
   let showForm = $state(false);
+  let showFlowLegend = $state(false);
   let name = $state('');
   let kind = $state<'asset' | 'liability'>('asset');
   let category = $state<NetWorthAccount['category']>('bank');
@@ -253,7 +254,7 @@
               : 'Refresh live investment prices for Net Worth'}
           >
             <RefreshCw class="w-3.5 h-3.5 text-[var(--accent)] {refreshingMarkets ? 'animate-spin' : ''}" />
-            Refresh Prices
+            Refresh
           </button>
         {/if}
         <button
@@ -262,7 +263,7 @@
           onclick={openLoanCreator}
         >
           <Car class="w-3.5 h-3.5 text-[#F59E0B]" />
-          + Add Loan / Car EMI
+          Add Loan
         </button>
         <button
           type="button"
@@ -337,7 +338,7 @@
       <input
         type="text"
         class="input-clean text-xs col-span-2"
-        placeholder="Account name (SBI Savings, Chase Checking, Home Loan...)"
+        placeholder="Account name"
         bind:value={name}
         required
       />
@@ -379,50 +380,54 @@
 
   <!-- Institution Ecosystem Subsections (BofA · Chase · Robinhood) -->
   {#if ecosystemViews.length > 0}
-    <section class="space-y-4">
-      <div class="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h2 class="text-sm font-semibold tracking-tight">Your Financial Stack by Institution</h2>
-          <p class="text-[11px] text-[var(--text-faint)] mt-0.5">
-            Checking & Savings add to Assets · Credit Cards & Loans count as Liabilities · Internal transfers across institutions are neutral
-          </p>
+    <section class="space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5">
+          <h2 class="text-sm font-semibold tracking-tight">Institutions</h2>
+          <button
+            type="button"
+            class="btn-ghost p-1 text-[var(--text-faint)] hover:text-[var(--text)]"
+            aria-label="Toggle net worth flow legend"
+            aria-expanded={showFlowLegend}
+            title="How flows affect net worth"
+            onclick={() => (showFlowLegend = !showFlowLegend)}
+          >
+            <HelpCircle class="w-3.5 h-3.5" />
+          </button>
         </div>
-        <span class="text-[11px] text-[var(--text-faint)]">Auto-synced from PDFs & CSVs</span>
       </div>
 
-      <!-- Concise Net Worth Flow Legend -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px]">
-        <div class="surface-subtle rounded-xl px-3 py-2.5">
-          <div class="font-semibold text-[var(--accent)]">+ Net Worth Inflow</div>
-          <div class="text-[var(--text-muted)] mt-0.5">Payroll, Expensify, Tax Refunds, Bank Interest</div>
+      {#if showFlowLegend}
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+          <div class="surface-subtle rounded-xl px-3 py-2">
+            <div class="font-semibold text-[var(--accent)]">+ Inflow</div>
+            <div class="text-[var(--text-muted)] mt-0.5">Payroll, refunds, interest</div>
+          </div>
+          <div class="surface-subtle rounded-xl px-3 py-2">
+            <div class="font-semibold text-[var(--danger)]">− Outflow</div>
+            <div class="text-[var(--text-muted)] mt-0.5">Spending, EMIs, rent</div>
+          </div>
+          <div class="surface-subtle rounded-xl px-3 py-2">
+            <div class="font-semibold text-[#14B8A6]">→ Reallocation</div>
+            <div class="text-[var(--text-muted)] mt-0.5">Cash moved to investments</div>
+          </div>
+          <div class="surface-subtle rounded-xl px-3 py-2">
+            <div class="font-semibold text-[var(--text)]">⇄ Neutral</div>
+            <div class="text-[var(--text-muted)] mt-0.5">Internal transfers &amp; card payoffs</div>
+          </div>
         </div>
-        <div class="surface-subtle rounded-xl px-3 py-2.5">
-          <div class="font-semibold text-[var(--danger)]">− Net Worth Outflow</div>
-          <div class="text-[var(--text-muted)] mt-0.5">Card & debit purchases, Car EMI, Rent, Outgoing Zelle</div>
-        </div>
-        <div class="surface-subtle rounded-xl px-3 py-2.5">
-          <div class="font-semibold text-[#14B8A6]">→ Asset Reallocation</div>
-          <div class="text-[var(--text-muted)] mt-0.5">Robinhood Brokerage deposits move Cash into Investments</div>
-        </div>
-        <div class="surface-subtle rounded-xl px-3 py-2.5">
-          <div class="font-semibold text-[var(--text)]">⇄ Ecosystem Neutral</div>
-          <div class="text-[var(--text-muted)] mt-0.5">BofA ↔ Chase transfers & Card bill payoffs (0 double-count)</div>
-        </div>
-      </div>
+      {/if}
 
       <div class="space-y-4">
         {#each ecosystemViews as group (group.inst.id)}
           <div class="surface rounded-2xl overflow-hidden">
             <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)] flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${group.inst.color}`}></span>
-                  <h3 class="text-sm font-semibold tracking-tight">{group.inst.institution}</h3>
-                  <span class="text-[10px] font-medium px-2 py-0.5 rounded-full surface text-[var(--text-muted)]">
-                    {group.inst.accounts.length} {group.inst.accounts.length === 1 ? 'account' : 'accounts'}
-                  </span>
-                </div>
-                <p class="text-[11px] text-[var(--text-muted)] mt-0.5">{group.inst.roleSummary}</p>
+              <div class="flex items-center gap-2">
+                <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${group.inst.color}`}></span>
+                <h3 class="text-sm font-semibold tracking-tight">{group.inst.institution}</h3>
+                <span class="text-[10px] font-medium px-2 py-0.5 rounded-full surface text-[var(--text-muted)]">
+                  {group.inst.accounts.length} {group.inst.accounts.length === 1 ? 'account' : 'accounts'}
+                </span>
               </div>
 
               <div class="flex items-center gap-4 text-xs tabular">
@@ -488,20 +493,27 @@
                           </span>
                         {/if}
                       </div>
-                      <div class="text-[11px] text-[var(--text-faint)] mt-0.5">
-                        {#if row.isCard}
-                          Liability · counts negatively toward net worth
-                          {#if row.acc.statementCloseDay} · Closes {row.acc.statementCloseDay}th{/if}
-                          {#if row.acc.creditLimit} · Limit {formatMoney(row.acc.creditLimit, row.acc.currency)}{/if}
-                        {:else if row.isLoan}
-                          Loan Liability · counts negatively toward net worth
-                          {#if typeof row.acc.apr === 'number'} · {row.acc.apr.toFixed(2)}% APR{/if}
-                          {#if row.acc.monthlyPayment} · {formatMoney(row.acc.monthlyPayment, row.acc.currency)}/mo{/if}
-                        {:else}
-                          Liquid Cash Asset · counts positively toward net worth
-                          {#if row.acc.balanceAsOf} · as of {row.acc.balanceAsOf}{/if}
-                        {/if}
-                      </div>
+                      {#if (row.isCard && (row.acc.statementCloseDay || row.acc.creditLimit)) || (row.isLoan && (typeof row.acc.apr === 'number' || row.acc.monthlyPayment)) || (!row.isCard && !row.isLoan && row.acc.balanceAsOf)}
+                        <div class="text-[11px] text-[var(--text-faint)] mt-0.5">
+                          {#if row.isCard}
+                            {[
+                              row.acc.statementCloseDay ? `Closes ${row.acc.statementCloseDay}th` : '',
+                              row.acc.creditLimit ? `Limit ${formatMoney(row.acc.creditLimit, row.acc.currency)}` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          {:else if row.isLoan}
+                            {[
+                              typeof row.acc.apr === 'number' ? `${row.acc.apr.toFixed(2)}% APR` : '',
+                              row.acc.monthlyPayment ? `${formatMoney(row.acc.monthlyPayment, row.acc.currency)}/mo` : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          {:else if row.acc.balanceAsOf}
+                            As of {row.acc.balanceAsOf}
+                          {/if}
+                        </div>
+                      {/if}
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
                       <input
@@ -599,7 +611,7 @@
           <div>
             <div class="text-sm font-medium">Investments Portfolio</div>
             <div class="text-[11px] text-[var(--text-muted)]">
-              Auto-synced · {vaultStore.vault.holdings.length} holding{vaultStore.vault.holdings.length === 1 ? '' : 's'}{#if summary.brokerageCash > 0.01} · {formatMoney(summary.brokerageCash, currency)} uninvested cash{/if}
+              {vaultStore.vault.holdings.length} holding{vaultStore.vault.holdings.length === 1 ? '' : 's'}{#if summary.brokerageCash > 0.01} · {formatMoney(summary.brokerageCash, currency)} cash{/if}
             </div>
           </div>
           <div class="text-sm font-semibold tabular">
@@ -615,7 +627,7 @@
                 <span class="truncate">{acc.name}</span>
               </div>
               <div class="text-[11px] text-[var(--text-muted)] capitalize">
-                Auto-synced · {acc.institution} · {acc.type}
+                {acc.institution} · {acc.type}
               </div>
             </div>
             <div class="text-right tabular shrink-0">
@@ -670,7 +682,7 @@
       </div>
       {#if liabilities.length === 0 && linkedLiabilities.length === 0}
         <div class="surface-subtle rounded-2xl p-6 text-center text-xs text-[var(--text-muted)]">
-          No liabilities recorded. Add credit card balances or loans above to track net worth accurately.
+          No liabilities yet.
         </div>
       {:else}
         <div class="surface rounded-2xl divide-y divide-[var(--border)]">
@@ -682,7 +694,7 @@
                   <span class="truncate">{acc.name}</span>
                 </div>
                 <div class="text-[11px] text-[var(--text-muted)] capitalize">
-                  Auto-synced · {acc.institution} · {acc.type.replace('_', ' ')}
+                  {acc.institution} · {acc.type.replace('_', ' ')}
                 </div>
               </div>
               <div class="text-right tabular shrink-0">

@@ -974,18 +974,18 @@
     <div>
       <div class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
         <ShieldCheck class="w-3.5 h-3.5" />
-        Local-First Statement & Screenshot Import
+        Local-First
       </div>
       <h1 class="text-3xl font-semibold tracking-tight mt-1">Import</h1>
       <p class="text-xs text-[var(--text-muted)] mt-1">
-        Auto-detects Robinhood Brokerage &amp; Gold Card CSVs · BofA, Chase, SBI &amp; ICICI PDFs/CSVs · Investment PDFs · Apple Pay, GPay, PhonePe, Paytm &amp; UPI screenshots.
+        Auto-detects bank statements, brokerage CSVs, investment PDFs, and payment screenshots.
       </p>
     </div>
 
     {#if serverAvailable}
       <label class="inline-flex items-center gap-2 text-xs text-[var(--text-muted)] cursor-pointer surface-subtle px-3 py-1.5 rounded-full">
         <input type="checkbox" bind:checked={forceServerFallback} class="accent-[var(--accent)]" />
-        Heavy-batch server fallback
+        Server fallback
       </label>
     {/if}
   </div>
@@ -1026,24 +1026,24 @@
     </div>
 
     <p class="text-sm font-semibold">
-      Drop CSVs, PDFs, or screenshots here, or tap to choose
+      Drop files here or click to browse
     </p>
     <p class="text-xs text-[var(--text-muted)] mt-1.5 max-w-md mx-auto">
-      Press <kbd class="px-1.5 py-0.5 rounded surface font-mono text-[11px]">Cmd/Ctrl + V</kbd> anywhere on this screen to paste a payment screenshot or raw CSV straight from your clipboard.
+      Or press <kbd class="px-1.5 py-0.5 rounded surface font-mono text-[11px]">Cmd/Ctrl + V</kbd> to paste a screenshot or CSV.
     </p>
 
     <div class="mt-4 flex flex-wrap items-center justify-center gap-2 text-[11px] text-[var(--text-faint)]">
       <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface">
-        <FileText class="w-3 h-3" /> BofA · Chase · Robinhood Gold · SBI · ICICI
+        <FileText class="w-3 h-3" /> BofA · Chase · SBI · ICICI
       </span>
       <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface">
-        <TrendingUp class="w-3 h-3" /> Robinhood Brokerage CSV &amp; Investment PDFs
+        <TrendingUp class="w-3 h-3" /> Robinhood · Funds
       </span>
       <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface">
-        <ImageIcon class="w-3 h-3" /> Apple Pay · GPay · PhonePe · Paytm · UPI
+        <ImageIcon class="w-3 h-3" /> Apple Pay · UPI
       </span>
       <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface">
-        <ClipboardPaste class="w-3 h-3" /> Clipboard Paste
+        <ClipboardPaste class="w-3 h-3" /> Paste
       </span>
     </div>
   </button>
@@ -1164,7 +1164,7 @@
               {:else if activityDrafts.length > 0}
                 {activitySummary.tickerCount} tickers · {activitySummary.firstDate} → {activitySummary.lastDate}
               {:else}
-                Ready to encrypt
+                Ready
               {/if}
             </div>
           </div>
@@ -1175,7 +1175,7 @@
               {reconciliation.alreadySavedCount}
             </div>
             <div class="mt-0.5 text-[11px] text-[var(--text-muted)]">
-              {reconciliation.alreadySavedCount > 0 ? 'Duplicates skipped' : 'Zero duplicates'}
+              {reconciliation.alreadySavedCount > 0 ? 'Skipped' : 'None'}
             </div>
           </div>
 
@@ -1184,13 +1184,13 @@
             <div class="mt-1 text-lg font-semibold tabular">{reconciliation.neutralTransferCount}</div>
             <div class="mt-0.5 text-[11px] text-[var(--text-muted)] tabular truncate">
               {reconciliation.neutralTransferCount > 0
-                ? `Unchecked · ${formatMoney(reconciliation.neutralTransferVolume, displayCurrency)}`
-                : 'No internal payoffs'}
+                ? `${formatMoney(reconciliation.neutralTransferVolume, displayCurrency)} skipped`
+                : 'None'}
             </div>
           </div>
 
           <div class="bg-[var(--bg-elevated)] px-4 py-3">
-            <div class="text-[11px] font-medium text-[var(--text-muted)]">Accounts Synced</div>
+            <div class="text-[11px] font-medium text-[var(--text-muted)]">Accounts</div>
             <div class="mt-1 text-lg font-semibold tabular">{detectedAccounts.length}</div>
             <div
               class="mt-0.5 text-[11px] text-[var(--text-muted)] truncate"
@@ -1272,7 +1272,7 @@
                   value={sourceFilter.startsWith('file:') ? sourceFilter : 'all'}
                   onchange={(e) => setSourceFilter(e.currentTarget.value)}
                 >
-                  <option value="all">Filter by file ({fileBadges.length} files)</option>
+                  <option value="all">By file ({fileBadges.length})</option>
                   {#each fileBadges as fb (fb.index)}
                     <option value={`file:${fb.index}`}>
                       {fb.filename} ({fb.count}{fb.dupes > 0 ? `, ${fb.dupes} saved` : ''})
@@ -1339,7 +1339,7 @@
                   : 'text-[var(--text-muted)]'}"
                 onclick={() => setReviewFilter('saved')}
               >
-                Already Saved ({filterCounts.saved})
+                Saved ({filterCounts.saved})
               </button>
               <button
                 type="button"
@@ -1362,8 +1362,7 @@
               <span class="truncate">
                 Apply <strong class="font-semibold">{batchRulePrompt.bucketLabel}</strong> to
                 <strong class="tabular">{batchRulePrompt.otherCount}</strong> other
-                '<span class="font-medium">{batchRulePrompt.merchantLabel}</span>'
-                {batchRulePrompt.otherCount === 1 ? 'row' : 'rows'} in this batch?
+                '<span class="font-medium">{batchRulePrompt.merchantLabel}</span>'?
               </span>
             </div>
 
@@ -1374,7 +1373,7 @@
                   bind:checked={batchRulePrompt.learnRule}
                   class="accent-[var(--accent)]"
                 />
-                Learn rule on save
+                Save rule
               </label>
               <button
                 type="button"
@@ -1503,7 +1502,7 @@
           {/if}
         {:else}
           <div class="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
-            No transactions match the current filter.
+            No matching transactions.
             {#if searchQuery || sourceFilter !== 'all' || reviewFilter !== 'all'}
               <button
                 type="button"
@@ -1578,7 +1577,7 @@
                     activityVisibleCount = PAGE_SIZE;
                   }}
                 >
-                  Already Saved ({activitySummary.saved})
+                  Saved ({activitySummary.saved})
                 </button>
                 <button
                   type="button"
@@ -1717,7 +1716,7 @@
             {/if}
           {:else}
             <div class="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
-              No brokerage activity rows match the current filter.
+              No matching brokerage rows.
             </div>
           {/if}
         </div>
