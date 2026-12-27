@@ -1,5 +1,4 @@
-import type { Account, AccountType, InvestmentActivity, VaultData } from '../types';
-import { buildInvestmentActivityHash } from '../parsers/brokerageCsvParser';
+import type { Account, AccountType, VaultData } from '../types';
 import {
   ATM_WITHDRAWAL_RE,
   CARD_BILL_PAYOFF_RE,
@@ -10,7 +9,11 @@ import {
   isGenericBankPrefix,
 } from '../parsers/categorizer';
 import type { DetectedAccountHint } from '../parsers/types';
-import { deduplicateTransactions } from './dedup';
+import {
+  deduplicateHoldings,
+  deduplicateInvestmentActivities,
+  deduplicateTransactions,
+} from './dedup';
 import { createEmptyVault, DEFAULT_MERCHANT_RULES } from './defaults';
 
 const ACCOUNT_COLORS: Record<AccountType, string> = {
@@ -326,32 +329,14 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
   });
 
   // Automatically collapse accidental duplicate transactions on vault load
-  // (preserves split legs, opposite-direction purchase+refund pairs, and same-statement #2 occurrences!)
+  // (preserves split legs, opposite-direction purchase+refund pairs, consecutive days, and same-statement #2 occurrences!)
   const { transactions: dedupedTransactions } = deduplicateTransactions(linkedTransactions);
 
-  // Deduplicate investment activities losslessly by deterministic importedHash (backward compatible with older vaults)
-  const seenInvHashes = new Set<string>();
-  const investmentActivities: InvestmentActivity[] = [];
-  for (const act of raw.investmentActivities ?? []) {
-    const hash =
-      act.importedHash ||
-      buildInvestmentActivityHash(
-        act.date,
-        act.kind,
-        act.ticker,
-        act.quantity,
-        act.amount,
-        act.transCode || act.kind,
-        act.broker || 'Robinhood',
-      );
-    if (seenInvHashes.has(hash)) continue;
-    seenInvHashes.add(hash);
-    investmentActivities.push({
-      ...act,
-      importedHash: hash,
-    });
-  }
-  investmentActivities.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  // Deduplicate investment activities & holdings losslessly (normalizing precision/whitespace/casing & preserving #2 repeats)
+  const { activities: investmentActivities } = deduplicateInvestmentActivities(
+    raw.investmentActivities ?? [],
+  );
+  const { holdings } = deduplicateHoldings(raw.holdings ?? []);
 
   return {
     ...base,
@@ -362,7 +347,7 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
     buckets,
     transactions: dedupedTransactions,
     subscriptions: raw.subscriptions ?? [],
-    holdings: raw.holdings ?? [],
+    holdings,
     investmentActivities,
     netWorthAccounts: raw.netWorthAccounts ?? [],
     netWorthHistory: raw.netWorthHistory ?? [],

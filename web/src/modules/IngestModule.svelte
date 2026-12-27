@@ -29,6 +29,10 @@
     getBucketDisplayPath,
     isTransferBucket,
   } from '../lib/vault/analytics';
+  import {
+    classifyIncomingInvestmentActivities,
+    classifyIncomingTransactions,
+  } from '../lib/vault/dedup';
   import { suggestMerchantPattern } from '../lib/vault/ledger';
   import { vaultStore } from '../lib/vault/store.svelte';
 
@@ -40,6 +44,7 @@
     _filename: string;
     _accountKey: string;
     _accountLabel: string;
+    _replacesPendingId?: string;
   }
 
   interface DraftActivity extends ParsedInvestmentActivityDraft {
@@ -475,9 +480,6 @@
       const badges: FileBadge[] = [];
       const nextDrafts: DraftTx[] = [];
       const nextActivityDrafts: DraftActivity[] = [];
-      const existingKeys = vaultStore.buildExistingTxFingerprints();
-      const existingActivityKeys = vaultStore.buildExistingInvestmentActivityHashes();
-      const batchAcceptedTxs: import('../lib/types').Transaction[] = [];
 
       for (let i = 0; i < list.length; i++) {
         const f = list[i];
@@ -499,7 +501,6 @@
           },
         });
 
-        let dupes = 0;
         const hints = res.accountHints?.length
           ? res.accountHints
           : res.accountHint
@@ -507,35 +508,10 @@
             : [];
         const hintMap = new Map(hints.map((h) => [h.fingerprint, h]));
 
-        const checkedTxs: DraftTx[] = res.transactions.map((t) => {
+        const stagedTxs: DraftTx[] = res.transactions.map((t) => {
           const rowFp = t.account ?? res.accountHint?.fingerprint;
           const rowHint = rowFp ? hintMap.get(rowFp) ?? res.accountHint : res.accountHint;
           const matchedAccount = rowHint ? vaultStore.findMatchingAccount(rowHint) : undefined;
-          const draftWithAcc = { ...t, accountId: matchedAccount?.id };
-          const alreadyImported = vaultStore.isDraftAlreadyImported(
-            draftWithAcc,
-            existingKeys,
-            batchAcceptedTxs,
-          );
-          if (alreadyImported) {
-            dupes++;
-          } else {
-            if (t.importedHash) existingKeys.add(t.importedHash);
-            batchAcceptedTxs.push({
-              id: `batch-${uidCounter + 1}`,
-              date: t.date,
-              merchant: t.merchant,
-              amount: t.amount,
-              currency: t.currency,
-              direction: t.direction,
-              bucketId: t.bucketId,
-              source: t.source,
-              accountId: matchedAccount?.id,
-              note: t.note,
-              importedHash: t.importedHash,
-              createdAt: '',
-            });
-          }
           const accountKey = rowFp ? `acc:${rowFp}` : `file:${i}`;
           const accountLabel =
             matchedAccount?.name || rowHint?.suggestedName || res.kindLabel || f.name;
@@ -543,8 +519,7 @@
             ...t,
             accountId: matchedAccount?.id,
             account: rowFp,
-            alreadyImported,
-            selected: alreadyImported ? false : t.selected,
+            alreadyImported: false,
             _uid: `draft-${++uidCounter}`,
             _fileIdx: i,
             _filename: f.name,
@@ -553,37 +528,28 @@
           };
         });
 
-        nextDrafts.push(...checkedTxs);
+        nextDrafts.push(...stagedTxs);
 
         const matchedBrokerAcc = res.accountHint
           ? vaultStore.findMatchingAccount(res.accountHint)
           : undefined;
-        const checkedActivities: DraftActivity[] = (res.investmentActivities ?? []).map((act) => {
-          const alreadyImported = existingActivityKeys.has(act.importedHash);
-          if (alreadyImported) {
-            dupes++;
-          } else {
-            existingActivityKeys.add(act.importedHash);
-          }
-          return {
-            ...act,
-            accountId: matchedBrokerAcc?.id,
-            alreadyImported,
-            selected: alreadyImported ? false : act.selected,
-            _uid: `act-${++uidCounter}`,
-            _fileIdx: i,
-            _filename: f.name,
-            _accountFp: res.accountHint?.fingerprint,
-          };
-        });
-        nextActivityDrafts.push(...checkedActivities);
+        const stagedActivities: DraftActivity[] = (res.investmentActivities ?? []).map((act) => ({
+          ...act,
+          accountId: matchedBrokerAcc?.id,
+          alreadyImported: false,
+          _uid: `act-${++uidCounter}`,
+          _fileIdx: i,
+          _filename: f.name,
+          _accountFp: res.accountHint?.fingerprint,
+        }));
+        nextActivityDrafts.push(...stagedActivities);
 
         badges.push({
           index: i,
           filename: f.name,
           kindLabel: res.kindLabel,
-          count: checkedTxs.length + res.holdings.length + checkedActivities.length,
-          dupes,
+          count: stagedTxs.length + res.holdings.length + stagedActivities.length,
+          dupes: 0,
           accountHint: res.accountHint,
           accountHints: hints,
         });
@@ -591,20 +557,99 @@
         if (!combined) {
           combined = {
             ...res,
-            transactions: checkedTxs,
+            transactions: [],
             holdings: [...res.holdings],
-            investmentActivities: checkedActivities,
+            investmentActivities: [],
             warnings: [...res.warnings],
           };
         } else {
           combined.holdings.push(...res.holdings);
-          combined.investmentActivities = [
-            ...(combined.investmentActivities ?? []),
-            ...checkedActivities,
-          ];
           combined.warnings.push(...res.warnings);
           combined.rawText += `\n\n--- ${f.name} ---\n` + res.rawText;
         }
+      }
+
+      // Multiset-safe batch deduplication across BOTH existing vault AND all staged files
+      const txDedup = classifyIncomingTransactions(
+        nextDrafts.map((t) => ({
+          date: t.date,
+          merchant: t.merchant,
+          amount: t.amount,
+          currency: t.currency,
+          direction: t.direction,
+          source: t.source,
+          accountId: t.accountId,
+          account: t.account,
+          importedHash: t.importedHash,
+          note: t.note,
+          bucketId: t.bucketId,
+          isSubscription: t.isSubscription,
+          status: t.status,
+          _fileIdx: t._fileIdx,
+        })),
+        vaultStore.vault.transactions,
+      );
+      const supersededSet = new Set(txDedup.supersededDraftIndices);
+      const finalDrafts: DraftTx[] = [];
+      for (let k = 0; k < nextDrafts.length; k++) {
+        if (supersededSet.has(k)) {
+          // Dropped cleanly in favor of the posted record in the same staged batch
+          badges[nextDrafts[k]._fileIdx].count = Math.max(
+            0,
+            badges[nextDrafts[k]._fileIdx].count - 1,
+          );
+          continue;
+        }
+        const d = nextDrafts[k];
+        const upgradeId = txDedup.upgradeTargetIds[k];
+        if (upgradeId) {
+          // Pending -> Posted promotion: keep checked, do NOT miscount as a skipped duplicate!
+          d._replacesPendingId = upgradeId;
+          d.alreadyImported = false;
+          d.selected = true;
+        } else if (txDedup.isDuplicate[k]) {
+          d.alreadyImported = true;
+          d.selected = false;
+          badges[d._fileIdx].dupes++;
+        }
+        finalDrafts.push(d);
+      }
+      nextDrafts.length = 0;
+      nextDrafts.push(...finalDrafts);
+
+      const actDedup = classifyIncomingInvestmentActivities(
+        nextActivityDrafts.map((a) => ({
+          date: a.date,
+          kind: a.kind,
+          ticker: a.ticker,
+          name: a.name,
+          transCode: a.transCode,
+          quantity: a.quantity,
+          price: a.price,
+          amount: a.amount,
+          currency: a.currency,
+          broker: a.broker,
+          accountId: a.accountId,
+          assetClass: a.assetClass,
+          cashback: a.cashback,
+          importedHash: a.importedHash,
+          _fileIdx: a._fileIdx,
+        })),
+        vaultStore.vault.investmentActivities,
+      );
+      for (let k = 0; k < nextActivityDrafts.length; k++) {
+        const a = nextActivityDrafts[k];
+        a.importedHash = actDedup.canonicalHashes[k] || a.importedHash;
+        if (actDedup.isDuplicate[k]) {
+          a.alreadyImported = true;
+          a.selected = false;
+          badges[a._fileIdx].dupes++;
+        }
+      }
+
+      if (combined) {
+        combined.transactions = nextDrafts;
+        combined.investmentActivities = nextActivityDrafts;
       }
 
       if (combined && filenames.length > 1) {
@@ -661,28 +706,62 @@
         filename: result.filename,
       });
 
-      const existingKeys = vaultStore.buildExistingTxFingerprints();
       if (aiRes.transactions.length > 0) {
         const fallbackHint = result.accountHint;
         const matched = fallbackHint ? vaultStore.findMatchingAccount(fallbackHint) : undefined;
         const accountKey = fallbackHint ? `acc:${fallbackHint.fingerprint}` : 'file:0';
         const accountLabel =
           matched?.name || fallbackHint?.suggestedName || result.kindLabel || result.filename;
-        drafts = aiRes.transactions.map((t) => {
-          const alreadyImported = vaultStore.isDraftAlreadyImported(t, existingKeys);
-          return {
+        const dedupRes = classifyIncomingTransactions(
+          aiRes.transactions.map((t) => ({
+            date: t.date,
+            merchant: t.merchant,
+            amount: t.amount,
+            currency: t.currency,
+            direction: t.direction,
+            source: t.source,
+            accountId: matched?.id,
+            account: t.account ?? fallbackHint?.fingerprint,
+            importedHash: t.importedHash,
+            note: t.note,
+            bucketId: t.bucketId,
+            isSubscription: t.isSubscription,
+            status: t.status,
+            _fileIdx: 0,
+          })),
+          vaultStore.vault.transactions,
+        );
+        const supersededSet = new Set(dedupRes.supersededDraftIndices);
+        let aiDupes = 0;
+        const nextAiDrafts: DraftTx[] = [];
+        for (let k = 0; k < aiRes.transactions.length; k++) {
+          if (supersededSet.has(k)) continue;
+          const t = aiRes.transactions[k];
+          const upgradeId = dedupRes.upgradeTargetIds[k];
+          const alreadyImported = upgradeId ? false : dedupRes.isDuplicate[k];
+          if (alreadyImported) aiDupes++;
+          nextAiDrafts.push({
             ...t,
             accountId: matched?.id,
             account: t.account ?? fallbackHint?.fingerprint,
             alreadyImported,
-            selected: alreadyImported ? false : t.selected,
+            selected: upgradeId ? true : alreadyImported ? false : t.selected,
             _uid: `draft-${++uidCounter}`,
             _fileIdx: 0,
             _filename: result!.filename,
             _accountKey: accountKey,
             _accountLabel: accountLabel,
+            _replacesPendingId: upgradeId,
+          });
+        }
+        drafts = nextAiDrafts;
+        if (fileBadges.length > 0) {
+          fileBadges[0] = {
+            ...fileBadges[0],
+            count: nextAiDrafts.length + aiRes.holdings.length,
+            dupes: aiDupes,
           };
-        });
+        }
         visibleCount = PAGE_SIZE;
       }
 
@@ -725,9 +804,34 @@
       }
     }
 
-    const selectedTxs = drafts.filter((t) => t.selected && !t.alreadyImported && t.amount > 0);
+    const pendingUpgrades = drafts
+      .filter((t) => t.selected && Boolean(t._replacesPendingId) && t.amount > 0)
+      .map((t) => ({
+        pendingId: t._replacesPendingId!,
+        posted: {
+          date: t.date,
+          merchant: t.merchant,
+          amount: t.amount,
+          currency: t.currency,
+          direction: t.direction,
+          bucketId: t.bucketId,
+          isSubscription: t.isSubscription || t.bucketId === 'subscriptions',
+          source: t.source,
+          accountId: t.accountId ?? (t.account ? fpToAccountId.get(t.account) : undefined),
+          account: t.account,
+          note: t.note,
+          importedHash: t.importedHash,
+          status: 'posted' as const,
+        },
+      }));
+    const upgradedCount =
+      pendingUpgrades.length > 0 ? vaultStore.promotePendingTransactions(pendingUpgrades) : 0;
+
+    const selectedTxs = drafts.filter(
+      (t) => t.selected && !t.alreadyImported && !t._replacesPendingId && t.amount > 0,
+    );
     if (selectedTxs.length > 0) {
-      const { added, skipped } = vaultStore.addTransactions(
+      const { added, skipped, upgraded } = vaultStore.addTransactions(
         selectedTxs.map((t) => ({
           date: t.date,
           merchant: t.merchant,
@@ -738,13 +842,24 @@
           isSubscription: t.isSubscription || t.bucketId === 'subscriptions',
           source: t.source,
           accountId: t.accountId ?? (t.account ? fpToAccountId.get(t.account) : undefined),
+          account: t.account,
           note: t.note,
           importedHash: t.importedHash,
+          status: t.status,
+          _fileIdx: t._fileIdx,
         })),
       );
+      const totalUpgraded = upgradedCount + upgraded;
       msgParts.push(
         `${added} new transaction${added === 1 ? '' : 's'} encrypted & saved` +
+          (totalUpgraded > 0
+            ? ` (${totalUpgraded} pending updated to posted)`
+            : '') +
           (skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)` : ''),
+      );
+    } else if (upgradedCount > 0) {
+      msgParts.push(
+        `${upgradedCount} pending transaction${upgradedCount === 1 ? '' : 's'} updated to posted (0 duplicates added)`,
       );
     } else if (drafts.some((t) => t.alreadyImported)) {
       msgParts.push(
@@ -771,6 +886,7 @@
           assetClass: a.assetClass,
           cashback: a.cashback,
           importedHash: a.importedHash,
+          _fileIdx: a._fileIdx,
         })),
       );
       savedInvestments = true;
@@ -800,6 +916,7 @@
           currency: h.currency,
           broker: h.broker,
         })),
+        { preserveExistingMark: true },
       );
       savedInvestments = true;
       msgParts.push(
@@ -1294,6 +1411,10 @@
                 {#if tx.alreadyImported}
                   <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
                     Saved
+                  </span>
+                {:else if tx._replacesPendingId}
+                  <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                    Updates pending
                   </span>
                 {:else if tx.status === 'pending'}
                   <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">

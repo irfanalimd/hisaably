@@ -64,6 +64,7 @@ export interface Transaction {
   accountId?: string; // First-class FK to Account.id
   account?: string;
   note?: string;
+  status?: 'posted' | 'pending';
   isSubscription?: boolean;
   importedHash?: string; // occurrence-aware deterministic hash for duplicate prevention
   createdAt: string;
