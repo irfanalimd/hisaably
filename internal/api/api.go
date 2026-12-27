@@ -61,6 +61,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	mux.HandleFunc("POST /api/v1/auth/recover/verify", s.handleRecoverVerify)
 	mux.HandleFunc("POST /api/v1/auth/recover/complete", s.handleRecoverComplete)
+	mux.Handle("GET /api/v1/auth/sessions", s.requireAuth(http.HandlerFunc(s.handleListSessions)))
+	mux.Handle("DELETE /api/v1/auth/sessions/{id}", s.requireAuth(http.HandlerFunc(s.handleRevokeSession)))
 
 	// Encrypted Vault (strictly authenticated, zero-knowledge ciphertext only)
 	mux.Handle("GET /api/v1/vault", s.requireAuth(http.HandlerFunc(s.handleGetVault)))
@@ -86,7 +88,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("/", s.spa)
 	}
 
-	return withSecurityHeaders(mux)
+	return withSecurityHeaders(withGzip(mux))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -221,6 +223,38 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		Secure:   s.cfg.CookieSecure,
 		MaxAge:   -1,
 	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r.Context())
+	rawToken := ""
+	if cookie, err := r.Cookie(auth.SessionCookieName); err == nil {
+		rawToken = cookie.Value
+	}
+	sessions, err := s.auth.ListUserSessions(r.Context(), user.ID, rawToken)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to list active sessions")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+}
+
+func (s *Server) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r.Context())
+	sessionID := strings.TrimSpace(r.PathValue("id"))
+	if sessionID == "" {
+		writeErr(w, http.StatusBadRequest, "session id is required")
+		return
+	}
+	if err := s.auth.RevokeUserSession(r.Context(), user.ID, sessionID); err != nil {
+		if errors.Is(err, auth.ErrSessionNotFound) {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to revoke session")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

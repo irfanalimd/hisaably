@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { Check, CloudDownload, Copy, Download, GitBranch, KeyRound, Lock, LogOut, RefreshCw, Shield, Sparkles, Trash2, Users } from 'lucide-svelte';
+  import { Check, CloudDownload, Copy, Download, GitBranch, KeyRound, Lock, LogOut, Monitor, RefreshCw, Shield, Smartphone, Sparkles, Trash2, Users } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import MerchantRulesDrawer from '../components/MerchantRulesDrawer.svelte';
   import { api } from '../lib/api';
+  import { parseDeviceLabel } from '../lib/device';
   import type {
     AdminUserSummary,
     Currency,
     GitSyncStatus,
     InviteRecord,
+    SessionInfo,
     VaultBackupSummary,
     WindowMode,
   } from '../lib/types';
@@ -40,6 +42,18 @@
   let backupNotice = $state('');
   let backupError = $state('');
 
+  // Active Devices & Sessions state
+  let sessions = $state<SessionInfo[]>([]);
+  const sessionItems = $derived(
+    sessions.map((session) => ({
+      session,
+      device: parseDeviceLabel(session.userAgent),
+    })),
+  );
+  let sessionsLoading = $state(false);
+  let revokingSessionId = $state('');
+  let sessionError = $state('');
+
   // Private GitHub Data Repo setup form
   let ghToken = $state('');
   let ghRepo = $state(vaultStore.gitSync.repo || 'hisably-data');
@@ -48,10 +62,42 @@
   let ghError = $state('');
 
   onMount(async () => {
-    const tasks: Promise<unknown>[] = [loadUserBackups()];
+    const tasks: Promise<unknown>[] = [loadUserBackups(), loadSessions()];
     if (isAdmin) tasks.push(loadAdminData());
     await Promise.all(tasks);
   });
+
+  async function loadSessions() {
+    sessionsLoading = true;
+    sessionError = '';
+    try {
+      const res = await api.listSessions();
+      sessions = res.sessions ?? [];
+    } catch (err) {
+      sessionError = err instanceof Error ? err.message : 'Failed to load active sessions';
+    } finally {
+      sessionsLoading = false;
+    }
+  }
+
+  async function revokeSession(id: string) {
+    revokingSessionId = id;
+    sessionError = '';
+    try {
+      await api.revokeSession(id);
+      sessions = sessions.filter((s) => s.id !== id);
+    } catch (err) {
+      sessionError = err instanceof Error ? err.message : 'Failed to revoke session';
+    } finally {
+      revokingSessionId = '';
+    }
+  }
+
+  function formatSessionDate(iso: string): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
 
   async function loadUserBackups() {
     try {
@@ -332,33 +378,107 @@
   </div>
 
   <!-- Vault Security Controls -->
-  <div class="surface rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-    <div>
-      <div class="text-sm font-semibold flex items-center gap-2">
-        <KeyRound class="w-4 h-4 text-[var(--accent)]" />
-        Vault Session ({vaultStore.user?.email})
+  <div class="surface rounded-2xl p-5 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <div class="text-sm font-semibold flex items-center gap-2">
+          <KeyRound class="w-4 h-4 text-[var(--accent)]" />
+          Vault Session ({vaultStore.user?.email})
+        </div>
+        <p class="text-xs text-[var(--text-muted)] mt-0.5">
+          AES-256-GCM key lives strictly in browser memory. Lock clears it immediately.
+        </p>
       </div>
-      <p class="text-xs text-[var(--text-muted)] mt-0.5">
-        AES-256-GCM key lives strictly in browser memory. Lock clears it immediately.
-      </p>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          class="surface px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
+          onclick={() => vaultStore.lockVault()}
+        >
+          <Lock class="w-3.5 h-3.5" />
+          Lock Vault
+        </button>
+        <button
+          type="button"
+          class="btn-ghost px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 text-[var(--danger)]"
+          onclick={() => vaultStore.logout()}
+        >
+          <LogOut class="w-3.5 h-3.5" />
+          Sign Out
+        </button>
+      </div>
     </div>
-    <div class="flex items-center gap-2">
-      <button
-        type="button"
-        class="surface px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
-        onclick={() => vaultStore.lockVault()}
-      >
-        <Lock class="w-3.5 h-3.5" />
-        Lock Vault
-      </button>
-      <button
-        type="button"
-        class="btn-ghost px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 text-[var(--danger)]"
-        onclick={() => vaultStore.logout()}
-      >
-        <LogOut class="w-3.5 h-3.5" />
-        Sign Out
-      </button>
+
+    <!-- Active Devices & Sessions -->
+    <div class="pt-4 hairline-t space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h3 class="text-xs font-semibold">Active Devices & Sessions</h3>
+          {#if sessions.length > 0}
+            <span class="text-[10px] font-medium px-1.5 py-0.5 rounded-full surface-subtle text-[var(--text-muted)] tabular">
+              {sessions.length}
+            </span>
+          {/if}
+        </div>
+        <button
+          type="button"
+          disabled={sessionsLoading}
+          class="btn-ghost px-2 py-1 text-[11px] inline-flex items-center gap-1 text-[var(--text-muted)]"
+          onclick={loadSessions}
+        >
+          <RefreshCw class="w-3 h-3 {sessionsLoading ? 'animate-spin' : ''}" />
+          Refresh
+        </button>
+      </div>
+
+      {#if sessionItems.length > 0}
+        <div class="divide-y divide-[var(--border)] surface-subtle rounded-xl">
+          {#each sessionItems as { session, device } (session.id)}
+            <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+              <div class="flex items-center gap-2.5 min-w-0">
+                {#if device.kind === 'mobile'}
+                  <Smartphone class="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
+                {:else}
+                  <Monitor class="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
+                {/if}
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="font-medium truncate" title={session.userAgent || device.label}>
+                      {device.label}
+                    </span>
+                    {#if session.isCurrent}
+                      <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
+                        Current device
+                      </span>
+                    {/if}
+                  </div>
+                  <div class="text-[11px] text-[var(--text-faint)] tabular mt-0.5">
+                    Signed in {formatSessionDate(session.createdAt)} · Expires {formatSessionDate(session.expiresAt)}
+                  </div>
+                </div>
+              </div>
+              {#if !session.isCurrent}
+                <button
+                  type="button"
+                  disabled={revokingSessionId === session.id}
+                  class="btn-ghost px-2.5 py-1 text-[11px] text-[var(--danger)] surface shrink-0"
+                  onclick={() => revokeSession(session.id)}
+                >
+                  {revokingSessionId === session.id ? 'Revoking...' : 'Revoke'}
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {:else if !sessionsLoading}
+        <div class="text-xs text-[var(--text-faint)] surface-subtle rounded-xl px-3.5 py-2.5">
+          No active device sessions found.
+        </div>
+      {/if}
+
+      {#if sessionError}
+        <p class="text-xs text-[var(--danger)]">{sessionError}</p>
+      {/if}
     </div>
   </div>
 

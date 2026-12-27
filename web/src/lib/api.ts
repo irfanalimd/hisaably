@@ -5,6 +5,7 @@ import type {
   GitSyncStatus,
   InviteRecord,
   ServerUser,
+  SessionInfo,
   VaultBackupSummary,
   VaultRecordResponse,
 } from './types';
@@ -82,6 +83,13 @@ export const api = {
     }),
 
   logout: () => request<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
+
+  listSessions: () => request<{ sessions: SessionInfo[] }>('/api/v1/auth/sessions'),
+
+  revokeSession: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/auth/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 
   recoverVerify: (email: string, recoveryAuthVerifier: string) =>
     request<{

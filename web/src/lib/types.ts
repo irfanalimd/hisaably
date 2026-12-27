@@ -243,3 +243,11 @@ export interface AdminUserSummary {
   lastSyncedAt?: string;
   createdAt: string;
 }
+
+export interface SessionInfo {
+  id: string;
+  userAgent: string;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
