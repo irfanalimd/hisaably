@@ -15,7 +15,48 @@ export function parseExtractedText(
   parseOpts: ParseOptions = {},
 ): IngestResult {
   if (isImage) {
+    const isTabularStatement =
+      (/\btransaction\s+date\b/i.test(rawText) &&
+        /\b(transaction\s+remarks|withdrawal\s+amount|deposit\s+amount|balance\s*\(inr\))\b/i.test(rawText)) ||
+      (/\bserno\.?\b/i.test(rawText) && /\btransaction\s+details\b/i.test(rawText));
+
+    if (isTabularStatement) {
+      const bankRes = parseBankStatementText(rawText, customRules, parseOpts);
+      if (bankRes.transactions.length > 0) {
+        return {
+          filename,
+          kind: bankRes.kind,
+          kindLabel: bankRes.kindLabel,
+          engine,
+          rawText,
+          accountHint: bankRes.accountHint,
+          accountHints: bankRes.accountHints,
+          transactions: bankRes.transactions,
+          holdings: [],
+          warnings: [],
+        };
+      }
+    }
+
     const ocrRes = parsePaymentScreenshotText(rawText, customRules);
+    if (ocrRes.transactions.length === 0) {
+      const bankRes = parseBankStatementText(rawText, customRules, parseOpts);
+      if (bankRes.transactions.length > 0) {
+        return {
+          filename,
+          kind: bankRes.kind,
+          kindLabel: bankRes.kindLabel,
+          engine,
+          rawText,
+          accountHint: bankRes.accountHint,
+          accountHints: bankRes.accountHints,
+          transactions: bankRes.transactions,
+          holdings: [],
+          warnings: [],
+        };
+      }
+    }
+
     return {
       filename,
       kind: ocrRes.kind,

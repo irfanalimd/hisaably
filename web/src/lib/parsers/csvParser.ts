@@ -13,6 +13,7 @@ import {
   detectBrokerageActivityCsv,
   parseBrokerageActivityCsv,
 } from './brokerageCsvParser';
+import { detectIciciCsv, parseIciciCsv } from './regions/in/iciciCsv';
 import type {
   DetectedAccountHint,
   DetectedDocumentKind,
@@ -106,7 +107,9 @@ function isAmountHeaderCell(cell: string): boolean {
     cell === 'withdrawal' ||
     cell === 'deposit' ||
     cell.includes('withdrawal amt') ||
-    cell.includes('deposit amt')
+    cell.includes('deposit amt') ||
+    cell.includes('withdrawal amount') ||
+    cell.includes('deposit amount')
   );
 }
 
@@ -117,7 +120,9 @@ function isMerchantHeaderCell(cell: string): boolean {
     cell === 'description' ||
     cell === 'payee' ||
     cell === 'narration' ||
-    cell === 'particulars'
+    cell === 'particulars' ||
+    cell === 'transaction remarks' ||
+    cell === 'transaction details'
   );
 }
 
@@ -716,6 +721,12 @@ export function parseCsvStatementText(
       investmentActivities: brokRes.activities,
       warnings: brokRes.warnings,
     };
+  }
+
+  // Regional CSV dispatch (strictly after Robinhood Gold Card & Brokerage checks)
+  const iciciMode = detectIciciCsv(headers);
+  if (iciciMode) {
+    return parseIciciCsv(iciciMode, headers, dataRows, customRules, parseOpts);
   }
 
   return parseGenericCsv(filename, headers, dataRows, preambleRows, customRules, parseOpts);
