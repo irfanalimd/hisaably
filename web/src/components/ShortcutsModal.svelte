@@ -6,7 +6,7 @@
   const ACTION_SHORTCUTS = [
     { keys: ['⌘', 'K'], label: 'Ask Vault (natural-language search)' },
     { keys: ['N'], label: 'Quick Add Expense' },
-    { keys: ['I'], label: 'Open Import & OCR Studio' },
+    { keys: ['I'], label: 'Open Import' },
     { keys: ['?'], label: 'Toggle Keyboard Shortcuts' },
     { keys: ['Esc'], label: 'Close active modal or drawer' },
   ];
@@ -17,7 +17,7 @@
     { keys: ['3'], label: 'Subscriptions & Calendar' },
     { keys: ['4'], label: 'Investments Portfolio' },
     { keys: ['5'], label: 'Net Worth & Accounts' },
-    { keys: ['6'], label: 'Import & OCR Studio' },
+    { keys: ['6'], label: 'Import' },
   ];
 </script>
 

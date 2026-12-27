@@ -39,6 +39,7 @@ export function parseExtractedText(
       accountHint: csvRes.accountHint,
       transactions: csvRes.transactions,
       holdings: [],
+      investmentActivities: csvRes.investmentActivities,
       warnings: csvRes.warnings,
     };
   }

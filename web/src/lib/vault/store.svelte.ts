@@ -17,6 +17,7 @@ import type {
   AuthStatusResponse,
   Bucket,
   GitSyncStatus,
+  InvestmentActivity,
   InvestmentHolding,
   MerchantRule,
   NetWorthAccount,
@@ -28,11 +29,13 @@ import type {
   VaultData,
   WindowMode,
 } from '../types';
+import { buildInvestmentActivityHash } from '../parsers/brokerageCsvParser';
 import { buildImportHash, classifyMerchant, isGenericBankPrefix } from '../parsers/categorizer';
 import type { DetectedAccountHint } from '../parsers/types';
 import { convertCurrency, summarizeNetWorth, toISODate } from './analytics';
 import { createEmptyVault } from './defaults';
 import { isDraftDuplicateOfExisting } from './dedup';
+import { deriveHoldingsFromActivities } from './portfolioAnalytics';
 import {
   applyMerchantRulesToTransactions,
   applyTransactionPatch,
@@ -1118,6 +1121,154 @@ class VaultStore {
     this.mutate((v) => {
       v.holdings = v.holdings.filter((h) => h.id !== id);
     });
+  }
+
+  buildExistingInvestmentActivityHashes(): Set<string> {
+    const keys = new Set<string>();
+    for (const act of this.vault.investmentActivities) {
+      if (act.importedHash) keys.add(act.importedHash);
+      else {
+        keys.add(
+          buildInvestmentActivityHash(
+            act.date,
+            act.kind,
+            act.ticker,
+            act.quantity,
+            act.amount,
+            act.transCode || act.kind,
+            act.broker || 'Robinhood',
+          ),
+        );
+      }
+    }
+    return keys;
+  }
+
+  private syncBrokerHoldingsFromActivities(v: VaultData, brokers: Set<string>) {
+    const now = new Date().toISOString();
+    const brokerLower = new Set(Array.from(brokers).map((b) => b.toLowerCase()));
+    const scopedActs = v.investmentActivities.filter((a) =>
+      brokerLower.has((a.broker || 'Robinhood').toLowerCase()),
+    );
+    const derived = deriveHoldingsFromActivities(scopedActs, v.holdings);
+    const derivedKeys = new Set(
+      derived.map((h) => `${h.broker.toLowerCase()}::${h.symbol.toUpperCase()}`),
+    );
+
+    // Keep holdings from other brokers intact; replace holdings for affected brokers with derived open positions
+    const retained: InvestmentHolding[] = v.holdings.filter(
+      (h) => !brokerLower.has(h.broker.toLowerCase()),
+    );
+    for (const d of derived) {
+      const prev = v.holdings.find(
+        (ex) =>
+          ex.symbol.toUpperCase() === d.symbol.toUpperCase() &&
+          ex.broker.toLowerCase() === d.broker.toLowerCase(),
+      );
+      retained.push({
+        ...d,
+        id: prev?.id ?? crypto.randomUUID(),
+        updatedAt: now,
+      });
+    }
+    void derivedKeys;
+    v.holdings = retained;
+  }
+
+  addInvestmentActivities(items: Omit<InvestmentActivity, 'id' | 'createdAt'>[]) {
+    const existingKeys = this.buildExistingInvestmentActivityHashes();
+    let added = 0;
+    let skipped = 0;
+    const touchedBrokers = new Set<string>();
+
+    this.mutate((v) => {
+      const now = new Date().toISOString();
+      for (const item of items) {
+        const broker = item.broker || 'Robinhood';
+        const hash =
+          item.importedHash ||
+          buildInvestmentActivityHash(
+            item.date,
+            item.kind,
+            item.ticker,
+            item.quantity,
+            item.amount,
+            item.transCode || item.kind,
+            broker,
+          );
+        if (existingKeys.has(hash)) {
+          skipped++;
+          continue;
+        }
+        v.investmentActivities.push({
+          ...item,
+          broker,
+          importedHash: hash,
+          id: crypto.randomUUID(),
+          createdAt: now,
+        });
+        existingKeys.add(hash);
+        touchedBrokers.add(broker);
+        added++;
+      }
+
+      if (added > 0) {
+        v.investmentActivities.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        this.syncBrokerHoldingsFromActivities(v, touchedBrokers);
+      }
+    });
+
+    if (added > 0) {
+      this.recordNetWorthSnapshot();
+    }
+    return { added, skipped };
+  }
+
+  updateHoldingPrice(symbol: string, broker: string, newPrice: number) {
+    if (!Number.isFinite(newPrice) || newPrice <= 0) return;
+    const now = new Date().toISOString();
+    this.mutate((v) => {
+      const h = v.holdings.find(
+        (ex) =>
+          ex.symbol.toUpperCase() === symbol.toUpperCase() &&
+          ex.broker.toLowerCase() === broker.toLowerCase(),
+      );
+      if (!h) return;
+      h.currentPrice = Math.round(newPrice * 100) / 100;
+      h.marketValue = Math.round(h.quantity * h.currentPrice * 100) / 100;
+      h.updatedAt = now;
+    });
+    this.recordNetWorthSnapshot();
+  }
+
+  deleteInvestmentActivity(id: string) {
+    this.mutate((v) => {
+      const target = v.investmentActivities.find((a) => a.id === id);
+      if (!target) return;
+      const broker = target.broker || 'Robinhood';
+      v.investmentActivities = v.investmentActivities.filter((a) => a.id !== id);
+      this.syncBrokerHoldingsFromActivities(v, new Set([broker]));
+    });
+    this.recordNetWorthSnapshot();
+  }
+
+  clearInvestmentActivities(broker?: string) {
+    this.mutate((v) => {
+      const affected = new Set<string>();
+      if (broker && broker !== 'all') {
+        affected.add(broker);
+        v.investmentActivities = v.investmentActivities.filter(
+          (a) => (a.broker || 'Robinhood').toLowerCase() !== broker.toLowerCase(),
+        );
+      } else {
+        for (const a of v.investmentActivities) affected.add(a.broker || 'Robinhood');
+        v.investmentActivities = [];
+      }
+      if (affected.size > 0) {
+        this.syncBrokerHoldingsFromActivities(v, affected);
+      }
+    });
+    this.recordNetWorthSnapshot();
   }
 
   upsertNetWorthAccount(acc: Omit<NetWorthAccount, 'id' | 'updatedAt'> & { id?: string }) {

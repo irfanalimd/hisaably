@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    ArrowUpRight,
     Check,
     ClipboardPaste,
     FileText,
@@ -7,6 +8,7 @@
     Search,
     ShieldCheck,
     Sparkles,
+    TrendingUp,
     Upload,
     X,
   } from 'lucide-svelte';
@@ -17,6 +19,7 @@
   import type {
     DetectedAccountHint,
     IngestResult,
+    ParsedInvestmentActivityDraft,
     ParsedTransactionDraft,
   } from '../lib/parsers/types';
   import type { MerchantRule } from '../lib/types';
@@ -37,6 +40,13 @@
     _filename: string;
     _accountKey: string;
     _accountLabel: string;
+  }
+
+  interface DraftActivity extends ParsedInvestmentActivityDraft {
+    _uid: string;
+    _fileIdx: number;
+    _filename: string;
+    _accountFp?: string;
   }
 
   interface FileBadge {
@@ -73,6 +83,11 @@
   let lastFile = $state<File | null>(null);
   let result = $state<IngestResult | null>(null);
   let drafts = $state<DraftTx[]>([]);
+  let activityDrafts = $state<DraftActivity[]>([]);
+  let activityFilter = $state<'selected' | 'saved' | 'all'>('selected');
+  let activityKindFilter = $state<string>('all');
+  let activitySearch = $state('');
+  let activityVisibleCount = $state(PAGE_SIZE);
   let fileBadges = $state<FileBadge[]>([]);
   let sourceFilter = $state<string>('all');
   let reviewFilter = $state<'selected' | 'other' | 'saved' | 'all'>('selected');
@@ -82,6 +97,7 @@
   let batchRulePrompt = $state<BatchRulePrompt | null>(null);
   let pendingLearnedRules = $state<MerchantRule[]>([]);
   let toast = $state('');
+  let toastHasInvestments = $state(false);
   let aiBusy = $state(false);
   let error = $state('');
 
@@ -197,17 +213,92 @@
       ? result.holdings.filter((h) => h.selected && h.marketValue > 0).length
       : 0;
 
+    let newActivityCount = 0;
+    let alreadySavedActivityCount = 0;
+    for (const act of activityDrafts) {
+      if (act.alreadyImported) alreadySavedActivityCount++;
+      else if (act.selected) newActivityCount++;
+    }
+
     return {
       newCount,
       newOutflow,
       newInflow,
-      alreadySavedCount,
+      alreadySavedCount: alreadySavedCount + alreadySavedActivityCount,
       neutralTransferCount,
       neutralTransferVolume,
       holdingsToSave,
-      totalToSave: newCount + holdingsToSave,
+      newActivityCount,
+      alreadySavedActivityCount,
+      totalToSave: newCount + holdingsToSave + newActivityCount,
     };
   });
+
+  const activitySummary = $derived.by(() => {
+    let selected = 0;
+    let saved = 0;
+    let buys = 0;
+    let sells = 0;
+    let deposits = 0;
+    let dividends = 0;
+    let fees = 0;
+    const tickers = new Set<string>();
+    for (const act of activityDrafts) {
+      if (act.ticker) tickers.add(act.ticker);
+      if (act.alreadyImported) saved++;
+      else if (act.selected) selected++;
+      if (act.kind === 'buy') buys++;
+      else if (act.kind === 'sell') sells++;
+      else if (act.kind === 'deposit') deposits++;
+      else if (act.kind === 'dividend' || act.kind === 'divtax') dividends++;
+      else if (act.kind === 'fee') fees++;
+    }
+    return {
+      total: activityDrafts.length,
+      selected,
+      saved,
+      buys,
+      sells,
+      deposits,
+      dividends,
+      fees,
+      tickerCount: tickers.size,
+      firstDate: activityDrafts[0]?.date ?? '',
+      lastDate: activityDrafts[activityDrafts.length - 1]?.date ?? '',
+    };
+  });
+
+  const filteredActivities = $derived.by(() => {
+    const q = activitySearch.trim().toLowerCase();
+    const out: DraftActivity[] = [];
+    for (const act of activityDrafts) {
+      if (activityFilter === 'selected' && (!act.selected || act.alreadyImported)) continue;
+      if (activityFilter === 'saved' && !act.alreadyImported) continue;
+      if (activityKindFilter !== 'all') {
+        if (activityKindFilter === 'dividend') {
+          if (act.kind !== 'dividend' && act.kind !== 'divtax') continue;
+        } else if (act.kind !== activityKindFilter) {
+          continue;
+        }
+      }
+      if (q) {
+        const hit =
+          act.ticker.toLowerCase().includes(q) ||
+          act.name.toLowerCase().includes(q) ||
+          act.transCode.toLowerCase().includes(q) ||
+          act.kind.toLowerCase().includes(q) ||
+          act.date.includes(q);
+        if (!hit) continue;
+      }
+      out.push(act);
+    }
+    return out;
+  });
+
+  const visibleActivities = $derived(filteredActivities.slice(0, activityVisibleCount));
+  const remainingActivities = $derived(
+    Math.max(0, filteredActivities.length - visibleActivities.length),
+  );
 
   const scopedDrafts = $derived.by(() => {
     if (sourceFilter === 'all') return drafts;
@@ -292,6 +383,11 @@
   function clearBatch() {
     result = null;
     drafts = [];
+    activityDrafts = [];
+    activityFilter = 'selected';
+    activityKindFilter = 'all';
+    activitySearch = '';
+    activityVisibleCount = PAGE_SIZE;
     fileBadges = [];
     sourceFilter = 'all';
     reviewFilter = 'selected';
@@ -367,6 +463,7 @@
 
     error = '';
     toast = '';
+    toastHasInvestments = false;
     batchRulePrompt = null;
     pendingLearnedRules = [];
     processing = true;
@@ -377,7 +474,9 @@
       const filenames: string[] = [];
       const badges: FileBadge[] = [];
       const nextDrafts: DraftTx[] = [];
+      const nextActivityDrafts: DraftActivity[] = [];
       const existingKeys = vaultStore.buildExistingTxFingerprints();
+      const existingActivityKeys = vaultStore.buildExistingInvestmentActivityHashes();
       const batchAcceptedTxs: import('../lib/types').Transaction[] = [];
 
       for (let i = 0; i < list.length; i++) {
@@ -456,11 +555,34 @@
 
         nextDrafts.push(...checkedTxs);
 
+        const matchedBrokerAcc = res.accountHint
+          ? vaultStore.findMatchingAccount(res.accountHint)
+          : undefined;
+        const checkedActivities: DraftActivity[] = (res.investmentActivities ?? []).map((act) => {
+          const alreadyImported = existingActivityKeys.has(act.importedHash);
+          if (alreadyImported) {
+            dupes++;
+          } else {
+            existingActivityKeys.add(act.importedHash);
+          }
+          return {
+            ...act,
+            accountId: matchedBrokerAcc?.id,
+            alreadyImported,
+            selected: alreadyImported ? false : act.selected,
+            _uid: `act-${++uidCounter}`,
+            _fileIdx: i,
+            _filename: f.name,
+            _accountFp: res.accountHint?.fingerprint,
+          };
+        });
+        nextActivityDrafts.push(...checkedActivities);
+
         badges.push({
           index: i,
           filename: f.name,
           kindLabel: res.kindLabel,
-          count: checkedTxs.length + res.holdings.length,
+          count: checkedTxs.length + res.holdings.length + checkedActivities.length,
           dupes,
           accountHint: res.accountHint,
           accountHints: hints,
@@ -471,10 +593,15 @@
             ...res,
             transactions: checkedTxs,
             holdings: [...res.holdings],
+            investmentActivities: checkedActivities,
             warnings: [...res.warnings],
           };
         } else {
           combined.holdings.push(...res.holdings);
+          combined.investmentActivities = [
+            ...(combined.investmentActivities ?? []),
+            ...checkedActivities,
+          ];
           combined.warnings.push(...res.warnings);
           combined.rawText += `\n\n--- ${f.name} ---\n` + res.rawText;
         }
@@ -491,6 +618,15 @@
 
       fileBadges = badges;
       drafts = nextDrafts;
+      activityDrafts = nextActivityDrafts;
+      activityFilter = nextActivityDrafts.some((a) => a.selected && !a.alreadyImported)
+        ? 'selected'
+        : nextActivityDrafts.some((a) => a.alreadyImported)
+          ? 'saved'
+          : 'all';
+      activityKindFilter = 'all';
+      activitySearch = '';
+      activityVisibleCount = PAGE_SIZE;
       sourceFilter = 'all';
       searchQuery = '';
       visibleCount = PAGE_SIZE;
@@ -616,6 +752,39 @@
       );
     }
 
+    let savedInvestments = false;
+    const selectedActivities = activityDrafts.filter((a) => a.selected && !a.alreadyImported);
+    if (selectedActivities.length > 0) {
+      const { added, skipped } = vaultStore.addInvestmentActivities(
+        selectedActivities.map((a) => ({
+          date: a.date,
+          kind: a.kind,
+          ticker: a.ticker,
+          name: a.name,
+          transCode: a.transCode,
+          quantity: a.quantity,
+          price: a.price,
+          amount: a.amount,
+          currency: a.currency,
+          broker: a.broker,
+          accountId: a.accountId ?? (a._accountFp ? fpToAccountId.get(a._accountFp) : undefined),
+          assetClass: a.assetClass,
+          cashback: a.cashback,
+          importedHash: a.importedHash,
+        })),
+      );
+      savedInvestments = true;
+      msgParts.push(
+        `${added} investment event${added === 1 ? '' : 's'} encrypted & synced` +
+          (skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)` : ''),
+      );
+    } else if (activityDrafts.some((a) => a.alreadyImported)) {
+      savedInvestments = true;
+      msgParts.push(
+        'All brokerage activity rows from this CSV are already in your vault (0 duplicates added)',
+      );
+    }
+
     const selectedHoldings = result.holdings.filter((h) => h.selected && h.marketValue > 0);
     if (selectedHoldings.length > 0) {
       vaultStore.upsertHoldings(
@@ -632,6 +801,7 @@
           broker: h.broker,
         })),
       );
+      savedInvestments = true;
       msgParts.push(
         `${selectedHoldings.length} investment holding${selectedHoldings.length === 1 ? '' : 's'} updated`,
       );
@@ -644,6 +814,7 @@
     }
 
     toast = msgParts.length > 0 ? msgParts.join(' · ') : 'Nothing selected to save.';
+    toastHasInvestments = savedInvestments;
     clearBatch();
   }
 
@@ -686,11 +857,11 @@
     <div>
       <div class="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent)]">
         <ShieldCheck class="w-3.5 h-3.5" />
-        Local-First CSV, PDF & OCR Engine
+        Local-First Statement & Screenshot Import
       </div>
-      <h1 class="text-3xl font-semibold tracking-tight mt-1">Smart Import Studio</h1>
+      <h1 class="text-3xl font-semibold tracking-tight mt-1">Import</h1>
       <p class="text-xs text-[var(--text-muted)] mt-1">
-        Auto-detects Robinhood Gold Card CSV · BofA, Chase, SBI & ICICI PDFs/CSVs · Apple Pay, GPay, PhonePe, Paytm, UPI screenshots · Investment PDFs.
+        Auto-detects Robinhood Brokerage &amp; Gold Card CSVs · BofA, Chase, SBI &amp; ICICI PDFs/CSVs · Investment PDFs · Apple Pay, GPay, PhonePe, Paytm &amp; UPI screenshots.
       </p>
     </div>
 
@@ -746,7 +917,10 @@
 
     <div class="mt-4 flex flex-wrap items-center justify-center gap-2 text-[11px] text-[var(--text-faint)]">
       <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface">
-        <FileText class="w-3 h-3" /> Robinhood Gold CSV · BofA · Chase · SBI · ICICI
+        <FileText class="w-3 h-3" /> BofA · Chase · Robinhood Gold · SBI · ICICI
+      </span>
+      <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface">
+        <TrendingUp class="w-3 h-3" /> Robinhood Brokerage CSV &amp; Investment PDFs
       </span>
       <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface">
         <ImageIcon class="w-3 h-3" /> Apple Pay · GPay · PhonePe · Paytm · UPI
@@ -779,9 +953,21 @@
   {/if}
 
   {#if toast}
-    <div class="text-xs text-[var(--accent)] bg-[var(--accent-soft)] px-4 py-3 rounded-xl flex items-center gap-2 font-medium">
-      <Check class="w-4 h-4 shrink-0" />
-      <span>{toast}</span>
+    <div class="text-xs text-[var(--accent)] bg-[var(--accent-soft)] px-4 py-3 rounded-xl flex flex-wrap items-center justify-between gap-2 font-medium">
+      <span class="inline-flex items-center gap-2">
+        <Check class="w-4 h-4 shrink-0" />
+        <span>{toast}</span>
+      </span>
+      {#if toastHasInvestments}
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 font-semibold underline hover:opacity-80"
+          onclick={() => (vaultStore.activeModule = 'investments')}
+        >
+          View Investments
+          <ArrowUpRight class="w-3.5 h-3.5" />
+        </button>
+      {/if}
     </div>
   {/if}
 
@@ -838,12 +1024,17 @@
       </div>
 
       <!-- Pre-Save Reconciliation Summary Bar -->
-      {#if drafts.length > 0 || detectedAccounts.length > 0}
+      {#if drafts.length > 0 || activityDrafts.length > 0 || detectedAccounts.length > 0}
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[var(--border)] hairline-b">
           <div class="bg-[var(--bg-elevated)] px-4 py-3">
             <div class="text-[11px] font-medium text-[var(--text-muted)]">New to Save</div>
             <div class="mt-1 flex items-baseline gap-2">
-              <span class="text-lg font-semibold tabular">{reconciliation.newCount}</span>
+              <span class="text-lg font-semibold tabular">{reconciliation.totalToSave}</span>
+              {#if reconciliation.newActivityCount > 0}
+                <span class="text-[11px] text-[var(--accent)] tabular font-medium">
+                  {reconciliation.newActivityCount} brokerage
+                </span>
+              {/if}
               {#if reconciliation.holdingsToSave > 0}
                 <span class="text-[11px] text-[var(--text-muted)] tabular">
                   +{reconciliation.holdingsToSave} holding{reconciliation.holdingsToSave === 1 ? '' : 's'}
@@ -851,7 +1042,13 @@
               {/if}
             </div>
             <div class="mt-0.5 text-[11px] text-[var(--text-muted)] tabular truncate">
-              Out {formatMoney(reconciliation.newOutflow, displayCurrency)} · In {formatMoney(reconciliation.newInflow, displayCurrency)}
+              {#if drafts.length > 0}
+                Out {formatMoney(reconciliation.newOutflow, displayCurrency)} · In {formatMoney(reconciliation.newInflow, displayCurrency)}
+              {:else if activityDrafts.length > 0}
+                {activitySummary.tickerCount} tickers · {activitySummary.firstDate} → {activitySummary.lastDate}
+              {:else}
+                Ready to encrypt
+              {/if}
             </div>
           </div>
 
@@ -1204,9 +1401,210 @@
         {/if}
       {/if}
 
+      <!-- Brokerage / Investment Activity Draft Table -->
+      {#if activityDrafts.length > 0}
+        <div class="{drafts.length > 0 ? 'hairline-t' : ''}">
+          <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)]/40 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="inline-flex items-center gap-1.5 font-semibold text-[var(--text)] mr-1">
+                  <TrendingUp class="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Brokerage Activity
+                </span>
+                {#each [
+                  ['all', `All (${activitySummary.total})`],
+                  ['buy', `Buys (${activitySummary.buys})`],
+                  ['sell', `Sells (${activitySummary.sells})`],
+                  ['deposit', `Deposits (${activitySummary.deposits})`],
+                  ['dividend', `Dividends (${activitySummary.dividends})`],
+                  ['fee', `Fees (${activitySummary.fees})`],
+                ] as [k, lbl] (k)}
+                  <button
+                    type="button"
+                    class="px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-colors {activityKindFilter === k
+                      ? 'bg-[var(--text)] text-[var(--bg)]'
+                      : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                    onclick={() => {
+                      activityKindFilter = k;
+                      activityVisibleCount = PAGE_SIZE;
+                    }}
+                  >
+                    {lbl}
+                  </button>
+                {/each}
+              </div>
+
+              <div class="flex items-center gap-1 rounded-full surface-subtle p-0.5 text-[11px] font-medium">
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-full transition-colors {activityFilter === 'selected'
+                    ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                    : 'text-[var(--text-muted)]'}"
+                  onclick={() => {
+                    activityFilter = 'selected';
+                    activityVisibleCount = PAGE_SIZE;
+                  }}
+                >
+                  New ({activitySummary.selected})
+                </button>
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-full transition-colors {activityFilter === 'saved'
+                    ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                    : 'text-[var(--text-muted)]'}"
+                  onclick={() => {
+                    activityFilter = 'saved';
+                    activityVisibleCount = PAGE_SIZE;
+                  }}
+                >
+                  Already Saved ({activitySummary.saved})
+                </button>
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-full transition-colors {activityFilter === 'all'
+                    ? 'bg-[var(--bg)] text-[var(--text)] shadow-xs'
+                    : 'text-[var(--text-muted)]'}"
+                  onclick={() => {
+                    activityFilter = 'all';
+                    activityVisibleCount = PAGE_SIZE;
+                  }}
+                >
+                  All ({activitySummary.total})
+                </button>
+              </div>
+            </div>
+
+            <div class="relative max-w-md">
+              <Search class="w-3.5 h-3.5 text-[var(--text-faint)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                aria-label="Search brokerage activity rows"
+                placeholder="Search ticker, security, code, date..."
+                value={activitySearch}
+                oninput={(e) => {
+                  activitySearch = e.currentTarget.value;
+                  activityVisibleCount = PAGE_SIZE;
+                }}
+                class="input-clean w-full py-1.5 pl-8 pr-7 text-xs"
+              />
+              {#if activitySearch}
+                <button
+                  type="button"
+                  aria-label="Clear brokerage search"
+                  class="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-faint)] hover:text-[var(--text)]"
+                  onclick={() => {
+                    activitySearch = '';
+                    activityVisibleCount = PAGE_SIZE;
+                  }}
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              {/if}
+            </div>
+          </div>
+
+          {#if visibleActivities.length > 0}
+            <div class="divide-y divide-[var(--border)]">
+              {#each visibleActivities as act (act._uid)}
+                <div class="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center gap-2.5 text-xs {act.alreadyImported ? 'opacity-45' : ''}">
+                  <input
+                    type="checkbox"
+                    bind:checked={act.selected}
+                    disabled={act.alreadyImported}
+                    title={act.alreadyImported
+                      ? 'Already in your vault — skipped to prevent duplicates'
+                      : 'Include brokerage activity event'}
+                    class="accent-[var(--accent)] w-4 h-4 shrink-0"
+                  />
+                  {#if act.alreadyImported}
+                    <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                      Saved
+                    </span>
+                  {/if}
+                  <span class="tabular text-[var(--text-muted)] w-[84px] shrink-0">{act.date}</span>
+                  <span
+                    class="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full shrink-0 {act.kind === 'buy'
+                      ? 'bg-blue-500/12 text-blue-600 dark:text-blue-400'
+                      : act.kind === 'sell'
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                        : act.kind === 'dividend'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : act.kind === 'deposit'
+                            ? 'bg-teal-500/12 text-teal-600 dark:text-teal-400'
+                            : act.kind === 'fee' || act.kind === 'divtax'
+                              ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                              : 'surface-subtle text-[var(--text-muted)]'}"
+                  >
+                    {act.transCode}
+                  </span>
+                  <span class="font-semibold w-[64px] shrink-0 truncate">
+                    {act.ticker || '—'}
+                  </span>
+                  <span class="text-[var(--text-muted)] flex-1 min-w-[140px] truncate" title={act.name}>
+                    {act.name}
+                  </span>
+                  <span class="tabular text-[var(--text-muted)] w-[90px] text-right shrink-0">
+                    {act.quantity > 0 ? `${act.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 })} sh` : '—'}
+                  </span>
+                  <span class="tabular text-[var(--text-muted)] w-[76px] text-right shrink-0 hidden md:inline">
+                    {act.price !== undefined ? formatMoney(act.price, act.currency) : '—'}
+                  </span>
+                  <span
+                    class="tabular font-semibold w-[96px] text-right shrink-0 {act.amount >= 0
+                      ? 'text-[var(--accent)]'
+                      : 'text-[var(--text)]'}"
+                  >
+                    {act.amount > 0 ? '+' : ''}{formatMoney(act.amount, act.currency)}
+                  </span>
+                </div>
+              {/each}
+            </div>
+
+            {#if filteredActivities.length > PAGE_SIZE || remainingActivities > 0}
+              <div class="px-4 py-3 hairline-t bg-[var(--bg-subtle)]/50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span class="text-[var(--text-muted)] tabular">
+                  Showing <strong class="text-[var(--text)]">{visibleActivities.length}</strong> of
+                  <strong class="text-[var(--text)]">{filteredActivities.length}</strong> brokerage events
+                </span>
+                <div class="flex items-center gap-2">
+                  {#if remainingActivities > 0}
+                    <button
+                      type="button"
+                      class="surface px-3 py-1 rounded-full text-xs font-medium hover:border-[var(--text)] transition-colors"
+                      onclick={() => (activityVisibleCount += PAGE_SIZE)}
+                    >
+                      Show {Math.min(PAGE_SIZE, remainingActivities)} more
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-ghost px-3 py-1 text-xs font-medium"
+                      onclick={() => (activityVisibleCount = filteredActivities.length)}
+                    >
+                      Show all
+                    </button>
+                  {:else}
+                    <button
+                      type="button"
+                      class="btn-ghost px-3 py-1 text-xs font-medium"
+                      onclick={() => (activityVisibleCount = PAGE_SIZE)}
+                    >
+                      Show first {PAGE_SIZE}
+                    </button>
+                  {/if}
+                </div>
+              </div>
+            {/if}
+          {:else}
+            <div class="px-4 py-8 text-center text-xs text-[var(--text-muted)]">
+              No brokerage activity rows match the current filter.
+            </div>
+          {/if}
+        </div>
+      {/if}
+
       <!-- Investment Holdings Draft Table -->
       {#if result.holdings.length > 0}
-        <div class="divide-y divide-[var(--border)] {drafts.length > 0 ? 'hairline-t' : ''}">
+        <div class="divide-y divide-[var(--border)] {drafts.length > 0 || activityDrafts.length > 0 ? 'hairline-t' : ''}">
           {#each result.holdings as h}
             <div class="px-4 py-3 grid grid-cols-12 gap-2 items-center text-xs">
               <div class="col-span-1">

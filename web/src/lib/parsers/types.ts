@@ -1,4 +1,4 @@
-import type { AccountType, AssetClass, Currency } from '../types';
+import type { AccountType, AssetClass, Currency, InvestmentActivityKind } from '../types';
 
 export type DetectedDocumentKind =
   | 'sbi_statement'
@@ -7,6 +7,8 @@ export type DetectedDocumentKind =
   | 'chase_statement'
   | 'robinhood_card_statement'
   | 'robinhood_card_csv'
+  | 'robinhood_brokerage_csv'
+  | 'brokerage_activity_csv'
   | 'generic_csv_statement'
   | 'generic_bank_statement'
   | 'apple_pay_screenshot'
@@ -64,6 +66,25 @@ export interface ParsedHoldingDraft {
   selected: boolean;
 }
 
+export interface ParsedInvestmentActivityDraft {
+  date: string; // YYYY-MM-DD
+  kind: InvestmentActivityKind;
+  ticker: string;
+  name: string;
+  transCode: string;
+  quantity: number;
+  price?: number;
+  amount: number; // signed cash flow
+  currency: Currency;
+  broker: string;
+  accountId?: string;
+  assetClass?: AssetClass;
+  cashback?: boolean;
+  importedHash: string;
+  selected: boolean;
+  alreadyImported?: boolean;
+}
+
 export interface IngestResult {
   filename: string;
   kind: DetectedDocumentKind;
@@ -74,5 +95,6 @@ export interface IngestResult {
   accountHints?: DetectedAccountHint[];
   transactions: ParsedTransactionDraft[];
   holdings: ParsedHoldingDraft[];
+  investmentActivities?: ParsedInvestmentActivityDraft[];
   warnings: string[];
 }

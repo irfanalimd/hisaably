@@ -35,12 +35,12 @@ export const MODULE_REGISTRY: HisablyModuleMeta[] = [
   },
   {
     id: 'ingest',
-    label: 'Import & OCR',
+    label: 'Import',
     shortLabel: 'Import',
     icon: 'scan-line',
     group: 'core',
     mobilePin: true,
-    description: 'Screenshots (Apple Pay/UPI) & Bank/Investment PDFs',
+    description: 'Bank, credit card & brokerage CSVs, PDFs, and payment screenshots',
   },
   {
     id: 'subscriptions',

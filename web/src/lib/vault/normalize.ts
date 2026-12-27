@@ -1,4 +1,5 @@
-import type { Account, AccountType, VaultData } from '../types';
+import type { Account, AccountType, InvestmentActivity, VaultData } from '../types';
+import { buildInvestmentActivityHash } from '../parsers/brokerageCsvParser';
 import {
   ATM_WITHDRAWAL_RE,
   CARD_BILL_PAYOFF_RE,
@@ -328,6 +329,30 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
   // (preserves split legs, opposite-direction purchase+refund pairs, and same-statement #2 occurrences!)
   const { transactions: dedupedTransactions } = deduplicateTransactions(linkedTransactions);
 
+  // Deduplicate investment activities losslessly by deterministic importedHash (backward compatible with older vaults)
+  const seenInvHashes = new Set<string>();
+  const investmentActivities: InvestmentActivity[] = [];
+  for (const act of raw.investmentActivities ?? []) {
+    const hash =
+      act.importedHash ||
+      buildInvestmentActivityHash(
+        act.date,
+        act.kind,
+        act.ticker,
+        act.quantity,
+        act.amount,
+        act.transCode || act.kind,
+        act.broker || 'Robinhood',
+      );
+    if (seenInvHashes.has(hash)) continue;
+    seenInvHashes.add(hash);
+    investmentActivities.push({
+      ...act,
+      importedHash: hash,
+    });
+  }
+  investmentActivities.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+
   return {
     ...base,
     ...raw,
@@ -338,6 +363,7 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
     transactions: dedupedTransactions,
     subscriptions: raw.subscriptions ?? [],
     holdings: raw.holdings ?? [],
+    investmentActivities,
     netWorthAccounts: raw.netWorthAccounts ?? [],
     netWorthHistory: raw.netWorthHistory ?? [],
     merchantRules: cleanedRules,
