@@ -247,12 +247,16 @@ export type CashflowRole = 'income' | 'spend' | 'refund' | 'investment' | 'trans
 export function classifyCashflowRole(
   tx: Transaction,
   bucketMap: Map<string, Bucket>,
+  accountMap?: Map<string, Account>,
 ): CashflowRole {
   if (isTransferBucket(tx.bucketId, bucketMap)) return 'transfer';
   if (isInvestmentBucket(tx.bucketId, bucketMap)) return 'investment';
   if (tx.direction === 'credit') {
     if (isIncomeBucket(tx.bucketId, bucketMap)) return 'income';
-    const isCardSource = /\b(card|amex|sapphire|freedom|discover)\b/i.test(tx.source || '');
+    const linkedAcc = tx.accountId ? accountMap?.get(tx.accountId) : undefined;
+    const isCardSource =
+      linkedAcc?.type === 'credit_card' ||
+      /\b(card|amex|sapphire|freedom|discover)\b/i.test(tx.source || '');
     if (!isCardSource && resolveRootBucketId(tx.bucketId, bucketMap) === 'other') {
       return 'income';
     }

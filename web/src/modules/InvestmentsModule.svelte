@@ -16,18 +16,20 @@
   const summary = $derived(summarizePortfolio(vaultStore.vault.holdings, prefs));
   const ytdRange = $derived(resolveDateRange('ytd', prefs));
 
-  // Auto-surfaced brokerage contributions detected from bank statements (e.g. RH BROKERAGE DEPOSIT)
+  // Auto-surfaced NET brokerage contributions detected from bank statements (deposits minus withdrawals)
   const brokerageContributions = $derived.by(() => {
     const txs = vaultStore.vault.transactions.filter(
       (t) =>
-        t.direction === 'debit' &&
         t.date >= ytdRange.start &&
         t.date <= ytdRange.end &&
         isInvestmentBucket(t.bucketId, bucketMap),
     );
-    const total = txs.reduce(
-      (sum, t) => sum + convertCurrency(t.amount, t.currency, currency, prefs.usdToInrRate),
+    const total = Math.max(
       0,
+      txs.reduce((sum, t) => {
+        const val = convertCurrency(t.amount, t.currency, currency, prefs.usdToInrRate);
+        return sum + (t.direction === 'debit' ? val : -val);
+      }, 0),
     );
     return { txs: txs.slice(0, 6), count: txs.length, total };
   });

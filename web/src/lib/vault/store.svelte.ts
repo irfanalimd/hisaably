@@ -28,10 +28,11 @@ import type {
   VaultData,
   WindowMode,
 } from '../types';
-import { buildImportHash, classifyMerchant } from '../parsers/categorizer';
+import { buildImportHash, classifyMerchant, isGenericBankPrefix } from '../parsers/categorizer';
 import type { DetectedAccountHint } from '../parsers/types';
 import { convertCurrency, summarizeNetWorth, toISODate } from './analytics';
 import { createEmptyVault } from './defaults';
+import { isDraftDuplicateOfExisting } from './dedup';
 import {
   applyMerchantRulesToTransactions,
   applyTransactionPatch,
@@ -360,7 +361,15 @@ class VaultStore {
       const rec = await api.getVault();
       if (rec.ciphertext && rec.iv) {
         const decrypted = await decryptVault(this.dek, rec.ciphertext, rec.iv);
-        this.vault = this.normalizeVault(decrypted);
+        const normalized = this.normalizeVault(decrypted);
+        const healedOrDeduped =
+          normalized.transactions.length !== (decrypted.transactions?.length ?? 0) ||
+          normalized.merchantRules.length !== (decrypted.merchantRules?.length ?? 0) ||
+          normalized.transactions.some((tx, idx) => {
+            const orig = decrypted.transactions?.[idx];
+            return !orig || orig.direction !== tx.direction || orig.bucketId !== tx.bucketId;
+          });
+        this.vault = normalized;
         this.vaultVersion = rec.version;
         this.lastSyncedAt = rec.lastSyncedAt ?? rec.updatedAt;
         await saveEncryptedCache(this.user.id, {
@@ -369,6 +378,11 @@ class VaultStore {
           iv: rec.iv,
           updatedAt: rec.updatedAt,
         });
+        if (healedOrDeduped) {
+          // Persist auto-healed/deduplicated vault automatically once unlocked
+          this.vault.updatedAt = new Date().toISOString();
+          setTimeout(() => this.scheduleEncryptedSync(), 300);
+        }
       } else {
         this.vault = createEmptyVault();
         this.vaultVersion = rec.version || 1;
@@ -581,19 +595,17 @@ class VaultStore {
       const occ = (occCounts.get(base) ?? 0) + 1;
       occCounts.set(base, occ);
       keys.add(buildImportHash(t.date, t.amount, t.currency, t.merchant, t.direction, occ));
-      // Also match legacy hashes saved without direction (pre-PR#7)
-      const legacyBase = `${t.date}|${t.amount.toFixed(2)}|${t.currency}|${t.merchant
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, '')
-        .slice(0, 28)}`;
-      keys.add(legacyBase);
     }
     return keys;
   }
 
   isDraftAlreadyImported(
-    draft: Pick<Transaction, 'date' | 'amount' | 'currency' | 'merchant' | 'direction' | 'importedHash'>,
+    draft: Pick<
+      Transaction,
+      'date' | 'amount' | 'currency' | 'merchant' | 'direction' | 'importedHash' | 'source' | 'accountId' | 'note'
+    >,
     existingKeys = this.buildExistingTxFingerprints(),
+    extraExisting: Transaction[] = [],
   ): boolean {
     if (draft.importedHash && existingKeys.has(draft.importedHash)) return true;
     const base = buildImportHash(
@@ -605,6 +617,9 @@ class VaultStore {
       1,
     );
     if (!draft.importedHash?.includes('#') && existingKeys.has(base)) return true;
+    // Also catch merchant-drifted and ±1-2 day post-date duplicates automatically!
+    if (isDraftDuplicateOfExisting(draft, this.vault.transactions)) return true;
+    if (extraExisting.length > 0 && isDraftDuplicateOfExisting(draft, extraExisting)) return true;
     return false;
   }
 
@@ -743,20 +758,12 @@ class VaultStore {
           item.importedHash ||
           buildImportHash(item.date, item.amount, item.currency, item.merchant, item.direction, 1);
 
-        if (existingKeys.has(hash)) {
+        if (
+          existingKeys.has(hash) ||
+          isDraftDuplicateOfExisting({ ...item, importedHash: hash }, v.transactions)
+        ) {
           skipped++;
           continue;
-        }
-        // Also prevent duplicate against legacy un-directioned hash when occurrence is 1
-        if (!hash.includes('#')) {
-          const legacyKey = `${item.date}|${item.amount.toFixed(2)}|${item.currency}|${item.merchant
-            .toLowerCase()
-            .replace(/[^a-z0-9]/g, '')
-            .slice(0, 28)}`;
-          if (existingKeys.has(legacyKey)) {
-            skipped++;
-            continue;
-          }
         }
 
         const id = crypto.randomUUID();
@@ -835,7 +842,7 @@ class VaultStore {
           .split(/\s+/)
           .slice(0, 2)
           .join(' ');
-        if (pattern.length >= 3) {
+        if (pattern.length >= 3 && !isGenericBankPrefix(pattern)) {
           const existing = v.merchantRules.find((r) => r.pattern === pattern);
           if (existing) {
             existing.bucketId = bucketId;

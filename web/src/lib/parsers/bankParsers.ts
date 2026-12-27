@@ -86,11 +86,11 @@ export function detectBankKind(text: string): {
   }
 
   if (
-    lower.includes('state bank of india') ||
-    lower.includes('sbi card') ||
-    /\bsbi\b/.test(lower) ||
-    lower.includes('onlinesbi') ||
-    lower.includes('sbin0')
+    headLower.includes('state bank of india') ||
+    headLower.includes('sbi card') ||
+    headLower.includes('onlinesbi') ||
+    headLower.includes('sbin0') ||
+    (/\bsbi\b/.test(headLower) && /₹|\binr\b|\brs\.?\b|ifsc/i.test(text))
   ) {
     return {
       kind: 'sbi_statement',
@@ -100,7 +100,11 @@ export function detectBankKind(text: string): {
       isCard,
     };
   }
-  if (lower.includes('icici bank') || /\bicici\b/.test(lower) || lower.includes('icic0')) {
+  if (
+    headLower.includes('icici bank') ||
+    headLower.includes('icic0') ||
+    (/\bicici\b/.test(headLower) && /₹|\binr\b|\brs\.?\b|ifsc/i.test(text))
+  ) {
     return {
       kind: 'icici_statement',
       label: isCard ? 'ICICI Credit Card' : 'ICICI Bank Account',
@@ -122,10 +126,12 @@ export function detectBankKind(text: string): {
     headLower.includes('freedom flex')
   ) {
     let label = isCard ? 'Chase Credit Card' : isSavings ? 'Chase Savings' : 'Chase Checking';
-    if (lower.includes('sapphire preferred')) label = 'Chase Sapphire Preferred';
-    else if (lower.includes('sapphire reserve')) label = 'Chase Sapphire Reserve';
-    else if (lower.includes('freedom unlimited')) label = 'Chase Freedom Unlimited';
-    else if (lower.includes('freedom flex')) label = 'Chase Freedom Flex';
+    if (isCard) {
+      if (lower.includes('sapphire preferred')) label = 'Chase Sapphire Preferred';
+      else if (lower.includes('sapphire reserve')) label = 'Chase Sapphire Reserve';
+      else if (lower.includes('freedom unlimited')) label = 'Chase Freedom Unlimited';
+      else if (lower.includes('freedom flex')) label = 'Chase Freedom Flex';
+    }
     return {
       kind: 'chase_statement',
       label,
@@ -168,10 +174,12 @@ export function detectBankKind(text: string): {
     lower.includes('freedom flex')
   ) {
     let label = isCard ? 'Chase Credit Card' : isSavings ? 'Chase Savings' : 'Chase Checking';
-    if (lower.includes('sapphire preferred')) label = 'Chase Sapphire Preferred';
-    else if (lower.includes('sapphire reserve')) label = 'Chase Sapphire Reserve';
-    else if (lower.includes('freedom unlimited')) label = 'Chase Freedom Unlimited';
-    else if (lower.includes('freedom flex')) label = 'Chase Freedom Flex';
+    if (isCard) {
+      if (lower.includes('sapphire preferred')) label = 'Chase Sapphire Preferred';
+      else if (lower.includes('sapphire reserve')) label = 'Chase Sapphire Reserve';
+      else if (lower.includes('freedom unlimited')) label = 'Chase Freedom Unlimited';
+      else if (lower.includes('freedom flex')) label = 'Chase Freedom Flex';
+    }
     return {
       kind: 'chase_statement',
       label,
@@ -255,10 +263,11 @@ interface StatementPeriodHint {
 function inferStatementPeriod(text: string): StatementPeriodHint {
   const norm = normalizeLine(text.slice(0, 2800));
 
-  // 1. Explicit full month-name range (e.g. "October 14, 2026 through November 12, 2026",
+  // 1. Explicit full month-name range (with OR without first year:
+  //    "October 14, 2026 through November 12, 2026", "October 14 - November 12, 2026",
   //    "May 9, 2026 to June 9, 2026", "December 14, 2025 - January 13, 2026")
   const monthNameRange = norm.match(
-    /\b[A-Za-z]{3,9}\s+\d{1,2},?\s+20\d{2}\s*(?:to|through|-)\s*([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(20\d{2})\b/i,
+    /\b[A-Za-z]{3,9}\s+\d{1,2}(?:,?\s+20\d{2})?\s*(?:to|through|-)\s*([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(20\d{2})\b/i,
   );
   if (monthNameRange) {
     const m = MONTHS[monthNameRange[1].slice(0, 3).toLowerCase()];
@@ -340,10 +349,10 @@ function extractAccountHint(
 
   let endingBalance: number | undefined;
   const endBalMatch =
-    norm.match(/ending balance(?:\s+on\s+[A-Za-z]+\s+\d{1,2},?\s+\d{4})?\s+\$?([\d,]+\.\d{2})/i) ??
-    norm.match(/new balance total\s+\$?([\d,]+\.\d{2})/i) ??
-    norm.match(/new balance\s+\$?([\d,]+\.\d{2})/i) ??
-    norm.match(/closing balance\s+(?:₹|inr|rs\.?)?\s*([\d,]+\.\d{2})/i);
+    norm.match(/ending balance(?:\s+on\s+[A-Za-z]+\s+\d{1,2},?\s+\d{4})?\s+(-?\$?[\d,]+\.\d{2})/i) ??
+    norm.match(/new balance total\s+(-?\$?[\d,]+\.\d{2})/i) ??
+    norm.match(/new balance\s+(-?\$?[\d,]+\.\d{2})/i) ??
+    norm.match(/closing balance\s+(?:₹|inr|rs\.?)?\s*(-?[\d,]+\.\d{2})/i);
   if (endBalMatch) {
     const val = parseAmount(endBalMatch[1]);
     if (Number.isFinite(val)) endingBalance = val;
@@ -753,7 +762,7 @@ function parseChase(
   const occCounts = new Map<string, number>();
 
   const lineRe =
-    /^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+(?:\d{1,2}\/\d{1,2}\s+)?(.+?)\s+(-?\$?\d{1,3}(?:,\d{3})*\.\d{2})(?:\s+-?\$?\d{1,3}(?:,\d{3})*\.\d{2})?$/;
+    /^(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s+(?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s+)?(.+?)\s+([-+]?\$?\d{1,3}(?:,\d{3})*\.\d{2})(?:\s+[-+]?\$?\d{1,3}(?:,\d{3})*\.\d{2})?$/;
 
   // Check if this is a Combined Chase Checking + Savings single PDF
   const hasCheckingSummary = /\bchecking summary\b/i.test(text);
@@ -763,10 +772,10 @@ function parseChase(
   if (isCombinedBankPdf) {
     const norm = normalizeLine(text);
     const chkConsol = norm.match(
-      /chase\s+(?:total\s+|sapphire\s+|premier\s+|secure\s+)?checking\s+0*([0-9]{4,})\s+\$?([\d,]+\.\d{2})\s+\$?([\d,]+\.\d{2})/i,
+      /chase\s+(?:total\s+|sapphire\s+|premier\s+|secure\s+)?checking\s+0*([0-9]{4,})\s+-?\$?([\d,]+\.\d{2})\s+(-?\$?[\d,]+\.\d{2})/i,
     );
     const savConsol = norm.match(
-      /chase\s+(?:premier\s+)?savings\s+0*([0-9]{4,})\s+\$?([\d,]+\.\d{2})\s+\$?([\d,]+\.\d{2})/i,
+      /chase\s+(?:premier\s+)?savings\s+0*([0-9]{4,})\s+-?\$?([\d,]+\.\d{2})\s+(-?\$?[\d,]+\.\d{2})/i,
     );
 
     const chkLast4 = chkConsol ? chkConsol[1].slice(-4) : undefined;
@@ -799,27 +808,28 @@ function parseChase(
     };
 
     let activeSub: 'checking' | 'savings' = hasCheckingSummary ? 'checking' : 'savings';
-    let inTxDetail = false;
+    let inSummary = false;
     let sawCheckingTxs = false;
     let sawSavingsTxs = false;
 
     for (const line of lines) {
-      if (/^checking summary\b/i.test(line)) {
+      // Match section headers even if PDF.js prepends invisible "*start*" markers or page header tokens
+      if (/\bchecking summary\b/i.test(line)) {
         activeSub = 'checking';
-        inTxDetail = false;
+        inSummary = true;
         continue;
       }
-      if (/^savings summary\b/i.test(line)) {
+      if (/\bsavings summary\b/i.test(line)) {
         activeSub = 'savings';
-        inTxDetail = false;
+        inSummary = true;
         continue;
       }
-      if (/^transaction detail\b/i.test(line)) {
-        inTxDetail = true;
+      if (/\btransaction detail\b/i.test(line)) {
+        inSummary = false;
         continue;
       }
-      if (/^ending balance\b/i.test(line)) {
-        const eb = line.match(/\$?([\d,]+\.\d{2})\s*$/);
+      if (/\bending balance\b/i.test(line)) {
+        const eb = line.match(/(-?\$?[\d,]+\.\d{2})\s*$/);
         if (eb) {
           const val = parseAmount(eb[1]);
           if (Number.isFinite(val)) {
@@ -833,10 +843,12 @@ function parseChase(
         }
         continue;
       }
-      if (!inTxDetail || SKIP_LINE_RE.test(line)) continue;
+      if (SKIP_LINE_RE.test(line)) continue;
 
       const m = line.match(lineRe);
       if (!m) continue;
+      // Don't accidentally parse summary lines if we haven't left a summary table unless it's clearly a dated tx row
+      if (inSummary && !/^\d{1,2}\/\d{1,2}\b/.test(line)) continue;
       const date = normalizeDateString(m[1], period.year, true, period.closingMonth);
       if (!date) continue;
 
