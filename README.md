@@ -39,7 +39,7 @@ Combines checking/savings balances, live investment holdings + uninvested broker
 
 ## Design Decisions & Invariants
 
-If you are going to change code in this repository, read this section first. These are load-bearing invariants, not suggestions.
+Read this section before changing code in this repository—these are load-bearing invariants, not suggestions.
 
 ### 1. Zero-Knowledge Encryption Is Non-Negotiable
 When a user signs in, the browser derives two independent 256-bit keys from their password via `PBKDF2-SHA256` (310,000 iterations):
