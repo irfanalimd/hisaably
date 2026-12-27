@@ -1,67 +1,75 @@
 # Hisaably
 
-A self-hosted, end-to-end encrypted personal finance ledger built to run inside a single Go binary, a PostgreSQL database, and a 2 GB VPS.
+Hisaably is a self-hosted, end-to-end encrypted personal finance ledger built to run inside a single Go binary, a PostgreSQL database, and a 2 GB VPS.
 
-Most finance apps want your bank logins, ship your financial history to third-party aggregators, and charge a subscription to show you pie charts that double-count your credit card payments. Hisaably goes the other direction: you drop in your bank PDFs, brokerage CSVs, or payment screenshots, the browser parses and encrypts everything locally, and the server only ever sees opaque ciphertext.
+Most finance apps ask for your bank password, ship your transaction history to third-party data brokers, and charge a monthly fee for charts that count your credit card payments twice. Hisaably works the other way around. You drop in the bank PDFs, brokerage CSVs, or payment screenshots you already download, your browser parses and locks everything before it leaves your device, and the server only ever stores unreadable ciphertext.
 
-No Plaid. No mandatory cloud APIs. No telemetry.
+There is no Plaid integration, no required cloud API, and no telemetry.
 
-> Detailed product and schema specification: [`SPEC.md`](./SPEC.md)  
-> Hard contributor and AI-agent guardrails: [`AGENTS.md`](./AGENTS.md)
+For the full product and schema specification, read [`SPEC.md`](./SPEC.md). For contributor and AI-agent guardrails, read [`AGENTS.md`](./AGENTS.md).
 
----
-
-## What It Looks Like
+## What it looks like
 
 *All screenshots below are rendered from synthetic fixture data.*
 
-### Cashflow Overview
-Diverging monthly earnings vs. spending, fixed/variable allocation, institution net positions, and a single account/institution switcher.
+### Cashflow overview
 
-![Hisaably Overview](docs/screenshots/overview.png)
+Track monthly earnings against spending, fixed versus variable allocation, net positions across institutions, and a single account or institution switcher.
 
-### Investments & Live Market Tracking
-Import a brokerage activity CSV once; open holdings stay in your encrypted vault and refresh live prices daily (only public ticker symbols leave the browser) for real-time portfolio value, XIRR, TWR, drawdown, S&P 500 (`SPY`) comparison, and holdings breakdowns.
+![Hisaably overview](docs/screenshots/overview.png)
 
-![Hisaably Investments](docs/screenshots/investments.png)
+### Investments and live market tracking
 
-### Ledger & Categorization
-Instant search, period/direction/sort controls, one-click category moves, nested subcategories, split transactions, and automatic deduplication on re-upload.
+Import a brokerage activity CSV once. Open holdings stay in your encrypted vault and refresh daily market prices, sending only public ticker symbols from your browser to calculate live portfolio value, XIRR, TWR, drawdown, S&P 500 `SPY` comparison, and holdings breakdowns.
 
-![Hisaably Expenses](docs/screenshots/expenses.png)
+![Hisaably investments](docs/screenshots/investments.png)
 
-### Net Worth & Liabilities
-Combines checking/savings balances, live investment holdings + uninvested brokerage cash, credit cards, and amortizing car/personal loans into one reconciled number.
+### Ledger and categorization
 
-![Hisaably Net Worth](docs/screenshots/net-worth.png)
+Search your ledger, filter by period or direction, move transactions between categories and nested subcategories in one click, split multi-part purchases, and rely on automatic deduplication whenever you re-upload statements.
 
----
+![Hisaably expenses](docs/screenshots/expenses.png)
 
-## Design Decisions & Invariants
+### Net worth and liabilities
 
-Read this section before changing code in this repository—these are load-bearing invariants, not suggestions.
+Combine checking and savings balances, live investment holdings plus uninvested brokerage cash, credit card balances, and amortizing car or personal loans into one reconciled total.
 
-### 1. Zero-Knowledge Encryption Is Non-Negotiable
-When a user signs in, the browser derives two independent 256-bit keys from their password via `PBKDF2-SHA256` (310,000 iterations):
-- `authVerifier` — sent to the server and verified against a `bcrypt` hash.
-- `KEK` — never leaves browser memory; unwraps a random 256-bit `DEK` (`AES-256-GCM`).
+![Hisaably net worth](docs/screenshots/net-worth.png)
 
-Every transaction, account, holding, rule, and preference is serialized into one JSON vault and encrypted with the `DEK` before `PUT /api/v1/vault`. The Go server persists ciphertext in PostgreSQL and mirrors encrypted snapshots (`vaults/<userId>.enc.json` plus daily `03:00 UTC` backups) to a **private** GitHub data repo. Even the server admin cannot read a vault.
+## Design decisions and invariants
 
-- **Rule:** Never send plaintext transactions, balances, merchant names, share counts, or cost basis to the backend. The market quote proxy (`GET /api/v1/market/prices`) accepts public ticker symbols and a start date—nothing else.
+Read this section before changing code in this repository. These six rules are load-bearing invariants, not suggestions.
 
-### 2. Accounting Must Never Double-Count
-Personal finance tools quietly lie when they treat every bank debit as spending:
-- **Internal transfers** (`BofA Checking → Chase Checking`, `Checking → Savings`) are neutral.
-- **Credit card payoffs** (`Checking → Robinhood Gold / Chase Sapphire`) are neutral; spending is recorded once on the card when the purchase happens.
-- **Brokerage deposits** (`Checking → Robinhood Brokerage`) are tracked as asset reallocations into investments, not consumption.
-- **Refunds** offset spending in their category instead of pretending you earned a paycheck.
-- **Total Net Worth** equals bank cash + open holdings + uninvested brokerage cash − credit card balances − loans. Manual brokerage balances are ignored whenever that broker already has synced holdings/activities.
+### 1. Zero-knowledge encryption is non-negotiable
 
-### 3. Parsers Are Local-First and Physically Separated by Region
-Bank PDFs (`pdf.js`), CSVs, and payment screenshots (`tesseract.js`) parse client-side with zero required external APIs (optional server `pdftotext`/`tesseract` and BYO OpenAI exist strictly as fallbacks).
+Think of Hisaably like locking your financial notebook inside a safe and handing only the locked box to a storage clerk. The clerk keeps the box safe and backs it up, but never sees the combination and cannot open a single page.
 
-Because contributors add banks from different countries—specifically **India** (`SBI`, `ICICI`, `HDFC`, `Axis`, `Kotak`, UPI) alongside existing **US** accounts (`Bank of America`, `Chase`, `Robinhood`)—statement parsers are separated by region:
+When a user signs in, the browser derives two independent 256-bit keys from their password using `PBKDF2-SHA256` at 310,000 iterations.
+
+- **Authentication verifier.** The client sends `authVerifier` to the server, which checks it against a stored `bcrypt` hash.
+- **Key encryption key.** The `KEK` never leaves browser memory and unwraps a random 256-bit `DEK` using `AES-256-GCM`.
+
+Every transaction, account, holding, rule, and preference is serialized into one JSON vault and encrypted with the `DEK` before the client uploads it via `PUT /api/v1/vault`. The Go server stores ciphertext in PostgreSQL and mirrors encrypted snapshots at `vaults/<userId>.enc.json`, plus nightly `03:00 UTC` backups, to a private GitHub data repository. Even the server administrator cannot read a vault.
+
+Never send plaintext transactions, balances, merchant names, share counts, or cost basis to the backend. The market quote proxy at `GET /api/v1/market/prices` accepts only public ticker symbols and a start date.
+
+### 2. Accounting must never double-count
+
+Many finance apps quietly inflate your spending because they treat every bank debit as a purchase. If you buy $80 of groceries on a credit card and pay the $80 card bill from checking a week later, a naive app reports $160 spent when only $80 left your budget.
+
+Hisaably enforces five accounting rules to prevent double-counting.
+
+- **Internal transfers.** Moving money between your own bank accounts, such as from `BofA Checking` to `Chase Checking` or from `Checking` to `Savings`, stays neutral.
+- **Credit card payoffs.** Paying a card balance, such as from `Checking` to `Robinhood Gold` or `Chase Sapphire`, stays neutral because spending was already recorded on the card when you bought the item.
+- **Brokerage deposits.** Moving cash from `Checking` to `Robinhood Brokerage` is tracked as an asset reallocation into investments rather than consumption.
+- **Refunds.** Returned purchases offset spending in their category instead of pretending you earned extra income.
+- **Total Net Worth formula.** Total Net Worth equals bank cash plus open holdings plus uninvested brokerage cash minus credit card balances minus loans. Manual brokerage balances are ignored whenever that broker already has synced holdings or activities.
+
+### 3. Parsers are local-first and separated by region
+
+Bank PDFs via `pdf.js`, CSV exports, and payment screenshots via `tesseract.js` parse directly in your browser without required external APIs. Optional server-side `pdftotext` or `tesseract` extraction and BYO OpenAI exist strictly as fallbacks.
+
+Contributors add banks from different countries, including Indian banks and payment rails such as `SBI`, `ICICI`, `HDFC`, `Axis`, `Kotak`, and UPI, alongside existing US accounts at `Bank of America`, `Chase`, and `Robinhood`. To keep regional logic isolated, statement parsers live in separate regional directories.
 
 ```text
 web/src/lib/parsers/
@@ -76,22 +84,25 @@ web/src/lib/parsers/
     └── in/                 # India extension zone (SBI, ICICI, HDFC, ...)
 ```
 
-- **Rule:** Adding a bank or card for India or any other country must be strictly additive inside `regions/<country>/`. Do not modify `regions/us/`, weaken US detection precedence, mix `DD/MM` with `MM/DD` date parsing, or break `Robinhood Gold Card CSV` vs. `Robinhood Brokerage CSV` disambiguation.
+Adding a bank or card for India or any other country must stay strictly additive inside `regions/<country>/`. Do not modify `regions/us/`, weaken US detection precedence, mix `DD/MM` with `MM/DD` date parsing, or break disambiguation between `Robinhood Gold Card CSV` and `Robinhood Brokerage CSV`.
 
-### 4. Deduplication Is Automatic, Not a User Chore
-Re-uploading overlapping monthly PDFs or a new Robinhood CSV after pending charges post must be idempotent. Occurrence-indexed hashes (`date|amount|currency|merchant|direction#occ`) preserve legitimate same-day identical charges (e.g., two `$2.40` transit taps or two `$500` deposits) while collapsing exact and drifted duplicates automatically in `web/src/lib/vault/dedup.ts`. Do not add manual "review duplicates" screens or noisy amber banners for normal automatic exclusions.
+### 4. Deduplication is automatic, not a user chore
 
-### 5. Small, Boring Infrastructure
-The entire server compiles into a single static binary (`CGO_ENABLED=0`) with the Vite frontend embedded via `go:embed`. Zero external Go services, zero ORM magic, zero message queues. Go's standard library handles HTTP, gzip compression, PostgreSQL queries, GitHub backup sync, and the 15-minute cached Yahoo Finance chart proxy. Target footprint: 1–4 vCPU, 512 MB–2 GB RAM.
+Re-uploading overlapping monthly PDFs or a fresh Robinhood CSV after pending charges post must stay idempotent. Occurrence-indexed hashes formatted as `date|amount|currency|merchant|direction#occ` in `web/src/lib/vault/dedup.ts` keep legitimate same-day identical charges, such as two `$2.40` transit taps or two `$500` deposits, while collapsing exact and drifted duplicates automatically. Do not add manual duplicate-review screens or noisy amber banners for normal automatic exclusions.
 
-### 6. UI Restraint
-Use tabular numerals (`tabular`) for every monetary figure, keep charts minimal and non-overlapping, bind every interactive SVG chart's `viewBox` width to `bind:clientWidth` with `svgEl.getScreenCTM().inverse()` for exact 1:1 hover alignment, and use `cursor-default` (never `cursor-crosshair`).
+### 5. Small, boring infrastructure
 
----
+The entire server compiles into a single static binary with `CGO_ENABLED=0` and embeds the Vite frontend via `go:embed`. There are no external Go services, no ORM layers, and no message queues. Go's standard library handles HTTP routing, gzip compression, PostgreSQL queries, GitHub backup sync, and the 15-minute cached Yahoo Finance chart proxy. The target server footprint is 1 to 4 vCPUs and 512 MB to 2 GB of RAM.
 
-## Quick Start (Self-Hosting)
+### 6. UI restraint
 
-### Option A: Docker Compose (Recommended)
+Use tabular numerals via `tabular` for every monetary figure, keep charts minimal and non-overlapping, bind every interactive SVG chart's `viewBox` width to `bind:clientWidth` with `svgEl.getScreenCTM().inverse()` for exact 1:1 hover alignment, and use `cursor-default` rather than `cursor-crosshair`.
+
+## Self-hosting quick start
+
+### Option A, Docker Compose
+
+Docker Compose is the recommended way to run Hisaably in production.
 
 ```bash
 git clone https://github.com/irfanalimd/hisaably.git
@@ -101,19 +112,22 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Open `http://<your-host>:8080`:
-1. The first registered account becomes **Admin** (no invite code required).
-2. Save the **One-Time Recovery Key** shown once after signup—without it or your password, your vault is mathematically unrecoverable.
-3. Open **Settings** to generate invite codes for additional users and connect (or auto-create) your private encrypted GitHub backup repo.
-4. On iOS Safari, use **Share → Add to Home Screen** for the full-screen PWA.
+Open `http://<your-host>:9480`, or the port you configured for `PORT` in `.env`, and complete initial setup.
 
-Generate an invite code from the CLI at any time:
+1. Register the first account, which becomes **Admin** without requiring an invite code.
+2. Save the **One-Time Recovery Key** shown once after signup. Without that key or your password, your encrypted vault cannot be recovered.
+3. Open **Settings** to generate invite codes for additional users and connect or auto-create your private encrypted GitHub backup repository.
+4. On iOS Safari, open **Share** and choose **Add to Home Screen** for the full-screen PWA.
+
+Generate an invite code from the CLI at any time.
 
 ```bash
 docker compose exec hisaably /app/hisaably invite --note "Partner" --uses 1 --days 7
 ```
 
-### Option B: Single Binary + systemd
+### Option B, single binary and systemd
+
+Build the frontend bundle and static Go binary directly if you prefer running outside containers.
 
 ```bash
 cd web && npm ci && npm run build && cd ..
@@ -121,35 +135,34 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/hisaably ./cmd/hisaably
 DATABASE_URL="postgres://hisaably:pass@127.0.0.1:5432/hisaably?sslmode=disable" PORT=9480 ./bin/hisaably
 ```
 
-Production unit and reverse proxy templates live in [`deploy/hisaably.service`](./deploy/hisaably.service) and [`deploy/Caddyfile.example`](./deploy/Caddyfile.example).
+Production systemd unit and reverse proxy templates live in [`deploy/hisaably.service`](./deploy/hisaably.service) and [`deploy/Caddyfile.example`](./deploy/Caddyfile.example).
 
----
-
-## Developing & Contributing
+## Developing and contributing
 
 ### Prerequisites
+
 - **Go 1.24+**
-- **Node.js 22+** & `npm`
+- **Node.js 22+** and `npm`
 - **PostgreSQL 15+**
 
-### Clone, Run, and Iterate
+### Clone, run, and iterate
 
 ```bash
 git clone https://github.com/irfanalimd/hisaably.git
 cd hisaably
 cp .env.example .env          # configure DATABASE_URL, PORT, SESSION_SECRET
 
-# Terminal 1 — Go API server
+# Terminal 1: Go API server
 set -a && source .env && set +a
 go run ./cmd/hisaably
 
-# Terminal 2 — Svelte 5 / Vite dev server (proxies /api/* to Go)
+# Terminal 2: Svelte 5 / Vite dev server (proxies /api/* to Go)
 cd web
 npm ci
 npm run dev
 ```
 
-### Codebase Map
+### Codebase map
 
 ```text
 cmd/hisaably/main.go               CLI entry point (server + `invite` subcommand)
@@ -171,31 +184,30 @@ web/src/
   modules/                        Overview, Expenses, Import, Subscriptions, Investments, Net Worth, Settings
 ```
 
-### Adding a New Bank or Card Parser (e.g., Indian Banks)
+### Adding a new bank or card parser
 
-1. Create a module under `web/src/lib/parsers/regions/in/<bank>.ts` (or `regions/<country>/` for a new country).
-2. Add header-scoped detection in `web/src/lib/parsers/regions/in/detect.ts`, anchored to the first 1,000 characters (`headLower`) and/or `₹`/`INR`/`IFSC` signals so US statements can never cross-match.
-3. Add a `DetectedDocumentKind` in `web/src/lib/parsers/types.ts` and a `case` in `web/src/lib/parsers/bankParsers.ts` (for CSVs, hook into `csvParser.ts` **after** the Robinhood Brokerage and Robinhood Gold Card checks).
-4. Add unit tests using **synthetic, anonymized fixture text only**—never real statements.
+1. Create a regional parser module under `web/src/lib/parsers/regions/in/<bank>.ts`, or under `regions/<country>/` for a new country.
+2. Add header-scoped detection in `web/src/lib/parsers/regions/in/detect.ts`, anchored to the first 1,000 characters in `headLower` and `₹`, `INR`, or `IFSC` signals so US statements can never cross-match.
+3. Add a `DetectedDocumentKind` entry in `web/src/lib/parsers/types.ts` and a `case` branch in `web/src/lib/parsers/bankParsers.ts`. For CSV formats, hook into `csvParser.ts` after the Robinhood Brokerage and Robinhood Gold Card checks.
+4. Add unit tests using synthetic, anonymized fixture text only, never real bank statements.
 
-### Do / Don't
+### What to do and what to avoid
 
-**Do:**
-- Read [`AGENTS.md`](./AGENTS.md) before modifying parsers, categorization, or vault normalization.
-- Keep PRs focused on a single feature or bugfix with concise, factual PR descriptions.
-- Keep `svelte-check` at **0 errors and 0 warnings**.
-- Add unit tests for every parser edge case, accounting rule, or backend endpoint you introduce.
-- Use synthetic/fake data in tests, fixtures, and screenshots.
+Follow these rules on every pull request.
 
-**Don't:**
-- **Never** commit real bank PDFs, CSV exports, personal transaction history, `.env`, or tokens—this repository is public.
-- **Never** edit `web/src/lib/parsers/regions/us/` or loosen US detection/transfer/dedup rules while adding non-US banks.
-- **Never** weaken or delete existing regression tests to make a change pass.
-- **Never** introduce mandatory external APIs, heavy frontend charting libraries, or plaintext server storage of financial data.
+- **Read `AGENTS.md` first.** Check [`AGENTS.md`](./AGENTS.md) before modifying parsers, categorization, or vault normalization.
+- **Keep pull requests focused.** Target one feature or bugfix per PR with a concise, factual description.
+- **Keep diagnostics clean.** Maintain `svelte-check` at 0 errors and 0 warnings.
+- **Test every edge case.** Add unit tests for every parser edge case, accounting rule, or backend endpoint you introduce.
+- **Use fake data everywhere.** Use synthetic fixture data in tests, fixtures, and screenshots.
+- **Never commit secrets or personal records.** This repository is public, so never commit real bank PDFs, CSV exports, personal transaction history, `.env`, or tokens.
+- **Never touch US parsers for non-US banks.** Do not edit `web/src/lib/parsers/regions/us/` or loosen US detection, transfer, or deduplication rules while adding non-US banks.
+- **Never weaken existing tests.** Do not delete or relax regression tests to make a change pass.
+- **Never break privacy or simplicity.** Do not introduce mandatory external APIs, heavy frontend charting libraries, or plaintext server storage of financial data.
 
-### Verification Gate & Pushing a PR
+### Verification gate
 
-Every PR must pass all four checks locally before pushing:
+Every PR must pass all four checks locally before pushing.
 
 ```bash
 # 1. Typecheck & Svelte diagnostics (must be 0 errors, 0 warnings)
@@ -212,7 +224,7 @@ go test -count=1 ./...
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/hisaably ./cmd/hisaably
 ```
 
-Standard PR flow:
+### Standard PR flow
 
 ```bash
 git checkout -b feat/short-descriptive-name
@@ -223,8 +235,6 @@ git push -u origin feat/short-descriptive-name
 gh pr create --fill
 ```
 
----
-
 ## License
 
-Open source. Self-host it, fork it, keep your financial data yours.
+Open source. Self-host it, fork it, and keep your financial data yours.
