@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/irfanalimd/hisaably/internal/capture"
 	"github.com/irfanalimd/hisaably/internal/config"
 	"github.com/irfanalimd/hisaably/internal/market"
 )
@@ -39,7 +40,7 @@ func newTestHandler() http.Handler {
 		}
 	})
 
-	srv := NewServer(config.Config{}, nil, nil, nil, nil, nil, spa)
+	srv := NewServer(config.Config{}, nil, nil, nil, nil, nil, capture.NewService(nil), spa)
 	return srv.Handler()
 }
 
@@ -212,6 +213,12 @@ func TestProtectedEndpointsRequireAuth(t *testing.T) {
 		{http.MethodGet, "/api/v1/vault/backups/latest"},
 		{http.MethodGet, "/api/v1/auth/sessions"},
 		{http.MethodDelete, "/api/v1/auth/sessions/11111111-1111-1111-1111-111111111111"},
+		{http.MethodGet, "/api/v1/capture/tokens"},
+		{http.MethodPut, "/api/v1/capture/config"},
+		{http.MethodPost, "/api/v1/capture/tokens"},
+		{http.MethodDelete, "/api/v1/capture/tokens/11111111-1111-1111-1111-111111111111"},
+		{http.MethodGet, "/api/v1/inbox"},
+		{http.MethodPost, "/api/v1/inbox/ack"},
 		{http.MethodGet, "/api/v1/admin/users"},
 		{http.MethodGet, "/api/v1/admin/invites"},
 		{http.MethodGet, "/api/v1/market/prices?symbols=AAPL,SPY"},
@@ -225,6 +232,39 @@ func TestProtectedEndpointsRequireAuth(t *testing.T) {
 
 			if rec.Code != http.StatusUnauthorized {
 				t.Fatalf("expected 401 Unauthorized for %s %s, got %d (body=%s)", tc.method, tc.path, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestCaptureTokenEndpointsRequireBearerToken(t *testing.T) {
+	h := newTestHandler()
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+		authz  string
+	}{
+		{"categories missing token", http.MethodGet, "/api/v1/capture/categories", "", ""},
+		{"categories wrong scheme", http.MethodGet, "/api/v1/capture/categories", "", "Basic abc"},
+		{"categories wrong prefix", http.MethodGet, "/api/v1/capture/categories", "", "Bearer not_a_capture_token"},
+		{"submit missing token", http.MethodPost, "/api/v1/capture", `{"amount":100,"merchant":"Shop"}`, ""},
+		{"submit wrong prefix", http.MethodPost, "/api/v1/capture", `{"amount":100,"merchant":"Shop"}`, "Bearer invalid"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			if tc.authz != "" {
+				req.Header.Set("Authorization", tc.authz)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("expected 401 for %s, got %d (body=%s)", tc.name, rec.Code, rec.Body.String())
 			}
 		})
 	}
@@ -252,7 +292,7 @@ func TestHandleMarketPricesValidationAndSuccess(t *testing.T) {
 	}))
 	defer yahooMock.Close()
 
-	srv := NewServer(config.Config{}, nil, nil, nil, nil, market.NewService(market.WithBaseURL(yahooMock.URL)), nil)
+	srv := NewServer(config.Config{}, nil, nil, nil, nil, market.NewService(market.WithBaseURL(yahooMock.URL)), nil, nil)
 
 	t.Run("rejects empty symbols", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/market/prices", nil)

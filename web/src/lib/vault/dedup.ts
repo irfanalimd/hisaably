@@ -363,8 +363,118 @@ export type TransactionLike = Pick<
   extraBucketIds?: string[];
   isSubscription?: boolean;
   status?: 'posted' | 'pending';
+  upiRef?: string;
+  vpa?: string;
   createdAt?: string;
 };
+
+export function normalizedUpiRef(tx: Pick<TransactionLike, 'upiRef'>): string | null {
+  const raw = tx.upiRef;
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  return digits.length === 12 ? digits : null;
+}
+
+const GENERIC_CAPTURE_MERCHANTS = new Set(['payment', 'unknown payee', 'upi payment', 'transfer', 'merchant']);
+
+function isLikelyTruncatedAllCaps(name: string): boolean {
+  const trimmed = name.trim();
+  return trimmed.length > 0 && trimmed.length <= 12 && trimmed === trimmed.toUpperCase() && /[A-Z]/.test(trimmed);
+}
+
+function isRicherMerchantName(preferred: string, fallback: string): boolean {
+  const p = preferred.trim();
+  const f = fallback.trim();
+  if (!p) return false;
+  if (!f) return true;
+  const pGeneric = GENERIC_CAPTURE_MERCHANTS.has(p.toLowerCase());
+  const fGeneric = GENERIC_CAPTURE_MERCHANTS.has(f.toLowerCase());
+  if (pGeneric && !fGeneric) return false;
+  if (!pGeneric && fGeneric) return true;
+  if (isLikelyTruncatedAllCaps(p) && !isLikelyTruncatedAllCaps(f) && f.length >= p.length) return false;
+  if (!isLikelyTruncatedAllCaps(p) && isLikelyTruncatedAllCaps(f) && p.length >= f.length) return true;
+  return p.length > f.length + 2;
+}
+
+function compatibleUpiReconcileScope(
+  a: Pick<TransactionLike, 'source' | 'account' | 'accountId'>,
+  b: Pick<TransactionLike, 'source' | 'account' | 'accountId'>,
+): boolean {
+  if (a.accountId && b.accountId && a.accountId === b.accountId) return true;
+  const sa = extractAccountScope(a);
+  const sb = extractAccountScope(b);
+  const aIsBank = Boolean(sa.inst && sa.type !== 'wallet');
+  const bIsBank = Boolean(sb.inst && sb.type !== 'wallet');
+  if (!aIsBank || !bIsBank) return true;
+  if (sa.inst !== sb.inst) return false;
+  if (sa.type && sb.type && sa.type !== sb.type) return false;
+  if (sa.last4 && sb.last4 && sa.last4 !== sb.last4) return false;
+  return true;
+}
+
+/**
+ * Reconciles two records sharing the same 12-digit UPI reference (e.g. a real-time
+ * Meta Muse / GPay capture and a truncated monthly ICICI/SBI bank statement row).
+ * Preserves the richer merchant name, non-`other` category, and links the bank account.
+ */
+export function reconcileUpiTransaction(
+  existing: Transaction,
+  incoming: TransactionLike,
+): Transaction {
+  const next: Transaction = { ...existing };
+
+  if (isRicherMerchantName(incoming.merchant, existing.merchant)) {
+    next.merchant = incoming.merchant;
+  }
+
+  const existingHasCategory = Boolean(existing.bucketId && existing.bucketId !== 'other');
+  const incomingHasCategory = Boolean(incoming.bucketId && incoming.bucketId !== 'other');
+  if (!existingHasCategory && incomingHasCategory && incoming.bucketId) {
+    next.bucketId = incoming.bucketId;
+    next.isSubscription = Boolean(incoming.isSubscription || incoming.bucketId === 'subscriptions');
+  }
+
+  if (incoming.extraBucketIds?.length) {
+    const set = new Set(next.extraBucketIds ?? []);
+    for (const eid of incoming.extraBucketIds) {
+      if (eid !== next.bucketId) set.add(eid);
+    }
+    if (set.size > 0) next.extraBucketIds = Array.from(set);
+  }
+
+  const exScope = extractAccountScope(existing);
+  const inScope = extractAccountScope(incoming);
+  const exIsBank = Boolean(exScope.inst && exScope.type !== 'wallet');
+  const inIsBank = Boolean(inScope.inst && inScope.type !== 'wallet');
+
+  if (!next.accountId && incoming.accountId) {
+    next.accountId = incoming.accountId;
+  } else if (!exIsBank && inIsBank && incoming.accountId) {
+    next.accountId = incoming.accountId;
+  }
+  if (!next.account && incoming.account) {
+    next.account = incoming.account;
+  } else if (!exIsBank && inIsBank && incoming.account) {
+    next.account = incoming.account;
+  }
+
+  const ref = normalizedUpiRef(existing) ?? normalizedUpiRef(incoming);
+  if (ref) next.upiRef = ref;
+  if (!next.vpa && incoming.vpa) next.vpa = incoming.vpa;
+
+  if (incoming.status === 'posted' || (!existing.status && /pdf|csv/i.test(incoming.source))) {
+    next.status = 'posted';
+  }
+  if (!next.note && incoming.note) {
+    next.note = incoming.note;
+  }
+  if (inIsBank && !exIsBank && incoming.source) {
+    next.source = incoming.source;
+    next.date = incoming.date;
+  }
+
+  return next;
+}
 
 interface VirtualSplitParent extends TransactionLike {
   isVirtualSplitParent: true;
@@ -432,6 +542,12 @@ function mergeSurvivorWithAbsorbed(survivor: Transaction, cand: Transaction): Tr
   if (!next.account && cand.account) {
     clone().account = cand.account;
   }
+  if (!next.upiRef && cand.upiRef) {
+    clone().upiRef = cand.upiRef;
+  }
+  if (!next.vpa && cand.vpa) {
+    clone().vpa = cand.vpa;
+  }
 
   if ((!next.bucketId || next.bucketId === 'other') && cand.bucketId && cand.bucketId !== 'other') {
     const updated = clone();
@@ -465,6 +581,8 @@ export function promotePendingTransactionWithPosted(
   if (posted.source) next.source = posted.source;
   if (!next.accountId && posted.accountId) next.accountId = posted.accountId;
   if (!next.account && posted.account) next.account = posted.account;
+  if (!next.upiRef && posted.upiRef) next.upiRef = posted.upiRef;
+  if (!next.vpa && posted.vpa) next.vpa = posted.vpa;
   if ((!next.bucketId || next.bucketId === 'other') && posted.bucketId && posted.bucketId !== 'other') {
     next.bucketId = posted.bucketId;
     next.isSubscription = Boolean(posted.isSubscription || posted.bucketId === 'subscriptions');
@@ -533,9 +651,34 @@ export function deduplicateTransactions(input: Transaction[]): DeduplicateResult
       return items[ia].id.localeCompare(items[ib].id);
     });
 
+    // Pass 0: Exact 12-digit UPI reference reconciliation (within ±3 days, compatible scope)
+    const upiToSurvivors = new Map<string, number[]>();
+    for (const idx of ordered) {
+      const ref = normalizedUpiRef(items[idx]);
+      if (!ref) continue;
+      const dayIdx = parseUtcDayNumber(items[idx].date);
+      if (dayIdx === null) continue;
+      const group = upiToSurvivors.get(ref);
+      const matchIdx = group?.find((survIdx) => {
+        const dayS = parseUtcDayNumber(items[survIdx].date);
+        if (dayS === null || Math.abs(dayS - dayIdx) > 3) return false;
+        return compatibleUpiReconcileScope(items[survIdx], items[idx]);
+      });
+      if (matchIdx !== undefined) {
+        items[matchIdx] = reconcileUpiTransaction(items[matchIdx], items[idx]);
+        removedIndices.add(idx);
+        if (items[idx].importedHash) absorbedHashes.push(items[idx].importedHash!);
+      } else if (group) {
+        group.push(idx);
+      } else {
+        upiToSurvivors.set(ref, [idx]);
+      }
+    }
+
     // Pass 1: Collapse exact importedHash duplicates within the same account/institution scope
     const hashToSurvivors = new Map<string, number[]>();
     for (const idx of ordered) {
+      if (removedIndices.has(idx)) continue;
       const h = items[idx].importedHash?.trim();
       if (!h) continue;
       const group = hashToSurvivors.get(h);
@@ -659,6 +802,8 @@ export interface ClassifyIncomingTxResult {
   isDuplicate: boolean[];
   /** Existing vault transaction ID to promote when a posted draft replaces a pending vault row. */
   upgradeTargetIds: (string | undefined)[];
+  /** Existing vault transaction ID to reconcile when an incoming draft shares the same 12-digit UPI ref. */
+  reconcileTargetIds: (string | undefined)[];
   /** Earlier-batch draft index superseded when a later posted draft replaces an earlier pending draft. */
   supersededDraftIndices: number[];
 }
@@ -674,10 +819,11 @@ export function classifyIncomingTransactions(
   const n = drafts.length;
   const isDuplicate = new Array<boolean>(n).fill(false);
   const upgradeTargetIds = new Array<string | undefined>(n).fill(undefined);
+  const reconcileTargetIds = new Array<string | undefined>(n).fill(undefined);
   const supersededSet = new Set<number>();
 
   if (n === 0) {
-    return { isDuplicate, upgradeTargetIds, supersededDraftIndices: [] };
+    return { isDuplicate, upgradeTargetIds, reconcileTargetIds, supersededDraftIndices: [] };
   }
 
   type PoolItem = {
@@ -739,6 +885,7 @@ export function classifyIncomingTransactions(
     const replacedIntoPool = new Set<number>();
 
     const poolByExactHash = new Map<string, number[]>();
+    const poolByUpiRef = new Map<string, number[]>();
     const poolByBucket = new Map<string, number[]>();
     for (let p = 0; p < pool.length; p++) {
       const item = pool[p];
@@ -747,6 +894,12 @@ export function classifyIncomingTransactions(
         const list = poolByExactHash.get(h);
         if (list) list.push(p);
         else poolByExactHash.set(h, [p]);
+      }
+      const ref = normalizedUpiRef(item.tx);
+      if (ref) {
+        const list = poolByUpiRef.get(ref);
+        if (list) list.push(p);
+        else poolByUpiRef.set(ref, [p]);
       }
       const cents = Math.round(item.tx.amount * 100);
       if (cents > 0) {
@@ -759,11 +912,35 @@ export function classifyIncomingTransactions(
 
     const unmatchedDrafts: number[] = [];
 
-    // Step 1: Scoped exact hash / split hash checks
+    // Step 1: Exact 12-digit UPI ref reconciliation, then scoped exact hash / split hash checks
     for (const dIdx of fileIndices) {
       const d = drafts[dIdx];
       const cents = Math.round(d.amount * 100);
-      if (cents <= 0 || parseUtcDayNumber(d.date) === null) continue;
+      const dayD = parseUtcDayNumber(d.date);
+      if (cents <= 0 || dayD === null) continue;
+
+      const dRef = normalizedUpiRef(d);
+      if (dRef) {
+        const refHits = poolByUpiRef.get(dRef);
+        const matchPoolIdx = refHits?.find((pi) => {
+          if (consumedPoolIndices.has(pi)) return false;
+          const pTx = pool[pi].tx;
+          if (pTx.direction !== d.direction || pTx.currency !== d.currency) return false;
+          if (Math.round(pTx.amount * 100) !== cents) return false;
+          const dayP = parseUtcDayNumber(pTx.date);
+          if (dayP === null || Math.abs(dayP - dayD) > 3) return false;
+          return compatibleUpiReconcileScope(pTx, d);
+        });
+        if (matchPoolIdx !== undefined) {
+          const hit = pool[matchPoolIdx];
+          consumedPoolIndices.add(matchPoolIdx);
+          isDuplicate[dIdx] = true;
+          if (hit.fromVault && hit.vaultId && !hit.isVirtualSplitParent) {
+            reconcileTargetIds[dIdx] = hit.vaultId;
+          }
+          continue;
+        }
+      }
 
       const h = d.importedHash?.trim();
       if (h) {
@@ -921,6 +1098,7 @@ export function classifyIncomingTransactions(
   return {
     isDuplicate,
     upgradeTargetIds,
+    reconcileTargetIds,
     supersededDraftIndices: Array.from(supersededSet).sort((a, b) => a - b),
   };
 }

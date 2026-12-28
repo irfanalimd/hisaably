@@ -14,6 +14,7 @@ import (
 
 	"github.com/irfanalimd/hisaably/internal/api"
 	"github.com/irfanalimd/hisaably/internal/auth"
+	"github.com/irfanalimd/hisaably/internal/capture"
 	"github.com/irfanalimd/hisaably/internal/config"
 	"github.com/irfanalimd/hisaably/internal/db"
 	"github.com/irfanalimd/hisaably/internal/gitsync"
@@ -47,6 +48,7 @@ func main() {
 	vaultSvc := vault.NewService(pool, gitSyncSvc)
 	ocrSvc := ocr.NewService(cfg.ServerOCREnabled)
 	marketSvc := market.NewService()
+	captureSvc := capture.NewService(pool)
 
 	// Bootstrap private GitHub encrypted data repository (auto-creates if missing when token is set)
 	syncStatus := gitSyncSvc.Bootstrap(ctx)
@@ -64,7 +66,7 @@ func main() {
 	ocrCaps := ocrSvc.Capabilities()
 	log.Printf("[hisaably] server fallback extractors: pdf=%v image=%v", ocrCaps.PDF, ocrCaps.Image)
 
-	srv := api.NewServer(cfg, authSvc, vaultSvc, gitSyncSvc, ocrSvc, marketSvc, web.Handler())
+	srv := api.NewServer(cfg, authSvc, vaultSvc, gitSyncSvc, ocrSvc, marketSvc, captureSvc, web.Handler())
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           srv.Handler(),

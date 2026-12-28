@@ -1,3 +1,4 @@
+import { matchesOwnUpiHandle } from '../../../capture/captureInbox';
 import type { MerchantRule } from '../../../types';
 import { buildImportHash, classifyMerchant, cleanMerchantName, EARNINGS_SIGNAL_RE } from '../../categorizer';
 import { assessCategoryConfidence } from '../../categoryConfidence';
@@ -182,6 +183,20 @@ export function extractIciciPayee(title: string, remarksText: string): string {
   return cleanMerchantName(joined);
 }
 
+export function extractUpiRefFromRemarks(remarks: string): string | undefined {
+  const m =
+    remarks.match(/\bUPI\/.*\/(\d{12})(?:\/|$)/i) ??
+    remarks.match(/\bMMT\/IMPS\/(\d{12})(?:\/|$)/i) ??
+    remarks.match(/\bIMPS\/(\d{12})(?:\/|$)/i) ??
+    remarks.match(/\b(?:UPI|RRN|UTR)[\/:\s-]+(\d{12})\b/i);
+  return m?.[1] || undefined;
+}
+
+export function extractVpaFromRemarks(remarks: string): string | undefined {
+  const m = remarks.match(/([a-z0-9._-]+@[a-z0-9]+)/i);
+  return m?.[1] ? m[1].toLowerCase() : undefined;
+}
+
 /**
  * Applies ICICI bank-account draft refinements (clean payee, hash recomputation,
  * Indian card bill payoff neutrality, incoming IMPS/NEFT review prompt, and
@@ -214,6 +229,8 @@ export function buildIciciAccountDraft(params: {
   } = params;
 
   const cleanRemarks = remarksText.replace(/\s+/g, ' ').trim();
+  const upiRef = extractUpiRefFromRemarks(cleanRemarks);
+  const vpa = extractVpaFromRemarks(cleanRemarks);
   const classifyInput = `${payee} ${cleanRemarks}`.trim();
   const haystack = classifyInput.toLowerCase();
 
@@ -271,8 +288,20 @@ export function buildIciciAccountDraft(params: {
     parseOpts,
   });
 
+  // 0. User-configured own UPI handles -> neutral internal transfer
+  if (matchesOwnUpiHandle(classifyInput, vpa, parseOpts.ownUpiHandles)) {
+    bucketId = 'transfers';
+    isSubscription = false;
+    selected = false;
+    confMeta = {
+      categoryConfidence: 'high',
+      needsCategoryReview: false,
+      suggestedBucketId: 'transfers',
+      suggestedAlternatives: [],
+    };
+  }
   // 1. Indian credit card bill payoffs from savings account (e.g. "SBI Cards")
-  if (direction === 'debit' && INDIAN_CARD_BILL_RE.test(haystack)) {
+  else if (direction === 'debit' && INDIAN_CARD_BILL_RE.test(haystack)) {
     bucketId = 'transfers';
     isSubscription = false;
     selected = false;
@@ -327,6 +356,8 @@ export function buildIciciAccountDraft(params: {
     note: cleanRemarks.slice(0, 180),
     confidence,
     ...confMeta,
+    ...(upiRef ? { upiRef } : {}),
+    ...(vpa ? { vpa } : {}),
     importedHash,
   };
 }

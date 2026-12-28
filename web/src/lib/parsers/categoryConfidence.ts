@@ -182,6 +182,9 @@ const SOFT_HEURISTIC_RULES: SoftHeuristicRule[] = [
 const UPI_VPA_RE =
   /@[a-z0-9]*(?:ibl|ybl|okaxis|oksbi|okhdfcbank|okicici|ptys|ptyes|ptaxis|ptsbi|okbizax|okbizaxis|okbizhdfc|axl|kotak|upi|paytm|icici|apl|yapl|rapl|freecharge|airtel|jio|slice|naviaxis|superyes|jupiteraxis|idfcbank|barodampay|federal|indus|rbl|yesbank|hsbc|citi|sbi|hdfcbank|axisbank|waicici|wasbi|wahdfcbank|waaxis)\b/i;
 
+const MERCHANT_QR_VPA_RE =
+  /@(?:okbizax|okbizaxis|okbizhdfc|okbizicici|okbizsbi|paytmqr|m\.pqr|bharatpe|rxairte|rzp)\b|(?:^|\/)(?:paytmqr|bharatpe|q\d{6,})[a-z0-9._-]*@/i;
+
 const SELF_TRANSFER_RE = /\b(self transfer|own account|from self)\b/i;
 const BANK_RAIL_TRANSFER_RE = /\b(neft|imps|rtgs)\b/i;
 const FALLBACK_TRANSFER_RE = /\b(neft|imps|rtgs|transfer to|internal transfer)\b/i;
@@ -324,7 +327,18 @@ export function assessCategoryConfidence(
     };
   }
 
-  // 6. UPI P2P individual payment (did not match a known brand or soft keyword)
+  // 6. UPI merchant QR or P2P individual payment (did not match a known brand or soft keyword)
+  const isUpiMerchantQr = /\bupi\//i.test(rawDesc) && MERCHANT_QR_VPA_RE.test(rawDesc);
+  if (isUpiMerchantQr && direction === 'debit') {
+    return {
+      categoryConfidence: 'low',
+      needsCategoryReview: true,
+      suggestedBucketId: 'other',
+      suggestedAlternatives: ['food-dining', 'groceries', 'shopping', 'health'],
+      suggestionReason: 'UPI merchant QR — pick category',
+    };
+  }
+
   const isUpiP2p = /\bupi\//i.test(rawDesc) && UPI_VPA_RE.test(rawDesc);
   if (isUpiP2p && direction === 'debit') {
     const isLarge =

@@ -2,6 +2,7 @@
   import { Check, CloudDownload, Copy, Download, GitBranch, KeyRound, Lock, LogOut, Monitor, RefreshCw, Shield, Smartphone, Sparkles, Trash2, Users } from 'lucide-svelte';
   import { onMount } from 'svelte';
   import MerchantRulesDrawer from '../components/MerchantRulesDrawer.svelte';
+  import QuickCaptureSettings from '../components/QuickCaptureSettings.svelte';
   import { api } from '../lib/api';
   import { parseDeviceLabel } from '../lib/device';
   import type {
@@ -404,6 +405,9 @@
       Manage Rules
     </button>
   </div>
+
+  <!-- Opt-in Quick Capture API (Meta Muse / AI / Shortcuts) & Own UPI Handles -->
+  <QuickCaptureSettings />
 
   <!-- Vault Security Controls -->
   <div class="surface rounded-2xl p-4 sm:p-5 space-y-4">

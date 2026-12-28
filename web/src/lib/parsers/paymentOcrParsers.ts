@@ -2,7 +2,42 @@ import type { Currency, MerchantRule } from '../types';
 import { toISODate } from '../vault/analytics';
 import { buildImportHash, classifyMerchant, cleanMerchantName } from './categorizer';
 import { normalizeDateString } from './bankParsers';
+import { assessCategoryConfidence } from './categoryConfidence';
 import type { DetectedDocumentKind, ParsedTransactionDraft } from './types';
+
+function extractUpiRefFromOcr(text: string): string | undefined {
+  const labeled = text.match(
+    /(?:upi\s*(?:reference|ref|transaction)\s*(?:number|no\.?|id)?|utr|rrn)\s*[:\-#]?\s*\n?\s*(\d{12})\b/i,
+  );
+  if (labeled?.[1]) return labeled[1];
+  return undefined;
+}
+
+function extractPayeeVpaFromOcr(text: string): string | undefined {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  let section: 'none' | 'to' | 'from' = 'none';
+  for (const line of lines) {
+    if (/^to\s*:/i.test(line)) section = 'to';
+    else if (/^from\s*:/i.test(line)) section = 'from';
+
+    if (section === 'from') continue;
+    if (section === 'to') {
+      const m = line.match(/([a-z0-9._•·*-]+@[a-z]{2,20})/i);
+      if (m?.[1]) return m[1].toLowerCase();
+    }
+  }
+  return undefined;
+}
+
+function extractAccountLast4FromOcr(text: string): string | undefined {
+  const m =
+    text.match(
+      /(?:state bank of india|sbi|icici\s*bank|hdfc\s*bank|axis\s*bank|kotak(?:\s*mahindra)?\s*bank|punjab national bank|bank of baroda|canara bank|yes bank|indusind bank|union bank|idfc\s*first(?:\s*bank)?|federal bank)\s+(?:[a-z]+\s+)?(?:account\s*|a\/c\s*)?(?:ending\s*(?:in)?\s*)?(?:[x*•·.]{2,}\s*)?(\d{4})\b/i,
+    ) ??
+    text.match(/\ba\/c\s*(?:no\.?\s*)?(?:[x*•·.]{2,}\s*)?(\d{4})\b/i) ??
+    text.match(/\b(?:debited from|paid from)\s+.*?(?:[x*•·.]{2,}\s*)?(\d{4})\b/i);
+  return m?.[1] || undefined;
+}
 
 function detectPaymentApp(text: string): { kind: DetectedDocumentKind; source: string; defaultCurrency: Currency } {
   const lower = text.toLowerCase();
@@ -178,19 +213,37 @@ export function parsePaymentScreenshotText(
     ? 'credit'
     : 'debit';
 
+  const roundedAmount = Math.round(extracted.amount * 100) / 100;
   const { bucketId, isSubscription } = classifyMerchant(merchant, text.slice(0, 240), customRules, direction);
+  const upiRef = extracted.currency === 'INR' ? extractUpiRefFromOcr(text) : undefined;
+  const vpa = extracted.currency === 'INR' ? extractPayeeVpaFromOcr(text) : undefined;
+  const accountLast4 = extracted.currency === 'INR' ? extractAccountLast4FromOcr(text) : undefined;
+
+  const confMeta = assessCategoryConfidence({
+    merchant,
+    rawDesc: text.slice(0, 240),
+    bucketId,
+    direction,
+    amount: roundedAmount,
+    currency: extracted.currency,
+    customRules,
+  });
 
   const draft: ParsedTransactionDraft = {
     date,
     merchant,
-    amount: Math.round(extracted.amount * 100) / 100,
+    amount: roundedAmount,
     currency: extracted.currency,
     direction,
     bucketId,
     isSubscription,
     source,
-    note: `OCR extracted (${source})`,
+    note: upiRef ? `OCR extracted (${source}) · Ref ${upiRef}` : `OCR extracted (${source})`,
     confidence: 0.84,
+    ...confMeta,
+    ...(upiRef ? { upiRef } : {}),
+    ...(vpa ? { vpa } : {}),
+    ...(accountLast4 ? { accountLast4 } : {}),
     importedHash: buildImportHash(date, extracted.amount, extracted.currency, merchant, direction),
     selected: true,
   };

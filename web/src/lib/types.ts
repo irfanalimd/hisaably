@@ -66,6 +66,8 @@ export interface Transaction {
   note?: string;
   status?: 'posted' | 'pending';
   isSubscription?: boolean;
+  upiRef?: string; // 12-digit UPI UTR / RRN for cross-channel reconciliation
+  vpa?: string; // normalized payee UPI handle (e.g. "store@okbizax")
   importedHash?: string; // occurrence-aware deterministic hash for duplicate prevention
   createdAt: string;
 }
@@ -163,6 +165,7 @@ export interface UserPreferences {
   openaiApiKey?: string; // stored ONLY inside encrypted E2EE vault
   openaiModel?: string; // e.g. "gpt-4o-mini"
   preferServerOcrForLargeFiles: boolean;
+  ownUpiHandles?: string[]; // optional user-owned UPI handles / suffixes (e.g. "4321@oksbi")
 }
 
 export interface VaultData {
@@ -300,4 +303,42 @@ export interface MarketPriceSeries {
 export interface MarketPricesResponse {
   fetchedAt: string;
   quotes: Record<string, MarketPriceSeries>;
+}
+
+export interface CaptureCategorySummary {
+  id: string;
+  name: string;
+  parentName?: string;
+  kind: Bucket['kind'];
+}
+
+export interface CaptureConfigStatus {
+  configured: boolean;
+  defaultCurrency: Currency;
+  categories: CaptureCategorySummary[];
+  updatedAt?: string;
+}
+
+export interface CaptureTokenInfo {
+  id: string;
+  label: string;
+  prefix: string;
+  revoked: boolean;
+  lastUsedAt?: string;
+  createdAt: string;
+}
+
+export interface SealedInboxItem {
+  id: string;
+  wrappedKey: string;
+  iv: string;
+  ciphertext: string;
+  source: string;
+  createdAt: string;
+}
+
+export interface CaptureInboxVaultExtension {
+  publicKeySpki: string;
+  privateKeyPkcs8: string;
+  createdAt: string;
 }

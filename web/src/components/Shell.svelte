@@ -228,11 +228,19 @@
       mq.addEventListener('change', onThemeChange);
     }
 
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && vaultStore.unlocked) {
+        void vaultStore.syncCaptureInbox({ silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     return () => {
       if (idleHandle !== null) win.cancelIdleCallback?.(idleHandle);
       if (timerHandle !== null) window.clearTimeout(timerHandle);
       window.removeEventListener('hashchange', onHashChange);
       window.removeEventListener('keydown', onKey);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       mq?.removeEventListener('change', onThemeChange);
     };
   });

@@ -1,3 +1,4 @@
+import { matchesOwnUpiHandle } from '../../../capture/captureInbox';
 import type { MerchantRule } from '../../../types';
 import {
   inferStatementPeriod,
@@ -9,6 +10,19 @@ import {
   type ParseOptions,
 } from '../../shared/statementUtils';
 import type { ParsedTransactionDraft } from '../../types';
+
+function extractSbiUpiRef(desc: string): string | undefined {
+  const m =
+    desc.match(/\bUPI\/(?:DR|CR)\/(\d{12})\b/i) ??
+    desc.match(/\bIMPS\/(\d{12})\b/i) ??
+    desc.match(/\b(?:UPI|RRN|UTR)[\/:\s-]+(\d{12})\b/i);
+  return m?.[1] || undefined;
+}
+
+function extractSbiVpa(desc: string): string | undefined {
+  const m = desc.match(/([a-z0-9._-]+@[a-z0-9]+)/i);
+  return m?.[1] ? m[1].toLowerCase() : undefined;
+}
 
 /**
  * INDIA PARSER — State Bank of India (SBI) Bank Account & SBI Credit Card PDF parser.
@@ -75,9 +89,34 @@ export function parseSBI(
     const desc = (firstAmtIdx > 0 ? rest.slice(0, firstAmtIdx) : rest).trim();
     if (!desc) continue;
 
-    drafts.push(
-      makeDraft(date, desc, amount, 'INR', direction, isCard ? 'SBI Card PDF' : 'SBI PDF', isCard, customRules, occCounts, parseOpts, 0.9),
+    const draft = makeDraft(
+      date,
+      desc,
+      amount,
+      'INR',
+      direction,
+      isCard ? 'SBI Card PDF' : 'SBI PDF',
+      isCard,
+      customRules,
+      occCounts,
+      parseOpts,
+      0.9,
     );
+    const upiRef = extractSbiUpiRef(desc);
+    const vpa = extractSbiVpa(desc);
+    if (upiRef) draft.upiRef = upiRef;
+    if (vpa) draft.vpa = vpa;
+    if (!isCard && matchesOwnUpiHandle(desc, vpa, parseOpts.ownUpiHandles)) {
+      draft.bucketId = 'transfers';
+      draft.isSubscription = false;
+      draft.selected = false;
+      draft.categoryConfidence = 'high';
+      draft.needsCategoryReview = false;
+      draft.suggestedBucketId = 'transfers';
+      draft.suggestedAlternatives = [];
+      draft.suggestionReason = undefined;
+    }
+    drafts.push(draft);
   }
 
   return drafts;
