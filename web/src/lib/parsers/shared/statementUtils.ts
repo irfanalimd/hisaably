@@ -27,6 +27,7 @@ export interface StatementPeriodHint {
 
 export interface ParseOptions {
   treatChasePaymentsAsTransfer?: boolean;
+  ownUpiHandles?: string[];
 }
 
 const MONTHS: Record<string, number> = {

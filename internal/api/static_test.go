@@ -13,7 +13,7 @@ import (
 )
 
 func TestStaticAssetsMIMEAndETagCaching(t *testing.T) {
-	srv := NewServer(config.Config{}, nil, nil, nil, nil, nil, webassets.Handler())
+	srv := NewServer(config.Config{}, nil, nil, nil, nil, nil, nil, webassets.Handler())
 	h := srv.Handler()
 
 	t.Run("index.html serves ETag and honors If-None-Match 304", func(t *testing.T) {

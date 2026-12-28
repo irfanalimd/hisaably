@@ -429,4 +429,71 @@ describe('India ICICI Statement Parsers & Confidence Suggestions (Synthetic Fixt
     ].join('\n');
     expect(parseCsvStatementText('rh_brokerage.csv', rhBrokCsv).kind).toBe('robinhood_brokerage_csv');
   });
+
+  it('extracts 12-digit upiRef and VPA from ICICI/SBI statements and GPay OCR, marks own UPI handles as transfers, and detects merchant QR VPAs', () => {
+    const iciciCsv = [
+      'S No.,Transaction Date,Transaction Remarks,Withdrawal Amount (INR),Deposit Amount (INR),Balance (INR)',
+      '1,27/11/2026,UPI/SHOP DEMO/XX1122@okbizax/UPI/AXIS BANK/111222333444/ICI00112233aabb,276.00,,50000.00',
+      '2,28/11/2026,UPI/ALEX DEMO/XX4321@oksbi/UPI/State Bank/555666777888/ICI00445566ccdd,15000.00,,35000.00',
+    ].join('\n');
+
+    const res = parseCsvStatementText('icici_upi.csv', iciciCsv, [], {
+      ownUpiHandles: ['4321@oksbi'],
+    });
+    expect(res.transactions).toHaveLength(2);
+    expect(res.transactions[0]).toMatchObject({
+      upiRef: '111222333444',
+      vpa: 'xx1122@okbizax',
+      suggestionReason: 'UPI merchant QR — pick category',
+      needsCategoryReview: true,
+    });
+    expect(res.transactions[1]).toMatchObject({
+      upiRef: '555666777888',
+      vpa: 'xx4321@oksbi',
+      bucketId: 'transfers',
+      selected: false,
+      categoryConfidence: 'high',
+      needsCategoryReview: false,
+    });
+
+    const sbiText = [
+      'State Bank of India',
+      'Account Statement 01/11/2026 to 30/11/2026',
+      '28/11/2026  UPI/DR/222333444555/ALEXDEMO/oksbi/xx4321@oksbi  500.00  14500.00',
+    ].join('\n');
+    const sbiRes = parseExtractedText('sbi_upi.pdf', sbiText, false, 'local:pdf.js', [], {
+      ownUpiHandles: ['4321@oksbi'],
+    });
+    expect(sbiRes.transactions[0]).toMatchObject({
+      upiRef: '222333444555',
+      vpa: 'xx4321@oksbi',
+      bucketId: 'transfers',
+      selected: false,
+    });
+
+    const gpayOcr = [
+      'To Demo Medical and General Store',
+      '₹200',
+      'Completed',
+      '29 Dec 2026, 12:34 am',
+      'State Bank of India 9876',
+      'UPI reference number',
+      '111222333444',
+      'To: Demo Medical and General Store',
+      '••••7788@ybl on PhonePe',
+      'From: Sample User (State Bank of India)',
+      '••••9876@okicici on Google Pay',
+      'Google Pay',
+    ].join('\n');
+    const gpayRes = parseExtractedText('gpay_receipt.png', gpayOcr, true, 'local:tesseract.js');
+    expect(gpayRes.transactions).toHaveLength(1);
+    expect(gpayRes.transactions[0]).toMatchObject({
+      amount: 200,
+      currency: 'INR',
+      upiRef: '111222333444',
+      vpa: '••••7788@ybl',
+      accountLast4: '9876',
+      bucketId: 'health',
+    });
+  });
 });

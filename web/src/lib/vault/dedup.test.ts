@@ -842,4 +842,70 @@ describe('Automatic Deduplication, Chase Income Healing & Investments Accuracy',
     expect(blueBottle.status).toBe('posted');
     expect(res.supersededDraftIndices).toEqual([10]);
   });
+
+  it('reconciles truncated ICICI UPI rows with Meta Muse/GPay captures sharing the same 12-digit upiRef without losing category or merchant name', () => {
+    const existingCapture: Transaction = {
+      id: 'cap-1',
+      date: '2026-12-28',
+      merchant: 'Demo Medical and General Store',
+      amount: 200,
+      currency: 'INR',
+      direction: 'debit',
+      bucketId: 'health',
+      source: 'Meta Muse',
+      note: 'cold medicine',
+      upiRef: '123456789012',
+      importedHash: '2026-12-28|debit|200.00|INR|demomedicalandgeneralstore',
+      createdAt: '2026-12-28T09:00:00Z',
+    };
+
+    const iciciDraft = {
+      date: '2026-12-29',
+      merchant: 'DEMO MEDIC',
+      amount: 200,
+      currency: 'INR' as const,
+      direction: 'debit' as const,
+      bucketId: 'other',
+      source: 'ICICI PDF',
+      accountId: 'acc-icici-1',
+      account: 'icicibank:savings:1111',
+      note: 'UPI/DEMO MEDIC/XX1122@ybl/UPI/123456789012/ICIabc',
+      upiRef: '123456789012',
+      vpa: 'xx1122@ybl',
+      status: 'posted' as const,
+      importedHash: '2026-12-29|debit|200.00|INR|demomedic',
+    };
+
+    const cls = classifyIncomingTransactions([iciciDraft], [existingCapture]);
+    expect(cls.isDuplicate[0]).toBe(true);
+    expect(cls.reconcileTargetIds[0]).toBe('cap-1');
+
+    // Distinct 12-digit UTRs on the same day with identical amount must NOT collapse!
+    const secondUpi = {
+      ...iciciDraft,
+      merchant: 'CHAI STALL',
+      upiRef: '999888777666',
+      importedHash: '2026-12-28|debit|200.00|INR|chaistall',
+    };
+    const distinctCls = classifyIncomingTransactions([secondUpi], [existingCapture]);
+    expect(distinctCls.isDuplicate[0]).toBe(false);
+    expect(distinctCls.reconcileTargetIds[0]).toBeUndefined();
+
+    // Verify full deduplicateTransactions preserves richer merchant, category, note, and links ICICI account
+    const deduped = deduplicateTransactions([
+      existingCapture,
+      { ...iciciDraft, id: 'icici-row-1', createdAt: '2026-12-30T09:00:00Z' },
+    ]);
+    expect(deduped.removedCount).toBe(1);
+    expect(deduped.transactions).toHaveLength(1);
+    expect(deduped.transactions[0]).toMatchObject({
+      merchant: 'Demo Medical and General Store',
+      bucketId: 'health',
+      accountId: 'acc-icici-1',
+      upiRef: '123456789012',
+      vpa: 'xx1122@ybl',
+      note: 'cold medicine',
+      status: 'posted',
+    });
+  });
 });

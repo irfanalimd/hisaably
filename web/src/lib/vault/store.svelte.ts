@@ -11,11 +11,22 @@ import {
   unwrapDek,
   wrapDek,
 } from '../crypto/e2ee';
+import {
+  generateInboxKeypair,
+  unsealInboxPayload,
+} from '../crypto/inboxCrypto';
+import {
+  buildCaptureCategoryCatalog,
+  normalizeUpiRef,
+  resolveCapturedCategory,
+  type DecryptedCapturePayload,
+} from '../capture/captureInbox';
 import type {
   Account,
   AccountType,
   AuthStatusResponse,
   Bucket,
+  CaptureInboxVaultExtension,
   GitSyncStatus,
   InvestmentActivity,
   InvestmentHolding,
@@ -41,6 +52,7 @@ import {
   classifyIncomingTransactions,
   normalizeInvestmentActivityHash,
   promotePendingTransactionWithPosted,
+  reconcileUpiTransaction,
   type TransactionLike,
 } from './dedup';
 import {
@@ -205,6 +217,10 @@ class VaultStore {
   lastMarketError = $state<string>('');
   private cachedMarketStartDate = '';
   private marketRefreshInFlight: Promise<void> | null = null;
+
+  // Quick Capture sealed inbox sync state
+  inboxSyncing = $state(false);
+  private lastInboxCheckAt = 0;
 
   navigateToExpenses(
     opts: { bucketId?: string; query?: string; accountId?: string; month?: string } = {},
@@ -482,6 +498,7 @@ class VaultStore {
     this.applyTheme(this.vault.preferences.theme);
     this.hydrateLocalMarketCache();
     void this.refreshLiveMarketPrices({ force: false });
+    void this.syncCaptureInbox({ silent: true });
   }
 
   private hydrateLocalMarketCache() {
@@ -970,10 +987,193 @@ class VaultStore {
     return upgraded;
   }
 
+  reconcileUpiTransactions(updates: { targetId: string; incoming: TransactionLike }[]): number {
+    if (updates.length === 0) return 0;
+    let reconciled = 0;
+    const seenIds = new Set<string>();
+    this.mutate((v) => {
+      for (const { targetId, incoming } of updates) {
+        if (seenIds.has(targetId)) continue;
+        seenIds.add(targetId);
+        const idx = v.transactions.findIndex((t) => t.id === targetId);
+        if (idx < 0) continue;
+        v.transactions[idx] = reconcileUpiTransaction(v.transactions[idx], incoming);
+        reconciled++;
+      }
+      if (reconciled > 0) {
+        v.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      }
+    });
+    return reconciled;
+  }
+
+  getCaptureInboxExtension(): CaptureInboxVaultExtension | null {
+    const raw = this.vault.extensions?.captureInbox as Partial<CaptureInboxVaultExtension> | undefined;
+    if (raw && typeof raw.publicKeySpki === 'string' && typeof raw.privateKeyPkcs8 === 'string' && raw.publicKeySpki && raw.privateKeyPkcs8) {
+      return {
+        publicKeySpki: raw.publicKeySpki,
+        privateKeyPkcs8: raw.privateKeyPkcs8,
+        createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+      };
+    }
+    return null;
+  }
+
+  async ensureCaptureInboxKeypair(): Promise<CaptureInboxVaultExtension> {
+    const existing = this.getCaptureInboxExtension();
+    if (existing) return existing;
+    const pair = await generateInboxKeypair();
+    const ext: CaptureInboxVaultExtension = {
+      publicKeySpki: pair.publicKeySpki,
+      privateKeyPkcs8: pair.privateKeyPkcs8,
+      createdAt: new Date().toISOString(),
+    };
+    this.mutate((v) => {
+      v.extensions = { ...(v.extensions ?? {}), captureInbox: ext };
+    });
+    await this.flushEncryptedSync();
+    return ext;
+  }
+
+  async syncCaptureConfigToServer(): Promise<void> {
+    if (!this.unlocked || !this.user) return;
+    const ext = this.getCaptureInboxExtension();
+    if (!ext) return;
+    try {
+      await api.updateCaptureConfig({
+        publicKeySpki: ext.publicKeySpki,
+        categories: buildCaptureCategoryCatalog(this.vault.buckets),
+        defaultCurrency: this.vault.preferences.displayCurrency,
+      });
+    } catch {
+      // Non-fatal background sync
+    }
+  }
+
+  async syncCaptureInbox(opts: { silent?: boolean } = {}): Promise<{
+    added: number;
+    reconciled: number;
+    skipped: number;
+  }> {
+    const silent = Boolean(opts.silent);
+    if (!this.unlocked || !this.user || this.inboxSyncing) {
+      return { added: 0, reconciled: 0, skipped: 0 };
+    }
+    const ext = this.getCaptureInboxExtension();
+    if (!ext) {
+      return { added: 0, reconciled: 0, skipped: 0 };
+    }
+    const nowMs = Date.now();
+    if (silent && nowMs - this.lastInboxCheckAt < 30_000) {
+      return { added: 0, reconciled: 0, skipped: 0 };
+    }
+    this.lastInboxCheckAt = nowMs;
+    this.inboxSyncing = true;
+
+    try {
+      const { items } = await api.listInbox();
+      if (!items || items.length === 0) {
+        return { added: 0, reconciled: 0, skipped: 0 };
+      }
+
+      const processedIds: string[] = [];
+      const incomingTxs: (Omit<Transaction, 'id' | 'createdAt'> & { status?: 'posted' | 'pending' })[] = [];
+
+      for (const sealed of items) {
+        try {
+          const payload = await unsealInboxPayload<DecryptedCapturePayload>(
+            ext.privateKeyPkcs8,
+            this.user.id,
+            sealed,
+          );
+          if (!payload || typeof payload.amount !== 'number' || payload.amount <= 0 || !payload.merchant) {
+            continue;
+          }
+          const currency = payload.currency === 'USD' ? 'USD' : 'INR';
+          const direction: 'debit' | 'credit' = payload.direction === 'credit' ? 'credit' : 'debit';
+          const date = /^\d{4}-\d{2}-\d{2}$/.test(payload.date)
+            ? payload.date
+            : toISODate(new Date(sealed.createdAt));
+          const merchant = payload.merchant.trim();
+          const upiRef = normalizeUpiRef(payload.upiRef);
+          const vpa = payload.vpa?.trim().toLowerCase() || undefined;
+          const noteParts: string[] = [];
+          if (payload.note?.trim()) noteParts.push(payload.note.trim());
+          if (upiRef && !noteParts.some((n) => n.includes(upiRef))) noteParts.push(`Ref ${upiRef}`);
+          const note = noteParts.join(' · ') || undefined;
+          const source = (payload.source || sealed.source || 'Capture API').trim();
+
+          const { bucketId, isSubscription } = resolveCapturedCategory(
+            payload.category,
+            merchant,
+            note ?? '',
+            direction,
+            this.vault.buckets,
+            this.vault.merchantRules,
+            this.vault.preferences.ownUpiHandles,
+            vpa,
+          );
+
+          let matchedAccountId: string | undefined;
+          if (payload.accountLast4) {
+            const matches = this.vault.accounts.filter(
+              (a) => !a.archived && a.last4 === payload.accountLast4 && a.currency === currency,
+            );
+            if (matches.length === 1) matchedAccountId = matches[0].id;
+          }
+
+          incomingTxs.push({
+            date,
+            merchant,
+            amount: Math.round(payload.amount * 100) / 100,
+            currency,
+            direction,
+            bucketId,
+            isSubscription,
+            source,
+            accountId: matchedAccountId,
+            note,
+            upiRef,
+            vpa,
+            importedHash: buildImportHash(date, payload.amount, currency, merchant, direction, 1),
+          });
+          processedIds.push(sealed.id);
+        } catch {
+          // Leave unreadable/mismatched items unacked so nothing is silently lost
+        }
+      }
+
+      if (incomingTxs.length === 0) {
+        return { added: 0, reconciled: 0, skipped: 0 };
+      }
+
+      const res = this.addTransactions(incomingTxs);
+      await this.flushEncryptedSync();
+      // Only acknowledge AFTER the encrypted vault has safely persisted to the server without conflict
+      if (this.syncState === 'synced' && !this.lastSyncError && processedIds.length > 0) {
+        await api.ackInbox(processedIds);
+      }
+
+      if (res.added > 0 || res.reconciled > 0) {
+        const msgParts: string[] = [];
+        if (res.added > 0) msgParts.push(`${res.added} new payment${res.added === 1 ? '' : 's'}`);
+        if (res.reconciled > 0) msgParts.push(`${res.reconciled} matched by UTR`);
+        this.showToast(`Synced from Quick Capture: ${msgParts.join(', ')}`);
+      }
+
+      return { added: res.added, reconciled: res.reconciled, skipped: res.skipped };
+    } catch {
+      return { added: 0, reconciled: 0, skipped: 0 };
+    } finally {
+      this.inboxSyncing = false;
+    }
+  }
+
   addTransactions(items: (Omit<Transaction, 'id' | 'createdAt'> & { _fileIdx?: number; status?: 'posted' | 'pending' })[]) {
     let added = 0;
     let skipped = 0;
     let upgraded = 0;
+    let reconciled = 0;
 
     this.mutate((v) => {
       const now = new Date().toISOString();
@@ -984,7 +1184,7 @@ class VaultStore {
         return { ...item, importedHash: hash };
       });
 
-      const { isDuplicate, upgradeTargetIds } = classifyIncomingTransactions(
+      const { isDuplicate, upgradeTargetIds, reconcileTargetIds } = classifyIncomingTransactions(
         prepared,
         v.transactions,
       );
@@ -1000,6 +1200,20 @@ class VaultStore {
               item,
             );
             upgraded++;
+          } else {
+            skipped++;
+          }
+          continue;
+        }
+        const reconcileId = reconcileTargetIds[i];
+        if (reconcileId) {
+          const targetIdx = v.transactions.findIndex((t) => t.id === reconcileId);
+          if (targetIdx >= 0) {
+            v.transactions[targetIdx] = reconcileUpiTransaction(
+              v.transactions[targetIdx],
+              item,
+            );
+            reconciled++;
           } else {
             skipped++;
           }
@@ -1043,12 +1257,12 @@ class VaultStore {
           }
         }
       }
-      if (added > 0 || upgraded > 0) {
+      if (added > 0 || upgraded > 0 || reconciled > 0) {
         v.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
       }
     });
 
-    return { added, skipped, upgraded };
+    return { added, skipped, upgraded, reconciled };
   }
 
   /**
@@ -1271,6 +1485,7 @@ class VaultStore {
       }
       v.buckets.push({ ...bucket, id: finalId });
     });
+    void this.syncCaptureConfigToServer();
     return finalId;
   }
 
@@ -1280,6 +1495,7 @@ class VaultStore {
       if (!b) return;
       Object.assign(b, patch);
     });
+    void this.syncCaptureConfigToServer();
   }
 
   moveAllInBucket(fromBucketId: string, toBucketId: string): number {
@@ -1322,6 +1538,7 @@ class VaultStore {
       }
       v.buckets = v.buckets.filter((b) => b.id !== id && b.parentId !== id);
     });
+    void this.syncCaptureConfigToServer();
   }
 
   upsertSubscription(sub: Omit<SubscriptionItem, 'id'> & { id?: string }) {
@@ -1651,6 +1868,7 @@ class VaultStore {
     });
     if (patch.theme) this.applyTheme(patch.theme);
     if (patch.defaultWindowMode) this.windowMode = patch.defaultWindowMode;
+    if (patch.displayCurrency) void this.syncCaptureConfigToServer();
   }
 
   /**

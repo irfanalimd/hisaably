@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/irfanalimd/hisaably/internal/auth"
+	"github.com/irfanalimd/hisaably/internal/capture"
 	"github.com/irfanalimd/hisaably/internal/config"
 	"github.com/irfanalimd/hisaably/internal/gitsync"
 	"github.com/irfanalimd/hisaably/internal/market"
@@ -28,6 +29,7 @@ type Server struct {
 	gitSync *gitsync.Service
 	ocr     *ocr.Service
 	market  *market.Service
+	capture *capture.Service
 	spa     http.Handler
 }
 
@@ -38,6 +40,7 @@ func NewServer(
 	gitSyncSvc *gitsync.Service,
 	ocrSvc *ocr.Service,
 	marketSvc *market.Service,
+	captureSvc *capture.Service,
 	spa http.Handler,
 ) *Server {
 	if marketSvc == nil {
@@ -50,6 +53,7 @@ func NewServer(
 		gitSync: gitSyncSvc,
 		ocr:     ocrSvc,
 		market:  marketSvc,
+		capture: captureSvc,
 		spa:     spa,
 	}
 }
@@ -76,6 +80,18 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/vault", s.requireAuth(http.HandlerFunc(s.handleUpdateVault)))
 	mux.Handle("GET /api/v1/vault/backups", s.requireAuth(http.HandlerFunc(s.handleListVaultBackups)))
 	mux.Handle("GET /api/v1/vault/backups/{id}", s.requireAuth(http.HandlerFunc(s.handleFetchVaultBackup)))
+
+	// Quick Capture API (write-only Bearer token for chatbots / Meta Muse / Shortcuts)
+	mux.HandleFunc("GET /api/v1/capture/categories", s.handleCaptureCategories)
+	mux.HandleFunc("POST /api/v1/capture", s.handleCaptureSubmit)
+
+	// Quick Capture management & Sealed Inbox (session-authenticated)
+	mux.Handle("GET /api/v1/capture/tokens", s.requireAuth(http.HandlerFunc(s.handleListCaptureTokens)))
+	mux.Handle("PUT /api/v1/capture/config", s.requireAuth(http.HandlerFunc(s.handleUpdateCaptureConfig)))
+	mux.Handle("POST /api/v1/capture/tokens", s.requireAuth(http.HandlerFunc(s.handleCreateCaptureToken)))
+	mux.Handle("DELETE /api/v1/capture/tokens/{id}", s.requireAuth(http.HandlerFunc(s.handleRevokeCaptureToken)))
+	mux.Handle("GET /api/v1/inbox", s.requireAuth(http.HandlerFunc(s.handleListInbox)))
+	mux.Handle("POST /api/v1/inbox/ack", s.requireAuth(http.HandlerFunc(s.handleAckInbox)))
 
 	// Ephemeral heavy-batch OCR / PDF text extraction fallback
 	mux.Handle("POST /api/v1/parse/extract", s.requireAuth(http.HandlerFunc(s.handleServerExtract)))
@@ -475,6 +491,263 @@ func (s *Server) handleFetchVaultBackup(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func extractCaptureToken(r *http.Request) string {
+	authz := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(authz) > 7 && strings.EqualFold(authz[:7], "Bearer ") {
+		return strings.TrimSpace(authz[7:])
+	}
+	if alt := strings.TrimSpace(r.Header.Get("X-Hisaably-Capture-Key")); alt != "" {
+		return alt
+	}
+	return ""
+}
+
+func (s *Server) handleCaptureCategories(w http.ResponseWriter, r *http.Request) {
+	if s.capture == nil {
+		writeErr(w, http.StatusServiceUnavailable, "quick capture service unavailable")
+		return
+	}
+	token := extractCaptureToken(r)
+	if token == "" {
+		writeErr(w, http.StatusUnauthorized, "capture token required")
+		return
+	}
+	cats, defaultCurrency, err := s.capture.GetCategoriesForToken(r.Context(), token)
+	if err != nil {
+		switch {
+		case errors.Is(err, capture.ErrInvalidToken):
+			writeErr(w, http.StatusUnauthorized, err.Error())
+		case errors.Is(err, capture.ErrNotConfigured):
+			writeErr(w, http.StatusPreconditionFailed, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to load categories")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"defaultCurrency": defaultCurrency,
+		"categories":      cats,
+	})
+}
+
+func (s *Server) handleCaptureSubmit(w http.ResponseWriter, r *http.Request) {
+	if s.capture == nil {
+		writeErr(w, http.StatusServiceUnavailable, "quick capture service unavailable")
+		return
+	}
+	token := extractCaptureToken(r)
+	if token == "" {
+		writeErr(w, http.StatusUnauthorized, "capture token required")
+		return
+	}
+
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil || len(rawBody) == 0 {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	var items []capture.CaptureItemInput
+	var batch struct {
+		Items []capture.CaptureItemInput `json:"items"`
+	}
+	if err := json.Unmarshal(rawBody, &batch); err == nil && batch.Items != nil {
+		items = batch.Items
+	} else {
+		var single capture.CaptureItemInput
+		if err := json.Unmarshal(rawBody, &single); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid capture JSON payload")
+			return
+		}
+		items = []capture.CaptureItemInput{single}
+	}
+
+	ids, summaries, err := s.capture.CaptureForToken(r.Context(), token, items)
+	if err != nil {
+		switch {
+		case errors.Is(err, capture.ErrInvalidToken):
+			writeErr(w, http.StatusUnauthorized, err.Error())
+		case errors.Is(err, capture.ErrNotConfigured):
+			writeErr(w, http.StatusPreconditionFailed, err.Error())
+		case errors.Is(err, capture.ErrInvalidPayload):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, capture.ErrInboxFull):
+			writeErr(w, http.StatusTooManyRequests, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to seal captured payment")
+		}
+		return
+	}
+
+	summary := ""
+	if len(summaries) == 1 {
+		summary = summaries[0]
+	} else if len(summaries) > 1 {
+		summary = strings.Join(summaries, "; ")
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"ok":      true,
+		"id":      ids[0],
+		"ids":     ids,
+		"queued":  len(ids),
+		"summary": summary,
+	})
+}
+
+func (s *Server) handleListCaptureTokens(w http.ResponseWriter, r *http.Request) {
+	if s.capture == nil {
+		writeErr(w, http.StatusServiceUnavailable, "quick capture service unavailable")
+		return
+	}
+	user := currentUser(r.Context())
+	cfg, err := s.capture.GetConfigStatus(r.Context(), user.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to load capture config")
+		return
+	}
+	tokens, err := s.capture.ListTokens(r.Context(), user.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to list capture tokens")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"config": cfg,
+		"tokens": tokens,
+	})
+}
+
+func (s *Server) handleUpdateCaptureConfig(w http.ResponseWriter, r *http.Request) {
+	if s.capture == nil {
+		writeErr(w, http.StatusServiceUnavailable, "quick capture service unavailable")
+		return
+	}
+	user := currentUser(r.Context())
+	var body struct {
+		PublicKeySPKI   string                    `json:"publicKeySpki"`
+		Categories      []capture.CategorySummary `json:"categories"`
+		DefaultCurrency string                    `json:"defaultCurrency"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid capture config payload")
+		return
+	}
+	if err := s.capture.UpsertConfig(r.Context(), user.ID, body.PublicKeySPKI, body.Categories, body.DefaultCurrency); err != nil {
+		if errors.Is(err, capture.ErrInvalidPayload) {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to save capture config")
+		return
+	}
+	cfg, err := s.capture.GetConfigStatus(r.Context(), user.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to read saved capture config")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"config": cfg})
+}
+
+func (s *Server) handleCreateCaptureToken(w http.ResponseWriter, r *http.Request) {
+	if s.capture == nil {
+		writeErr(w, http.StatusServiceUnavailable, "quick capture service unavailable")
+		return
+	}
+	user := currentUser(r.Context())
+	var body struct {
+		Label           string                    `json:"label"`
+		PublicKeySPKI   string                    `json:"publicKeySpki"`
+		Categories      []capture.CategorySummary `json:"categories"`
+		DefaultCurrency string                    `json:"defaultCurrency"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid capture token payload")
+		return
+	}
+	if strings.TrimSpace(body.PublicKeySPKI) != "" {
+		if err := s.capture.UpsertConfig(r.Context(), user.ID, body.PublicKeySPKI, body.Categories, body.DefaultCurrency); err != nil {
+			if errors.Is(err, capture.ErrInvalidPayload) {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "failed to save capture encryption key")
+			return
+		}
+	}
+	info, rawToken, err := s.capture.CreateToken(r.Context(), user.ID, body.Label)
+	if err != nil {
+		switch {
+		case errors.Is(err, capture.ErrNotConfigured):
+			writeErr(w, http.StatusPreconditionFailed, err.Error())
+		case errors.Is(err, capture.ErrInvalidPayload):
+			writeErr(w, http.StatusBadRequest, err.Error())
+		default:
+			writeErr(w, http.StatusInternalServerError, "failed to create capture token")
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"token":    info,
+		"rawToken": rawToken,
+	})
+}
+
+func (s *Server) handleRevokeCaptureToken(w http.ResponseWriter, r *http.Request) {
+	if s.capture == nil {
+		writeErr(w, http.StatusServiceUnavailable, "quick capture service unavailable")
+		return
+	}
+	user := currentUser(r.Context())
+	tokenID := strings.TrimSpace(r.PathValue("id"))
+	if tokenID == "" {
+		writeErr(w, http.StatusBadRequest, "token id is required")
+		return
+	}
+	if err := s.capture.RevokeToken(r.Context(), user.ID, tokenID); err != nil {
+		if errors.Is(err, capture.ErrTokenNotFound) {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "failed to revoke capture token")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleListInbox(w http.ResponseWriter, r *http.Request) {
+	if s.capture == nil {
+		writeErr(w, http.StatusServiceUnavailable, "quick capture service unavailable")
+		return
+	}
+	user := currentUser(r.Context())
+	items, err := s.capture.ListInbox(r.Context(), user.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to load encrypted inbox")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleAckInbox(w http.ResponseWriter, r *http.Request) {
+	if s.capture == nil {
+		writeErr(w, http.StatusServiceUnavailable, "quick capture service unavailable")
+		return
+	}
+	user := currentUser(r.Context())
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid inbox ack payload")
+		return
+	}
+	acked, err := s.capture.AckInbox(r.Context(), user.ID, body.IDs)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to acknowledge inbox items")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"acked": acked})
 }
 
 func (s *Server) handleGitSyncAll(w http.ResponseWriter, r *http.Request) {

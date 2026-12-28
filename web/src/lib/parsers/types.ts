@@ -52,6 +52,9 @@ export interface ParsedTransactionDraft {
   suggestedBucketId?: string;
   suggestedAlternatives?: string[];
   suggestionReason?: string;
+  upiRef?: string;
+  vpa?: string;
+  accountLast4?: string;
   importedHash: string;
   selected: boolean;
   alreadyImported?: boolean;

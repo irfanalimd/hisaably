@@ -48,6 +48,7 @@
     _accountKey: string;
     _accountLabel: string;
     _replacesPendingId?: string;
+    _reconcilesTxId?: string;
   }
 
   interface DraftActivity extends ParsedInvestmentActivityDraft {
@@ -550,7 +551,10 @@
           serverOcr: vaultStore.serverOcr,
           preferServerFallback: vaultStore.vault.preferences.preferServerOcrForLargeFiles,
           forceServer: forceServerFallback,
-          parseOpts: { treatChasePaymentsAsTransfer: true },
+          parseOpts: {
+            treatChasePaymentsAsTransfer: true,
+            ownUpiHandles: vaultStore.vault.preferences.ownUpiHandles,
+          },
           onProgress: (p) => {
             progressText = `${f.name} (${i + 1}/${list.length}): ${p.stage}`;
             progressPct = Math.max(
@@ -570,7 +574,13 @@
         const stagedTxs: DraftTx[] = res.transactions.map((t) => {
           const rowFp = t.account ?? res.accountHint?.fingerprint;
           const rowHint = rowFp ? hintMap.get(rowFp) ?? res.accountHint : res.accountHint;
-          const matchedAccount = rowHint ? vaultStore.findMatchingAccount(rowHint) : undefined;
+          let matchedAccount = rowHint ? vaultStore.findMatchingAccount(rowHint) : undefined;
+          if (!matchedAccount && t.accountLast4) {
+            const byLast4 = vaultStore.vault.accounts.filter(
+              (a) => !a.archived && a.last4 === t.accountLast4 && a.currency === t.currency,
+            );
+            if (byLast4.length === 1) matchedAccount = byLast4[0];
+          }
           const accountKey = rowFp ? `acc:${rowFp}` : `file:${i}`;
           const accountLabel =
             matchedAccount?.name || rowHint?.suggestedName || res.kindLabel || f.name;
@@ -644,6 +654,8 @@
           bucketId: t.bucketId,
           isSubscription: t.isSubscription,
           status: t.status,
+          upiRef: t.upiRef,
+          vpa: t.vpa,
           _fileIdx: t._fileIdx,
         })),
         vaultStore.vault.transactions,
@@ -661,9 +673,15 @@
         }
         const d = nextDrafts[k];
         const upgradeId = txDedup.upgradeTargetIds[k];
+        const reconcileId = txDedup.reconcileTargetIds[k];
         if (upgradeId) {
           // Pending -> Posted promotion: keep checked, do NOT miscount as a skipped duplicate!
           d._replacesPendingId = upgradeId;
+          d.alreadyImported = false;
+          d.selected = true;
+        } else if (reconcileId) {
+          // UPI UTR reconciliation: keep checked to attach bank account/posted status without doubling
+          d._reconcilesTxId = reconcileId;
           d.alreadyImported = false;
           d.selected = true;
         } else if (txDedup.isDuplicate[k]) {
@@ -879,6 +897,8 @@
           accountId: t.accountId ?? (t.account ? fpToAccountId.get(t.account) : undefined),
           account: t.account,
           note: t.note,
+          upiRef: t.upiRef,
+          vpa: t.vpa,
           importedHash: t.importedHash,
           status: 'posted' as const,
         },
@@ -886,11 +906,41 @@
     const upgradedCount =
       pendingUpgrades.length > 0 ? vaultStore.promotePendingTransactions(pendingUpgrades) : 0;
 
+    const upiReconciliations = drafts
+      .filter((t) => t.selected && Boolean(t._reconcilesTxId) && !t._replacesPendingId && t.amount > 0)
+      .map((t) => ({
+        targetId: t._reconcilesTxId!,
+        incoming: {
+          date: t.date,
+          merchant: t.merchant,
+          amount: t.amount,
+          currency: t.currency,
+          direction: t.direction,
+          bucketId: t.bucketId,
+          isSubscription: t.isSubscription || t.bucketId === 'subscriptions',
+          source: t.source,
+          accountId: t.accountId ?? (t.account ? fpToAccountId.get(t.account) : undefined),
+          account: t.account,
+          note: t.note,
+          upiRef: t.upiRef,
+          vpa: t.vpa,
+          importedHash: t.importedHash,
+          status: t.status ?? 'posted',
+        },
+      }));
+    const reconciledCount =
+      upiReconciliations.length > 0 ? vaultStore.reconcileUpiTransactions(upiReconciliations) : 0;
+
     const selectedTxs = drafts.filter(
-      (t) => t.selected && !t.alreadyImported && !t._replacesPendingId && t.amount > 0,
+      (t) =>
+        t.selected &&
+        !t.alreadyImported &&
+        !t._replacesPendingId &&
+        !t._reconcilesTxId &&
+        t.amount > 0,
     );
     if (selectedTxs.length > 0) {
-      const { added, skipped, upgraded } = vaultStore.addTransactions(
+      const { added, skipped, upgraded, reconciled } = vaultStore.addTransactions(
         selectedTxs.map((t) => ({
           date: t.date,
           merchant: t.merchant,
@@ -903,23 +953,34 @@
           accountId: t.accountId ?? (t.account ? fpToAccountId.get(t.account) : undefined),
           account: t.account,
           note: t.note,
+          upiRef: t.upiRef,
+          vpa: t.vpa,
           importedHash: t.importedHash,
           status: t.status,
           _fileIdx: t._fileIdx,
         })),
       );
       const totalUpgraded = upgradedCount + upgraded;
+      const totalReconciled = reconciledCount + reconciled;
       msgParts.push(
         `${added} new transaction${added === 1 ? '' : 's'} encrypted & saved` +
           (totalUpgraded > 0
             ? ` (${totalUpgraded} pending updated to posted)`
             : '') +
+          (totalReconciled > 0
+            ? ` (${totalReconciled} UPI payment${totalReconciled === 1 ? '' : 's'} matched by UTR)`
+            : '') +
           (skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)` : ''),
       );
-    } else if (upgradedCount > 0) {
-      msgParts.push(
-        `${upgradedCount} pending transaction${upgradedCount === 1 ? '' : 's'} updated to posted (0 duplicates added)`,
-      );
+    } else if (upgradedCount > 0 || reconciledCount > 0) {
+      const parts: string[] = [];
+      if (upgradedCount > 0) {
+        parts.push(`${upgradedCount} pending updated to posted`);
+      }
+      if (reconciledCount > 0) {
+        parts.push(`${reconciledCount} UPI payment${reconciledCount === 1 ? '' : 's'} matched by UTR`);
+      }
+      msgParts.push(`${parts.join(', ')} (0 duplicates added)`);
     } else if (drafts.some((t) => t.alreadyImported)) {
       msgParts.push(
         'All transactions from this statement are already in your vault (0 duplicates added)',
@@ -1621,6 +1682,10 @@
                     {:else if tx._replacesPendingId}
                       <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
                         Updates pending
+                      </span>
+                    {:else if tx._reconcilesTxId}
+                      <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                        Matches UPI ref
                       </span>
                     {:else if tx.status === 'pending'}
                       <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] shrink-0">

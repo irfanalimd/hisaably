@@ -1,10 +1,15 @@
 import type {
   AdminUserSummary,
   AuthStatusResponse,
+  CaptureCategorySummary,
+  CaptureConfigStatus,
+  CaptureTokenInfo,
+  Currency,
   EncryptedBackupSnapshot,
   GitSyncStatus,
   InviteRecord,
   MarketPricesResponse,
+  SealedInboxItem,
   ServerUser,
   SessionInfo,
   VaultBackupSummary,
@@ -145,6 +150,43 @@ export const api = {
       body: fd,
     });
   },
+
+  getCaptureTokens: () =>
+    request<{ config: CaptureConfigStatus; tokens: CaptureTokenInfo[] }>('/api/v1/capture/tokens'),
+
+  updateCaptureConfig: (payload: {
+    publicKeySpki: string;
+    categories: CaptureCategorySummary[];
+    defaultCurrency: Currency;
+  }) =>
+    request<{ config: CaptureConfigStatus }>('/api/v1/capture/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  createCaptureToken: (payload: {
+    label: string;
+    publicKeySpki?: string;
+    categories?: CaptureCategorySummary[];
+    defaultCurrency?: Currency;
+  }) =>
+    request<{ token: CaptureTokenInfo; rawToken: string }>('/api/v1/capture/tokens', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  revokeCaptureToken: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/capture/tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  listInbox: () => request<{ items: SealedInboxItem[] }>('/api/v1/inbox'),
+
+  ackInbox: (ids: string[]) =>
+    request<{ acked: number }>('/api/v1/inbox/ack', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
 
   adminListInvites: () => request<{ invites: InviteRecord[] }>('/api/v1/admin/invites'),
 
