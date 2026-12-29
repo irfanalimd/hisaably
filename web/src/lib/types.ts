@@ -125,6 +125,8 @@ export interface InvestmentActivity {
   accountId?: string;
   assetClass?: AssetClass;
   cashback?: boolean; // e.g. Robinhood Gold Card XENT_CC cashback deposits
+  fxRate?: number; // optional historical USD->INR FX rate paid on trade date (e.g. 92.5)
+  costInr?: number; // optional actual INR paid on trade date
   importedHash: string; // occurrence-aware deterministic hash for idempotent deduplication
   createdAt: string;
 }

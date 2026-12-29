@@ -301,4 +301,175 @@ describe('Bulletproof Brokerage Activity & Holdings Deduplication', () => {
     expect(card.transactions).toHaveLength(1);
     expect(card.investmentActivities).toBeUndefined();
   });
+
+  it('deduplicates updated portfolio screenshot re-uploads and imports only new lots', () => {
+    const firstSheet = [
+      'Detailed Portfolio',
+      'SNo. Date Symbol Name Price (Avg) Price Paid Shares Current Price Per Stock % Change Portfolio Price Gain USD-INR Rate Price Paid (INR)',
+      '1 4 Feb 2026 AAPL Apple Inc. $ 210.00 $ 420.00 2.0000 $ 225.00 7.14% $ 450.00 $ 30.00 85.50 ₹ 35,910.00',
+      '2 18 Mar 2026 SPUS SP Funds S&P 500 Sharia ETF $ 42.50 $ 1200.00 28.2353 $ 40.00 -5.88% $ 1,129.41 -$ 70.59 86.20 ₹ 1,03,440.00',
+    ].join('\n');
+    const updatedSheet = [
+      'Detailed Portfolio',
+      'SNo. Date Symbol Name Price (Avg) Price Paid Shares Current Price Per Stock % Change Portfolio Price Gain USD-INR Rate Price Paid (INR)',
+      // Existing lots now show updated current prices/gains
+      '1 4 Feb 2026 AAPL Apple Inc. $ 210.00 $ 420.00 2.0000 $ 240.00 14.29% $ 480.00 $ 60.00 85.50 ₹ 35,910.00',
+      '2 18 Mar 2026 SPUS SP Funds S&P 500 Sharia ETF $ 42.50 $ 1200.00 28.2353 $ 44.00 3.53% $ 1,242.35 $ 42.35 86.20 ₹ 1,03,440.00',
+      // Two brand-new lots
+      '3 21 Jul 2026 MSFT Microsoft Corp $ 400.00 $ 600.00 1.5000 $ 412.00 3.00% $ 618.00 $ 18.00 86.00 ₹ 51,600.00',
+      '4 15 Aug 2026 VGT Vanguard Information Technology ETF $ 600.00 $ 300.00 0.5000 $ 630.00 5.00% $ 315.00 $ 15.00 87.00 ₹ 26,100.00',
+    ].join('\n');
+
+    const first = parseExtractedText('shot_v1.png', firstSheet, true, 'local:tesseract').investmentActivities!;
+    const vault: InvestmentActivity[] = first.map((d, i) => ({
+      ...d,
+      id: `pf-${i}`,
+      createdAt: '2026-04-01T00:00:00Z',
+    }));
+
+    const second = parseExtractedText('shot_v2.png', updatedSheet, true, 'local:tesseract').investmentActivities!;
+    const res = classifyIncomingInvestmentActivities(second, vault);
+    const added = second.filter((_, i) => !res.isDuplicate[i]);
+    expect(added).toHaveLength(2);
+    expect(added.map((a) => a.ticker)).toEqual(['MSFT', 'VGT']);
+  });
+
+  it('matches manual 6-decimal entries against 4-decimal screenshot/PDF lots with tiny rounding wobble', () => {
+    const manualLot: InvestmentActivity = {
+      id: 'manual-1',
+      date: '2026-03-18',
+      kind: 'buy',
+      ticker: 'SPUS',
+      name: 'SP Funds S&P 500 Sharia ETF',
+      transCode: 'BUY',
+      quantity: 28.235294,
+      price: 42.5,
+      amount: -1200.0,
+      currency: 'USD',
+      broker: 'My Tracker',
+      importedHash: buildInvestmentActivityHash('2026-03-18', 'buy', 'SPUS', 28.235294, -1200.0, 'BUY', 'My Tracker', 1),
+      createdAt: '2026-03-19T00:00:00Z',
+    };
+
+    // Re-imported screenshot rounded shares to 4 decimals and paid drifted by $0.03
+    const incomingOcr = [
+      {
+        date: '2026-03-18',
+        kind: 'buy' as const,
+        ticker: 'SPUS',
+        name: 'SP Funds S&P 500 Sharia ETF',
+        transCode: 'BUY',
+        quantity: 28.2353,
+        price: 42.501,
+        amount: -1200.03,
+        currency: 'USD' as const,
+        broker: 'Personal Portfolio',
+        importedHash: buildInvestmentActivityHash('2026-03-18', 'buy', 'SPUS', 28.2353, -1200.03, 'BUY', 'Personal Portfolio', 1),
+      },
+    ];
+
+    const res = classifyIncomingInvestmentActivities(incomingOcr, [manualLot]);
+    expect(res.isDuplicate).toEqual([true]);
+    expect(res.canonicalHashes[0]).toBe(manualLot.importedHash);
+  });
+
+  it('deduplicates simultaneous multi-file PDF + Screenshot drop of the same portfolio sheet', () => {
+    const pdfRows = [
+      {
+        date: '2026-05-12',
+        kind: 'buy' as const,
+        ticker: 'MSFT',
+        name: 'Microsoft Corp',
+        transCode: 'BUY',
+        quantity: 1.50012,
+        price: 400,
+        amount: -600.05,
+        currency: 'USD' as const,
+        broker: 'Personal Portfolio',
+        importedHash: buildInvestmentActivityHash('2026-05-12', 'buy', 'MSFT', 1.50012, -600.05, 'BUY', 'Personal Portfolio', 1),
+        _fileIdx: 0,
+      },
+    ];
+    const imgRows = [
+      {
+        date: '2026-05-12',
+        kind: 'buy' as const,
+        ticker: 'MSFT',
+        name: 'Microsoft Corp',
+        transCode: 'BUY',
+        quantity: 1.5,
+        price: 400,
+        amount: -600.02,
+        currency: 'USD' as const,
+        broker: 'Personal Portfolio',
+        importedHash: buildInvestmentActivityHash('2026-05-12', 'buy', 'MSFT', 1.5, -600.02, 'BUY', 'Personal Portfolio', 1),
+        _fileIdx: 1,
+      },
+    ];
+
+    const staged = [...pdfRows, ...imgRows];
+    const res = classifyIncomingInvestmentActivities(staged, []);
+    expect(res.isDuplicate).toEqual([false, true]);
+  });
+
+  it('preserves legitimate same-day repeat buys in one portfolio sheet and skips both on re-upload', () => {
+    const sheetWithRepeats = [
+      'Detailed Portfolio',
+      'SNo. Date Symbol Name Price (Avg) Price Paid Shares',
+      '1 4 Feb 2026 AAPL Apple Inc. $ 210.00 $ 420.00 2.0000',
+      '2 4 Feb 2026 AAPL Apple Inc. $ 210.00 $ 420.00 2.0000',
+    ].join('\n');
+
+    const first = parseExtractedText('repeats.png', sheetWithRepeats, true, 'local:tesseract').investmentActivities!;
+    expect(first).toHaveLength(2);
+
+    const firstCheck = classifyIncomingInvestmentActivities(first, []);
+    expect(firstCheck.isDuplicate).toEqual([false, false]);
+
+    const vault: InvestmentActivity[] = first.map((d, i) => ({
+      ...d,
+      id: `rep-${i}`,
+      createdAt: '2026-02-05T00:00:00Z',
+    }));
+
+    const secondCheck = classifyIncomingInvestmentActivities(first, vault);
+    expect(secondCheck.isDuplicate).toEqual([true, true]);
+  });
+
+  it('strictly isolates Personal Portfolio lots from protected US brokerages like Robinhood', () => {
+    const rhLot: InvestmentActivity = {
+      id: 'rh-voo-1',
+      date: '2026-02-04',
+      kind: 'buy',
+      ticker: 'VOO',
+      name: 'Vanguard S&P 500 ETF',
+      transCode: 'Buy',
+      quantity: 1,
+      price: 500,
+      amount: -500,
+      currency: 'USD',
+      broker: 'Robinhood',
+      importedHash: buildInvestmentActivityHash('2026-02-04', 'buy', 'VOO', 1, -500, 'Buy', 'Robinhood', 1),
+      createdAt: '2026-02-05T00:00:00Z',
+    };
+
+    const personalLot = [
+      {
+        date: '2026-02-04',
+        kind: 'buy' as const,
+        ticker: 'VOO',
+        name: 'Vanguard S&P 500 ETF',
+        transCode: 'BUY',
+        quantity: 1,
+        price: 500,
+        amount: -500,
+        currency: 'USD' as const,
+        broker: 'Personal Portfolio',
+        importedHash: buildInvestmentActivityHash('2026-02-04', 'buy', 'VOO', 1, -500, 'BUY', 'Personal Portfolio', 1),
+      },
+    ];
+
+    const res = classifyIncomingInvestmentActivities(personalLot, [rhLot]);
+    expect(res.isDuplicate).toEqual([false]);
+  });
 });

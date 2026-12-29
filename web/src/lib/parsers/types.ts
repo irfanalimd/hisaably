@@ -17,6 +17,7 @@ export type DetectedDocumentKind =
   | 'paytm_screenshot'
   | 'upi_screenshot'
   | 'investment_statement'
+  | 'portfolio_lot_sheet'
   | 'unknown';
 
 export interface DetectedAccountHint {
@@ -89,6 +90,9 @@ export interface ParsedInvestmentActivityDraft {
   accountId?: string;
   assetClass?: AssetClass;
   cashback?: boolean;
+  fxRate?: number;
+  costInr?: number;
+  needsReviewNote?: string;
   importedHash: string;
   selected: boolean;
   alreadyImported?: boolean;
