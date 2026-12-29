@@ -81,6 +81,9 @@ const KNOWN_ETFS = new Set([
   'NIFTYBEES',
   'GOLDBEES',
   'JUNIORBEES',
+  'SPUS',
+  'HLAL',
+  'UMMA',
 ]);
 
 const KNOWN_CRYPTO = new Set(['BTC', 'ETH', 'SOL', 'DOGE', 'ADA', 'XRP', 'AVAX', 'LINK', 'MATIC', 'USDC', 'USDT', 'SHIB', 'LTC', 'BCH']);

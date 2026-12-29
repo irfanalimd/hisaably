@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { Plus, ScanLine, X } from 'lucide-svelte';
+  import { ChevronDown, HandCoins, Plus, ScanLine, X } from 'lucide-svelte';
+  import CategoryPickerModal from './CategoryPickerModal.svelte';
   import { swipeToDismiss } from '../lib/ui/sheetSwipe';
-  import type { Currency } from '../lib/types';
+  import type { Currency, ReimbursementInfo } from '../lib/types';
   import { classifyMerchant } from '../lib/parsers/categorizer';
-  import { formatMoney, isTransferBucket, toISODate } from '../lib/vault/analytics';
+  import { formatMoney, getBucketDisplayPath, isIncomeBucket, isTransferBucket, toISODate } from '../lib/vault/analytics';
+  import { resolveBucketIdForVault } from '../lib/vault/categories';
+  import { summarizeReimbursements } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   let { open = $bindable(false) }: { open: boolean } = $props();
@@ -21,10 +24,27 @@
   let note = $state('');
   let noteExpanded = $state(false);
   let manualBucketTouched = $state(false);
+  let reimbursable = $state(false);
+  let owedBy = $state('');
+  let owedMode = $state<'full' | 'partial'>('full');
+  let owedAmountInput = $state('');
+  let categoryPickerOpen = $state(false);
   let wasOpen = false;
 
   const activeAccounts = $derived(vaultStore.vault.accounts.filter((a) => !a.archived));
   const bucketMap = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
+  const knownCounterparties = $derived(
+    summarizeReimbursements(vaultStore.vault.transactions, vaultStore.vault.preferences)
+      .knownCounterparties.slice(0, 5),
+  );
+  const parsedAmountNum = $derived(Number(amount));
+  const parsedOwedNum = $derived(Number(owedAmountInput));
+  const previewYourShare = $derived.by(() => {
+    if (!Number.isFinite(parsedAmountNum) || parsedAmountNum <= 0) return null;
+    if (owedMode === 'full') return 0;
+    if (!Number.isFinite(parsedOwedNum) || parsedOwedNum <= 0) return parsedAmountNum;
+    return Math.max(0, Math.round((parsedAmountNum - Math.min(parsedAmountNum, parsedOwedNum)) * 100) / 100);
+  });
 
   interface RecentMerchantChip {
     key: string;
@@ -125,7 +145,11 @@
       const def = resolveDefaultSource();
       selectedAccountOrSource = def.source;
       currency = def.currency;
+      bucketId = resolveBucketIdForVault(bucketId, vaultStore.vault.buckets);
+      categoryPickerOpen = false;
       noteExpanded = Boolean(note.trim());
+    } else if (!open) {
+      categoryPickerOpen = false;
     }
     wasOpen = open;
   });
@@ -133,6 +157,12 @@
   function applyRecentMerchant(chip: RecentMerchantChip) {
     merchant = chip.merchant;
     direction = chip.direction;
+    if (direction === 'credit') {
+      reimbursable = false;
+      owedBy = '';
+      owedMode = 'full';
+      owedAmountInput = '';
+    }
     if (bucketMap.has(chip.bucketId)) {
       bucketId = chip.bucketId;
       manualBucketTouched = true;
@@ -154,7 +184,8 @@
   function onMerchantInput() {
     if (!manualBucketTouched && merchant.trim().length >= 3) {
       const hit = classifyMerchant(merchant, note, vaultStore.vault.merchantRules, direction);
-      bucketId = hit.bucketId;
+      const targetId = direction === 'credit' && hit.bucketId === 'other' ? 'income' : hit.bucketId;
+      bucketId = resolveBucketIdForVault(targetId, vaultStore.vault.buckets);
     }
   }
 
@@ -164,6 +195,20 @@
     const trimmedMerchant = merchant.trim();
     if (!trimmedMerchant || !Number.isFinite(val) || val <= 0) return;
     const roundedAmount = Math.round(val * 100) / 100;
+
+    let reimbursement: ReimbursementInfo | undefined;
+    if (direction === 'debit' && reimbursable) {
+      const rawOwed = owedMode === 'full' ? roundedAmount : Number(owedAmountInput);
+      const owedAmt =
+        Number.isFinite(rawOwed) && rawOwed > 0
+          ? Math.min(roundedAmount, Math.round(rawOwed * 100) / 100)
+          : roundedAmount;
+      reimbursement = {
+        owedAmount: owedAmt,
+        counterparty: owedBy.trim() || 'Someone',
+        status: 'pending',
+      };
+    }
 
     let accountId: string | undefined;
     let source = selectedAccountOrSource;
@@ -184,6 +229,7 @@
       // ignore storage restrictions
     }
 
+    const finalBucketId = resolveBucketIdForVault(bucketId, vaultStore.vault.buckets);
     const res = vaultStore.addTransactions([
       {
         date,
@@ -191,11 +237,12 @@
         amount: roundedAmount,
         currency,
         direction,
-        bucketId,
+        bucketId: finalBucketId,
         source,
         accountId,
         note: note.trim() || undefined,
-        isSubscription: bucketId === 'subscriptions',
+        isSubscription: finalBucketId === 'subscriptions',
+        reimbursement,
       },
     ]);
 
@@ -206,7 +253,8 @@
     }
 
     if (res.added > 0 || res.upgraded > 0) {
-      vaultStore.showToast(`Saved ${formatMoney(roundedAmount, currency)} · ${trimmedMerchant}`);
+      const owedSuffix = reimbursement ? ` (owed by ${reimbursement.counterparty})` : '';
+      vaultStore.showToast(`Saved ${formatMoney(roundedAmount, currency)} · ${trimmedMerchant}${owedSuffix}`);
     } else if (res.skipped > 0) {
       vaultStore.showToast(`Already logged · ${trimmedMerchant}`);
     }
@@ -216,6 +264,10 @@
     note = '';
     noteExpanded = false;
     manualBucketTouched = false;
+    reimbursable = false;
+    owedBy = '';
+    owedMode = 'full';
+    owedAmountInput = '';
     open = false;
   }
 
@@ -268,6 +320,9 @@
             aria-pressed={direction === 'debit'}
             onclick={() => {
               direction = 'debit';
+              if (!manualBucketTouched && isIncomeBucket(bucketId, bucketMap)) {
+                bucketId = resolveBucketIdForVault('food', vaultStore.vault.buckets);
+              }
               onMerchantInput();
             }}
           >
@@ -281,6 +336,13 @@
             aria-pressed={direction === 'credit'}
             onclick={() => {
               direction = 'credit';
+              reimbursable = false;
+              owedBy = '';
+              owedMode = 'full';
+              owedAmountInput = '';
+              if (!manualBucketTouched) {
+                bucketId = resolveBucketIdForVault('income', vaultStore.vault.buckets);
+              }
               onMerchantInput();
             }}
           >
@@ -356,19 +418,21 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-medium text-[var(--text-muted)] mb-1" for="qa-bucket">Primary Category</label>
-            <select
+            <button
               id="qa-bucket"
-              class="input-clean w-full"
-              bind:value={bucketId}
-              onchange={() => (manualBucketTouched = true)}
+              type="button"
+              class="input-clean w-full flex items-center justify-between gap-2 text-left text-sm cursor-pointer"
+              onclick={() => (categoryPickerOpen = true)}
             >
-              {#each vaultStore.vault.buckets.filter((b) => !b.parentId) as root}
-                <option value={root.id}>{root.name}</option>
-                {#each vaultStore.vault.buckets.filter((s) => s.parentId === root.id) as sub}
-                  <option value={sub.id}>↳ {root.name} / {sub.name}</option>
-                {/each}
-              {/each}
-            </select>
+              <span class="inline-flex items-center gap-2 min-w-0">
+                <span
+                  class="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={`background:${bucketMap.get(bucketId)?.color ?? 'var(--text-faint)'}`}
+                ></span>
+                <span class="truncate">{getBucketDisplayPath(bucketId, bucketMap)}</span>
+              </span>
+              <ChevronDown class="w-3.5 h-3.5 text-[var(--text-faint)] shrink-0" />
+            </button>
           </div>
           <div>
             <label class="block text-xs font-medium text-[var(--text-muted)] mb-1" for="qa-date">Date</label>
@@ -397,7 +461,31 @@
           </select>
         </div>
 
-        <div>
+        <div class="space-y-2.5">
+          <div class="flex flex-wrap items-center gap-3">
+            {#if !noteExpanded}
+              <button
+                type="button"
+                class="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 py-1 min-h-[32px] transition-[color] duration-[120ms] ease-[var(--ease-out)]"
+                onclick={() => (noteExpanded = true)}
+              >
+                <Plus class="w-3.5 h-3.5" />
+                Add note
+              </button>
+            {/if}
+
+            {#if direction === 'debit' && !reimbursable}
+              <button
+                type="button"
+                class="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1.5 py-1 min-h-[32px] transition-[color] duration-[120ms] ease-[var(--ease-out)]"
+                onclick={() => (reimbursable = true)}
+              >
+                <HandCoins class="w-3.5 h-3.5 text-[var(--warning)]" />
+                Someone owes me
+              </button>
+            {/if}
+          </div>
+
           {#if noteExpanded}
             <input
               type="text"
@@ -406,15 +494,106 @@
               aria-label="Optional note"
               bind:value={note}
             />
-          {:else}
-            <button
-              type="button"
-              class="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 py-1 min-h-[32px] transition-[color] duration-[120ms] ease-[var(--ease-out)]"
-              onclick={() => (noteExpanded = true)}
-            >
-              <Plus class="w-3.5 h-3.5" />
-              Add note
-            </button>
+          {/if}
+
+          {#if direction === 'debit' && reimbursable}
+            <div class="surface-subtle rounded-xl p-3 space-y-2.5 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-1.5 font-medium text-[var(--text)]">
+                  <HandCoins class="w-3.5 h-3.5 text-[var(--warning)]" />
+                  Expecting payback
+                </span>
+                <button
+                  type="button"
+                  class="text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                  onclick={() => {
+                    reimbursable = false;
+                    owedBy = '';
+                    owedMode = 'full';
+                    owedAmountInput = '';
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+
+              {#if knownCounterparties.length > 0}
+                <div class="flex flex-wrap items-center gap-1.5">
+                  {#each knownCounterparties as person (person)}
+                    <button
+                      type="button"
+                      class="px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors {owedBy.trim().toLowerCase() === person.toLowerCase()
+                        ? 'bg-[var(--text)] text-[var(--bg)]'
+                        : 'surface text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                      onclick={() => (owedBy = person)}
+                    >
+                      {person}
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+
+              <input
+                type="text"
+                class="input-clean w-full text-xs"
+                placeholder="Who owes you? (e.g. Alex, Office, Parents)"
+                aria-label="Who owes you"
+                bind:value={owedBy}
+              />
+
+              <div class="grid grid-cols-2 rounded-full bg-[var(--bg-elevated)] p-0.5 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  class="py-1 rounded-full transition-colors {owedMode === 'full'
+                    ? 'bg-[var(--text)] text-[var(--bg)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                  onclick={() => (owedMode = 'full')}
+                >
+                  Full bill
+                </button>
+                <button
+                  type="button"
+                  class="py-1 rounded-full transition-colors {owedMode === 'partial'
+                    ? 'bg-[var(--text)] text-[var(--bg)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                  onclick={() => {
+                    owedMode = 'partial';
+                    if (!owedAmountInput && Number.isFinite(parsedAmountNum) && parsedAmountNum > 0) {
+                      owedAmountInput = (Math.round((parsedAmountNum / 2) * 100) / 100).toFixed(2);
+                    }
+                  }}
+                >
+                  Part of bill
+                </button>
+              </div>
+
+              {#if owedMode === 'partial'}
+                <div class="flex items-center gap-2">
+                  <label class="text-[11px] text-[var(--text-muted)] shrink-0" for="qa-owed-amount">
+                    Owed back
+                  </label>
+                  <input
+                    id="qa-owed-amount"
+                    type="number"
+                    inputmode="decimal"
+                    step="0.01"
+                    min="0.01"
+                    max={Number.isFinite(parsedAmountNum) && parsedAmountNum > 0 ? parsedAmountNum : undefined}
+                    placeholder="0.00"
+                    class="input-clean flex-1 min-w-0 py-1.5 text-right text-xs font-semibold tabular"
+                    bind:value={owedAmountInput}
+                    required
+                  />
+                </div>
+              {/if}
+
+              {#if previewYourShare !== null}
+                <div class="flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular">
+                  <span>Excluded from spend right away</span>
+                  <span>Your share: <strong class="text-[var(--text)]">{formatMoney(previewYourShare, currency)}</strong></span>
+                </div>
+              {/if}
+            </div>
           {/if}
         </div>
 
@@ -436,3 +615,14 @@
     </div>
   </div>
 {/if}
+
+<CategoryPickerModal
+  bind:open={categoryPickerOpen}
+  title="Pick Category"
+  primaryBucketId={bucketId}
+  allowCrossTags={false}
+  onSelectPrimary={(id) => {
+    bucketId = id;
+    manualBucketTouched = true;
+  }}
+/>

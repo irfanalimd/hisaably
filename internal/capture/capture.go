@@ -73,6 +73,9 @@ type CaptureItemInput struct {
 	Vpa          string  `json:"vpa,omitempty"`
 	Source       string  `json:"source,omitempty"`
 	Note         string  `json:"note,omitempty"`
+	OwedAmount   float64 `json:"owedAmount,omitempty"`
+	OwedBy       string  `json:"owedBy,omitempty"`
+	Reimbursable bool    `json:"reimbursable,omitempty"`
 }
 
 type normalizedCapturePayload struct {
@@ -88,6 +91,8 @@ type normalizedCapturePayload struct {
 	Vpa          string  `json:"vpa,omitempty"`
 	Source       string  `json:"source"`
 	Note         string  `json:"note,omitempty"`
+	OwedAmount   float64 `json:"owedAmount,omitempty"`
+	OwedBy       string  `json:"owedBy,omitempty"`
 	CapturedAt   string  `json:"capturedAt"`
 }
 
@@ -226,6 +231,23 @@ func NormalizeCaptureItems(
 		}
 		note := truncateRunes(strings.TrimSpace(it.Note), 240)
 
+		if math.IsNaN(it.OwedAmount) || math.IsInf(it.OwedAmount, 0) || it.OwedAmount < 0 || math.Round(it.OwedAmount*100)/100 > amount {
+			return nil, fmt.Errorf("%w: item %d owedAmount must be between 0 and amount", ErrInvalidPayload, idx+1)
+		}
+
+		var owedAmount float64
+		var owedBy string
+		if direction == "debit" {
+			owedAmount = math.Round(it.OwedAmount*100) / 100
+			owedBy = truncateRunes(strings.TrimSpace(it.OwedBy), 64)
+			if owedAmount == 0 && (it.Reimbursable || owedBy != "") {
+				owedAmount = amount
+			}
+			if owedAmount > 0 && owedBy == "" {
+				owedBy = "Someone"
+			}
+		}
+
 		out = append(out, normalizedCapturePayload{
 			Schema:       "hisaably-capture-v1",
 			Date:         date,
@@ -239,6 +261,8 @@ func NormalizeCaptureItems(
 			Vpa:          vpa,
 			Source:       source,
 			Note:         note,
+			OwedAmount:   owedAmount,
+			OwedBy:       owedBy,
 			CapturedAt:   capturedAt,
 		})
 	}

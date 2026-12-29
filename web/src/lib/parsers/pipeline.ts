@@ -4,6 +4,11 @@ import { isLikelyCsvText, parseCsvStatementText } from './csvParser';
 import { extractFileText, type ExtractProgress } from './extractors';
 import { isLikelyInvestmentStatement, parseInvestmentStatementText } from './investmentParser';
 import { parsePaymentScreenshotText } from './paymentOcrParsers';
+import {
+  hasPortfolioTableHeader,
+  isLikelyPortfolioLotTable,
+  parsePortfolioLotText,
+} from './portfolioSheetParser';
 import type { IngestResult } from './types';
 
 export function parseExtractedText(
@@ -34,6 +39,26 @@ export function parseExtractedText(
           transactions: bankRes.transactions,
           holdings: [],
           warnings: [],
+        };
+      }
+    }
+
+    const looksPortfolio = isLikelyPortfolioLotTable(rawText);
+    const hasPortfolioHdr = hasPortfolioTableHeader(rawText);
+    if (looksPortfolio || hasPortfolioHdr) {
+      const sheetRes = parsePortfolioLotText(filename, rawText);
+      if (sheetRes.activities.length > 0 || hasPortfolioHdr) {
+        return {
+          filename,
+          kind: sheetRes.kind,
+          kindLabel: sheetRes.kindLabel,
+          engine,
+          rawText,
+          accountHint: sheetRes.accountHint,
+          transactions: [],
+          holdings: [],
+          investmentActivities: sheetRes.activities,
+          warnings: sheetRes.warnings,
         };
       }
     }
@@ -83,6 +108,24 @@ export function parseExtractedText(
       investmentActivities: csvRes.investmentActivities,
       warnings: csvRes.warnings,
     };
+  }
+
+  if (isLikelyPortfolioLotTable(rawText)) {
+    const sheetRes = parsePortfolioLotText(filename, rawText);
+    if (sheetRes.activities.length > 0) {
+      return {
+        filename,
+        kind: sheetRes.kind,
+        kindLabel: sheetRes.kindLabel,
+        engine,
+        rawText,
+        accountHint: sheetRes.accountHint,
+        transactions: [],
+        holdings: [],
+        investmentActivities: sheetRes.activities,
+        warnings: sheetRes.warnings,
+      };
+    }
   }
 
   if (isLikelyInvestmentStatement(rawText)) {

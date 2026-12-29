@@ -13,6 +13,10 @@ import {
   detectBrokerageActivityCsv,
   parseBrokerageActivityCsv,
 } from './brokerageCsvParser';
+import {
+  detectPortfolioLotCsv,
+  parsePortfolioLotCsv,
+} from './portfolioSheetParser';
 import { detectIciciCsv, parseIciciCsv } from './regions/in/iciciCsv';
 import type {
   DetectedAccountHint,
@@ -135,6 +139,9 @@ function findCsvHeaderRowIndex(rows: string[][]): number {
     if (detectBrokerageActivityCsv(lower) !== null) {
       return i;
     }
+    if (detectPortfolioLotCsv(lower)) {
+      return i;
+    }
   }
   // 1. Strong match: date column + amount/debit/credit column (handles BofA 4-6 line summary preambles cleanly)
   for (let i = 0; i < limit; i++) {
@@ -163,6 +170,7 @@ export function isLikelyCsvText(filename: string, text: string): boolean {
     if (row.length < 3) continue;
     const cols = row.map((c) => c.trim().toLowerCase());
     if (detectBrokerageActivityCsv(cols) !== null) return true;
+    if (detectPortfolioLotCsv(cols)) return true;
     const hasDate = cols.some(isDateHeaderCell);
     const hasAmt = cols.some(isAmountHeaderCell);
     const hasMerchant = cols.some(isMerchantHeaderCell);
@@ -727,6 +735,19 @@ export function parseCsvStatementText(
   const iciciMode = detectIciciCsv(headers);
   if (iciciMode) {
     return parseIciciCsv(iciciMode, headers, dataRows, customRules, parseOpts);
+  }
+
+  // Personal dated buy-lot portfolio CSV (strictly after Robinhood & bank CSV checks)
+  if (detectPortfolioLotCsv(headers)) {
+    const sheetRes = parsePortfolioLotCsv(filename, headers, dataRows);
+    return {
+      kind: sheetRes.kind,
+      kindLabel: sheetRes.kindLabel,
+      accountHint: sheetRes.accountHint,
+      transactions: [],
+      investmentActivities: sheetRes.activities,
+      warnings: sheetRes.warnings,
+    };
   }
 
   return parseGenericCsv(filename, headers, dataRows, preambleRows, customRules, parseOpts);

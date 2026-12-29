@@ -4,7 +4,9 @@
     Check,
     ClipboardPaste,
     FileText,
+    HandCoins,
     Image as ImageIcon,
+    Pencil,
     Search,
     ShieldCheck,
     Sparkles,
@@ -16,30 +18,45 @@
   import { isLikelyCsvText } from '../lib/parsers/csvParser';
   import { parseWithOpenAI } from '../lib/parsers/openaiFallback';
   import { ingestFile } from '../lib/parsers/pipeline';
+  import { inferPortfolioAssetClass } from '../lib/parsers/portfolioSheetParser';
   import type {
     DetectedAccountHint,
     IngestResult,
     ParsedInvestmentActivityDraft,
     ParsedTransactionDraft,
   } from '../lib/parsers/types';
-  import type { MerchantRule } from '../lib/types';
+  import type { Currency, MerchantRule } from '../lib/types';
   import {
     convertCurrency,
     formatMoney,
     getBucketDisplayPath,
     isTransferBucket,
   } from '../lib/vault/analytics';
+  import { resolveBucketIdForVault } from '../lib/vault/categories';
   import {
     classifyIncomingInvestmentActivities,
     classifyIncomingTransactions,
   } from '../lib/vault/dedup';
   import { suggestMerchantPattern } from '../lib/vault/ledger';
   import { deriveHoldingsFromActivities } from '../lib/vault/portfolioAnalytics';
+  import {
+    findReimbursementMatchesForCredit,
+    summarizeReimbursements,
+  } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   vaultStore.registerHoldingsDeriver(deriveHoldingsFromActivities);
 
   const PAGE_SIZE = 60;
+
+  interface DraftReimbursementSuggestion {
+    txId: string;
+    counterparty: string;
+    merchant: string;
+    remainingOwed: number;
+    date: string;
+    currency: Currency;
+  }
 
   interface DraftTx extends ParsedTransactionDraft {
     _uid: string;
@@ -49,6 +66,11 @@
     _accountLabel: string;
     _replacesPendingId?: string;
     _reconcilesTxId?: string;
+    _settlesReimbursementTxId?: string;
+    _suggestedReimbursement?: DraftReimbursementSuggestion;
+    _owedEditorOpen?: boolean;
+    _owedByInput?: string;
+    _owedAmountInput?: string;
   }
 
   interface DraftActivity extends ParsedInvestmentActivityDraft {
@@ -56,6 +78,12 @@
     _fileIdx: number;
     _filename: string;
     _accountFp?: string;
+    _editing?: boolean;
+    _editPaid?: string;
+    _editPrice?: string;
+    _editShares?: string;
+    _editFxRate?: string;
+    _editCostInr?: string;
   }
 
   interface FileBadge {
@@ -118,6 +146,21 @@
 
   const prefs = $derived(vaultStore.vault.preferences);
   const displayCurrency = $derived(prefs.displayCurrency);
+  const knownCounterparties = $derived(
+    summarizeReimbursements(vaultStore.vault.transactions, prefs).knownCounterparties.slice(0, 5),
+  );
+  let activityPortfolioName = $state('Personal Portfolio');
+  const existingCustomPortfolios = $derived.by(() => {
+    const names = new Set<string>(['Personal Portfolio']);
+    for (const act of vaultStore.vault.investmentActivities) {
+      const b = (act.broker || '').trim();
+      if (b && b.toLowerCase() !== 'robinhood') names.add(b);
+    }
+    return Array.from(names);
+  });
+  const hasCustomPortfolioActivities = $derived(
+    activityDrafts.some((a) => (a.broker || '').trim().toLowerCase() !== 'robinhood'),
+  );
   const hasOpenAIKey = $derived(Boolean(prefs.openaiApiKey?.trim()));
   const serverAvailable = $derived(vaultStore.serverOcr.pdf || vaultStore.serverOcr.image);
   const bucketMap = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
@@ -586,6 +629,19 @@
             matchedAccount?.name || rowHint?.suggestedName || res.kindLabel || f.name;
           return {
             ...t,
+            bucketId: resolveBucketIdForVault(t.bucketId, vaultStore.vault.buckets),
+            suggestedBucketId: t.suggestedBucketId
+              ? resolveBucketIdForVault(t.suggestedBucketId, vaultStore.vault.buckets)
+              : undefined,
+            suggestedAlternatives: t.suggestedAlternatives
+              ? Array.from(
+                  new Set(
+                    t.suggestedAlternatives.map((id) =>
+                      resolveBucketIdForVault(id, vaultStore.vault.buckets),
+                    ),
+                  ),
+                )
+              : undefined,
             accountId: matchedAccount?.id,
             account: rowFp,
             alreadyImported: false,
@@ -691,8 +747,46 @@
         }
         finalDrafts.push(d);
       }
+      annotateReimbursementMatches(finalDrafts);
       nextDrafts.length = 0;
       nextDrafts.push(...finalDrafts);
+
+      const customActs = nextActivityDrafts.filter(
+        (a) => (a.broker || '').trim().toLowerCase() !== 'robinhood',
+      );
+      if (customActs.length > 0) {
+        const existingCustomOnly = Array.from(
+          new Set(
+            vaultStore.vault.investmentActivities
+              .map((a) => (a.broker || '').trim())
+              .filter((b) => b && b.toLowerCase() !== 'robinhood'),
+          ),
+        );
+        const preferredPortfolio =
+          existingCustomOnly.length === 1 ? existingCustomOnly[0] : 'Personal Portfolio';
+        activityPortfolioName = preferredPortfolio;
+        const fp = `${preferredPortfolio.toLowerCase().replace(/[^a-z0-9]/g, '') || 'personalportfolio'}:brokerage:default`;
+        for (const a of customActs) {
+          a.broker = preferredPortfolio;
+          a._accountFp = fp;
+          a.importedHash = '';
+        }
+        const customFileIndices = new Set(customActs.map((a) => a._fileIdx));
+        for (const fb of badges) {
+          if (
+            customFileIndices.has(fb.index) &&
+            fb.accountHint?.type === 'brokerage' &&
+            fb.accountHint.institution.toLowerCase() !== 'robinhood'
+          ) {
+            fb.accountHint = {
+              ...fb.accountHint,
+              institution: preferredPortfolio,
+              suggestedName: preferredPortfolio,
+              fingerprint: fp,
+            };
+          }
+        }
+      }
 
       const actDedup = classifyIncomingInvestmentActivities(
         nextActivityDrafts.map((a) => ({
@@ -709,7 +803,9 @@
           accountId: a.accountId,
           assetClass: a.assetClass,
           cashback: a.cashback,
-          importedHash: a.importedHash,
+          fxRate: a.fxRate,
+          costInr: a.costInr,
+          importedHash: a.importedHash || undefined,
           _fileIdx: a._fileIdx,
         })),
         vaultStore.vault.investmentActivities,
@@ -819,6 +915,19 @@
           if (alreadyImported) aiDupes++;
           nextAiDrafts.push({
             ...t,
+            bucketId: resolveBucketIdForVault(t.bucketId, vaultStore.vault.buckets),
+            suggestedBucketId: t.suggestedBucketId
+              ? resolveBucketIdForVault(t.suggestedBucketId, vaultStore.vault.buckets)
+              : undefined,
+            suggestedAlternatives: t.suggestedAlternatives
+              ? Array.from(
+                  new Set(
+                    t.suggestedAlternatives.map((id) =>
+                      resolveBucketIdForVault(id, vaultStore.vault.buckets),
+                    ),
+                  ),
+                )
+              : undefined,
             accountId: matched?.id,
             account: t.account ?? fallbackHint?.fingerprint,
             alreadyImported,
@@ -831,6 +940,7 @@
             _replacesPendingId: upgradeId,
           });
         }
+        annotateReimbursementMatches(nextAiDrafts);
         drafts = nextAiDrafts;
         if (fileBadges.length > 0) {
           fileBadges[0] = {
@@ -842,11 +952,73 @@
         visibleCount = PAGE_SIZE;
       }
 
+      if (aiRes.investmentActivities.length > 0) {
+        const targetBroker = activityPortfolioName.trim() || 'Personal Portfolio';
+        const fp = `${targetBroker.toLowerCase().replace(/[^a-z0-9]/g, '') || 'personalportfolio'}:brokerage:default`;
+        const stagedActs: DraftActivity[] = aiRes.investmentActivities.map((a) => ({
+          ...a,
+          broker: (a.broker || '').trim().toLowerCase() === 'robinhood' ? 'Robinhood' : targetBroker,
+          importedHash: (a.broker || '').trim().toLowerCase() === 'robinhood' ? a.importedHash : '',
+          alreadyImported: false,
+          _uid: `act-${++uidCounter}`,
+          _fileIdx: 0,
+          _filename: result!.filename,
+          _accountFp: fp,
+        }));
+        const actDedup = classifyIncomingInvestmentActivities(
+          stagedActs.map((a) => ({
+            date: a.date,
+            kind: a.kind,
+            ticker: a.ticker,
+            name: a.name,
+            transCode: a.transCode,
+            quantity: a.quantity,
+            price: a.price,
+            amount: a.amount,
+            currency: a.currency,
+            broker: a.broker,
+            assetClass: a.assetClass,
+            fxRate: a.fxRate,
+            costInr: a.costInr,
+            importedHash: a.importedHash || undefined,
+            _fileIdx: 0,
+          })),
+          vaultStore.vault.investmentActivities,
+        );
+        let aiActDupes = 0;
+        for (let k = 0; k < stagedActs.length; k++) {
+          stagedActs[k].importedHash = actDedup.canonicalHashes[k] || stagedActs[k].importedHash;
+          if (actDedup.isDuplicate[k]) {
+            stagedActs[k].alreadyImported = true;
+            stagedActs[k].selected = false;
+            aiActDupes++;
+          }
+        }
+        activityDrafts = stagedActs;
+        activityFilter = stagedActs.some((a) => a.selected && !a.alreadyImported)
+          ? 'selected'
+          : stagedActs.some((a) => a.alreadyImported)
+            ? 'saved'
+            : 'all';
+        activityVisibleCount = PAGE_SIZE;
+        if (fileBadges.length > 0 && aiRes.transactions.length === 0) {
+          fileBadges[0] = {
+            ...fileBadges[0],
+            kindLabel: 'Portfolio Trade Sheet',
+            count: stagedActs.length,
+            dupes: aiActDupes,
+          };
+        }
+      }
+
       result = {
         ...result,
         engine: `openai:${vaultStore.vault.preferences.openaiModel || 'gpt-4o-mini'}`,
+        kind: aiRes.investmentActivities.length > 0 && aiRes.transactions.length === 0 ? 'portfolio_lot_sheet' : result.kind,
+        kindLabel: aiRes.investmentActivities.length > 0 && aiRes.transactions.length === 0 ? 'Portfolio Trade Sheet' : result.kindLabel,
         transactions: drafts,
         holdings: aiRes.holdings.length > 0 ? aiRes.holdings : result.holdings,
+        investmentActivities: activityDrafts,
         warnings: [],
       };
     } catch (err) {
@@ -856,8 +1028,251 @@
     }
   }
 
+  function reclassifyStagedActivities() {
+    if (activityDrafts.length === 0) return;
+    const dedup = classifyIncomingInvestmentActivities(
+      activityDrafts.map((a) => ({
+        date: a.date,
+        kind: a.kind,
+        ticker: a.ticker,
+        name: a.name,
+        transCode: a.transCode,
+        quantity: a.quantity,
+        price: a.price,
+        amount: a.amount,
+        currency: a.currency,
+        broker: a.broker,
+        accountId: a.accountId,
+        assetClass: a.assetClass,
+        cashback: a.cashback,
+        fxRate: a.fxRate,
+        costInr: a.costInr,
+        importedHash: a.importedHash || undefined,
+        _fileIdx: a._fileIdx,
+      })),
+      vaultStore.vault.investmentActivities,
+    );
+    const dupesByFile = new Map<number, number>();
+    for (let k = 0; k < activityDrafts.length; k++) {
+      const a = activityDrafts[k];
+      a.importedHash = dedup.canonicalHashes[k] || a.importedHash;
+      if (dedup.isDuplicate[k]) {
+        a.alreadyImported = true;
+        a.selected = false;
+        dupesByFile.set(a._fileIdx, (dupesByFile.get(a._fileIdx) ?? 0) + 1);
+      } else {
+        a.alreadyImported = false;
+        a.selected = true;
+      }
+    }
+    for (const fb of fileBadges) {
+      const txDupes = drafts.filter((d) => d._fileIdx === fb.index && d.alreadyImported).length;
+      fb.dupes = txDupes + (dupesByFile.get(fb.index) ?? 0);
+    }
+  }
+
+  function applyPortfolioNameToDrafts(rawName: string) {
+    const clean = rawName.trim() || 'Personal Portfolio';
+    activityPortfolioName = clean;
+    const fp = `${clean.toLowerCase().replace(/[^a-z0-9]/g, '') || 'personalportfolio'}:brokerage:default`;
+    const customFileIndices = new Set<number>();
+    for (const a of activityDrafts) {
+      if ((a.broker || '').trim().toLowerCase() === 'robinhood') continue;
+      a.broker = clean;
+      a._accountFp = fp;
+      a.importedHash = '';
+      customFileIndices.add(a._fileIdx);
+    }
+    for (const fb of fileBadges) {
+      if (
+        customFileIndices.has(fb.index) &&
+        fb.accountHint?.type === 'brokerage' &&
+        fb.accountHint.institution.toLowerCase() !== 'robinhood'
+      ) {
+        fb.accountHint = {
+          ...fb.accountHint,
+          institution: clean,
+          suggestedName: clean,
+          fingerprint: fp,
+        };
+      }
+    }
+    reclassifyStagedActivities();
+  }
+
+  function toggleActivityEditor(act: DraftActivity) {
+    if (act._editing) {
+      finishActivityEdit(act);
+      return;
+    }
+    act._editPaid = Math.abs(act.amount).toFixed(2);
+    act._editPrice = act.price !== undefined ? String(act.price) : '';
+    act._editShares = act.quantity > 0 ? String(act.quantity) : '';
+    act._editFxRate = act.fxRate !== undefined ? String(act.fxRate) : '';
+    act._editCostInr = act.costInr !== undefined ? act.costInr.toFixed(2) : '';
+    act._editing = true;
+  }
+
+  function onEditActPaid(act: DraftActivity, val: string) {
+    act._editPaid = val;
+    const paid = Number(val);
+    const price = Number(act._editPrice);
+    const shares = Number(act._editShares);
+    const fx = Number(act._editFxRate);
+    if (Number.isFinite(paid) && paid > 0) {
+      if (Number.isFinite(price) && price > 0) {
+        act._editShares = (Math.round((paid / price) * 1_000_000) / 1_000_000).toString();
+      } else if (Number.isFinite(shares) && shares > 0) {
+        act._editPrice = (Math.round((paid / shares) * 10000) / 10000).toString();
+      }
+      if (Number.isFinite(fx) && fx > 0) {
+        act._editCostInr = (Math.round(paid * fx * 100) / 100).toFixed(2);
+      }
+    }
+  }
+
+  function onEditActPrice(act: DraftActivity, val: string) {
+    act._editPrice = val;
+    const paid = Number(act._editPaid);
+    const price = Number(val);
+    const shares = Number(act._editShares);
+    if (Number.isFinite(price) && price > 0) {
+      if (Number.isFinite(paid) && paid > 0) {
+        act._editShares = (Math.round((paid / price) * 1_000_000) / 1_000_000).toString();
+      } else if (Number.isFinite(shares) && shares > 0) {
+        act._editPaid = (Math.round(price * shares * 100) / 100).toFixed(2);
+      }
+    }
+  }
+
+  function onEditActShares(act: DraftActivity, val: string) {
+    act._editShares = val;
+    const paid = Number(act._editPaid);
+    const price = Number(act._editPrice);
+    const shares = Number(val);
+    if (Number.isFinite(shares) && shares > 0) {
+      if (Number.isFinite(paid) && paid > 0) {
+        act._editPrice = (Math.round((paid / shares) * 10000) / 10000).toString();
+      } else if (Number.isFinite(price) && price > 0) {
+        act._editPaid = (Math.round(price * shares * 100) / 100).toFixed(2);
+      }
+    }
+  }
+
+  function onEditActFx(act: DraftActivity, val: string) {
+    act._editFxRate = val;
+    const fx = Number(val);
+    const paid = Number(act._editPaid);
+    if (Number.isFinite(fx) && fx > 0 && Number.isFinite(paid) && paid > 0) {
+      act._editCostInr = (Math.round(paid * fx * 100) / 100).toFixed(2);
+    }
+  }
+
+  function onEditActInr(act: DraftActivity, val: string) {
+    act._editCostInr = val;
+    const inr = Number(val);
+    const paid = Number(act._editPaid);
+    if (Number.isFinite(inr) && inr > 0 && Number.isFinite(paid) && paid > 0) {
+      act._editFxRate = (Math.round((inr / paid) * 10000) / 10000).toString();
+    }
+  }
+
+  function finishActivityEdit(act: DraftActivity) {
+    const cleanedTicker = (act.ticker || '').trim().replace(/\s+/g, '').toUpperCase();
+    if (cleanedTicker) act.ticker = cleanedTicker;
+    act.transCode = act.kind.toUpperCase();
+    const paid = Number(act._editPaid);
+    const price = Number(act._editPrice);
+    const shares = Number(act._editShares);
+    const fx = Number(act._editFxRate);
+    const inr = Number(act._editCostInr);
+    if (Number.isFinite(paid) && paid > 0) {
+      const rPaid = Math.round(paid * 100) / 100;
+      act.amount = act.kind === 'buy' ? -rPaid : rPaid;
+    }
+    if (Number.isFinite(shares) && shares > 0) {
+      act.quantity = Math.round(shares * 1_000_000) / 1_000_000;
+    }
+    if (Number.isFinite(price) && price > 0) {
+      act.price = Math.round(price * 10000) / 10000;
+    } else if (act.quantity > 0 && Math.abs(act.amount) > 0) {
+      act.price = Math.round((Math.abs(act.amount) / act.quantity) * 10000) / 10000;
+    }
+    act.fxRate = Number.isFinite(fx) && fx > 0 ? Math.round(fx * 10000) / 10000 : undefined;
+    act.costInr = Number.isFinite(inr) && inr > 0 ? Math.round(inr * 100) / 100 : undefined;
+    act.assetClass = inferPortfolioAssetClass(act.ticker, act.name);
+    act.needsReviewNote = undefined;
+    act.importedHash = '';
+    act._editing = false;
+    reclassifyStagedActivities();
+  }
+
+  function annotateReimbursementMatches(list: DraftTx[]) {
+    for (const d of list) {
+      if (d.direction !== 'credit' || d.alreadyImported || d._reconcilesTxId || d._replacesPendingId) {
+        d._suggestedReimbursement = undefined;
+        continue;
+      }
+      const top = findReimbursementMatchesForCredit(d, vaultStore.vault.transactions)[0];
+      d._suggestedReimbursement = top
+        ? {
+            txId: top.tx.id,
+            counterparty: top.counterparty,
+            merchant: top.tx.merchant,
+            remainingOwed: top.remainingOwed,
+            date: top.tx.date,
+            currency: top.tx.currency,
+          }
+        : undefined;
+    }
+  }
+
+  function linkDraftAsPayback(tx: DraftTx) {
+    if (!tx._suggestedReimbursement) return;
+    tx._settlesReimbursementTxId = tx._suggestedReimbursement.txId;
+    tx.bucketId = 'transfers';
+    tx.needsCategoryReview = false;
+  }
+
+  function unlinkDraftPayback(tx: DraftTx) {
+    tx._settlesReimbursementTxId = undefined;
+  }
+
+  function toggleDraftOwedEditor(tx: DraftTx) {
+    if (tx._owedEditorOpen) {
+      tx._owedEditorOpen = false;
+      return;
+    }
+    tx._owedByInput = tx.reimbursement?.counterparty ?? '';
+    tx._owedAmountInput = (tx.reimbursement?.owedAmount ?? tx.amount).toFixed(2);
+    tx._owedEditorOpen = true;
+  }
+
+  function saveDraftReimbursement(tx: DraftTx) {
+    const raw = Number(tx._owedAmountInput);
+    const owed =
+      Number.isFinite(raw) && raw > 0
+        ? Math.min(tx.amount, Math.round(raw * 100) / 100)
+        : Math.round(tx.amount * 100) / 100;
+    if (owed <= 0) return;
+    tx.reimbursement = {
+      owedAmount: owed,
+      counterparty: tx._owedByInput?.trim() || 'Someone',
+      status: 'pending',
+    };
+    tx._owedEditorOpen = false;
+  }
+
+  function clearDraftReimbursement(tx: DraftTx) {
+    tx.reimbursement = undefined;
+    tx._owedEditorOpen = false;
+  }
+
   function commitImported() {
     if (!result) return;
+    for (const act of activityDrafts) {
+      if (act._editing) finishActivityEdit(act);
+    }
     const msgParts: string[] = [];
 
     // Auto-create or update ALL detected accounts (including combined Chase Checking + Savings PDFs)
@@ -899,6 +1314,7 @@
           note: t.note,
           upiRef: t.upiRef,
           vpa: t.vpa,
+          reimbursement: t.reimbursement,
           importedHash: t.importedHash,
           status: 'posted' as const,
         },
@@ -924,6 +1340,7 @@
           note: t.note,
           upiRef: t.upiRef,
           vpa: t.vpa,
+          reimbursement: t.reimbursement,
           importedHash: t.importedHash,
           status: t.status ?? 'posted',
         },
@@ -939,6 +1356,7 @@
         !t._reconcilesTxId &&
         t.amount > 0,
     );
+    const settledCount = selectedTxs.filter((t) => Boolean(t._settlesReimbursementTxId)).length;
     if (selectedTxs.length > 0) {
       const { added, skipped, upgraded, reconciled } = vaultStore.addTransactions(
         selectedTxs.map((t) => ({
@@ -947,7 +1365,7 @@
           amount: t.amount,
           currency: t.currency,
           direction: t.direction,
-          bucketId: t.bucketId,
+          bucketId: t._settlesReimbursementTxId ? 'transfers' : t.bucketId,
           isSubscription: t.isSubscription || t.bucketId === 'subscriptions',
           source: t.source,
           accountId: t.accountId ?? (t.account ? fpToAccountId.get(t.account) : undefined),
@@ -955,6 +1373,8 @@
           note: t.note,
           upiRef: t.upiRef,
           vpa: t.vpa,
+          reimbursement: t.reimbursement,
+          settlesReimbursementTxId: t._settlesReimbursementTxId,
           importedHash: t.importedHash,
           status: t.status,
           _fileIdx: t._fileIdx,
@@ -969,6 +1389,9 @@
             : '') +
           (totalReconciled > 0
             ? ` (${totalReconciled} UPI payment${totalReconciled === 1 ? '' : 's'} matched by UTR)`
+            : '') +
+          (settledCount > 0
+            ? ` (${settledCount} payback${settledCount === 1 ? '' : 's'} settled)`
             : '') +
           (skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)` : ''),
       );
@@ -1005,6 +1428,8 @@
           accountId: a.accountId ?? (a._accountFp ? fpToAccountId.get(a._accountFp) : undefined),
           assetClass: a.assetClass,
           cashback: a.cashback,
+          fxRate: a.fxRate,
+          costInr: a.costInr,
           importedHash: a.importedHash,
           _fileIdx: a._fileIdx,
         })),
@@ -1017,7 +1442,7 @@
     } else if (activityDrafts.some((a) => a.alreadyImported)) {
       savedInvestments = true;
       msgParts.push(
-        'All brokerage activity rows from this CSV are already in your vault (0 duplicates added)',
+        'All brokerage activity rows from this import are already in your vault (0 duplicates added)',
       );
     }
 
@@ -1732,6 +2157,14 @@
                     />
                     <select
                       bind:value={tx.direction}
+                      onchange={() => {
+                        if (tx.direction === 'credit') {
+                          tx.reimbursement = undefined;
+                          tx._owedEditorOpen = false;
+                        } else {
+                          tx._settlesReimbursementTxId = undefined;
+                        }
+                      }}
                       class="input-clean py-1.5 px-2 text-xs col-span-3 sm:w-[72px] sm:shrink-0 sm:order-7"
                     >
                       <option value="debit">Out</option>
@@ -1764,6 +2197,121 @@
                       </button>
                     {/each}
                   </div>
+                {/if}
+
+                {#if !tx.alreadyImported && tx.direction === 'credit' && tx._suggestedReimbursement}
+                  <div class="mt-2 sm:mt-1.5 sm:pl-6 flex flex-wrap items-center gap-2 text-[11px]">
+                    {#if tx._settlesReimbursementTxId}
+                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-medium tabular">
+                        <Check class="w-3 h-3 shrink-0" />
+                        Will settle {tx._suggestedReimbursement.counterparty}'s {formatMoney(tx._suggestedReimbursement.remainingOwed, tx._suggestedReimbursement.currency)}
+                      </span>
+                      <button
+                        type="button"
+                        class="btn-ghost px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                        onclick={() => unlinkDraftPayback(tx)}
+                      >
+                        Undo
+                      </button>
+                    {:else}
+                      <span class="inline-flex items-center gap-1.5 text-[var(--text-muted)] tabular">
+                        <HandCoins class="w-3.5 h-3.5 text-[var(--warning)] shrink-0" />
+                        <span>
+                          Looks like payback from <strong class="text-[var(--text)] font-medium">{tx._suggestedReimbursement.counterparty}</strong>
+                          ({tx._suggestedReimbursement.merchant}, {formatMoney(tx._suggestedReimbursement.remainingOwed, tx._suggestedReimbursement.currency)})
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        class="min-h-[28px] px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-semibold hover:opacity-90 transition-opacity"
+                        onclick={() => linkDraftAsPayback(tx)}
+                      >
+                        Settle {tx._suggestedReimbursement.counterparty}
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+
+                {#if !tx.alreadyImported && tx.direction === 'debit'}
+                  <div class="mt-1.5 sm:pl-6 flex flex-wrap items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium transition-colors tabular {tx.reimbursement
+                        ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                        : 'text-[var(--text-faint)] hover:text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]'}"
+                      onclick={() => toggleDraftOwedEditor(tx)}
+                    >
+                      <HandCoins class="w-3 h-3 shrink-0" />
+                      {#if tx.reimbursement}
+                        Owed {formatMoney(tx.reimbursement.owedAmount, tx.currency)} · {tx.reimbursement.counterparty}
+                      {:else}
+                        Owed?
+                      {/if}
+                    </button>
+                  </div>
+
+                  {#if tx._owedEditorOpen}
+                    <div class="mt-2 sm:ml-6 surface-subtle rounded-xl p-2.5 space-y-2 text-[11px]">
+                      {#if knownCounterparties.length > 0}
+                        <div class="flex flex-wrap items-center gap-1">
+                          {#each knownCounterparties as person (person)}
+                            <button
+                              type="button"
+                              class="px-2 py-0.5 rounded-full font-medium transition-colors {(tx._owedByInput ?? '').trim().toLowerCase() === person.toLowerCase()
+                                ? 'bg-[var(--text)] text-[var(--bg)]'
+                                : 'surface text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                              onclick={() => (tx._owedByInput = person)}
+                            >
+                              {person}
+                            </button>
+                          {/each}
+                        </div>
+                      {/if}
+                      <div class="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          class="input-clean py-1 px-2 text-xs flex-1 min-w-[120px]"
+                          placeholder="Who owes you?"
+                          aria-label="Who owes you"
+                          bind:value={tx._owedByInput}
+                        />
+                        <input
+                          type="number"
+                          inputmode="decimal"
+                          step="0.01"
+                          min="0.01"
+                          max={tx.amount}
+                          class="input-clean py-1 px-2 text-xs w-[96px] text-right tabular font-semibold"
+                          aria-label="Owed amount"
+                          bind:value={tx._owedAmountInput}
+                        />
+                        <button
+                          type="button"
+                          class="btn-accent px-2.5 py-1 text-[11px]"
+                          onclick={() => saveDraftReimbursement(tx)}
+                        >
+                          Save
+                        </button>
+                        {#if tx.reimbursement}
+                          <button
+                            type="button"
+                            class="btn-ghost px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)]"
+                            onclick={() => clearDraftReimbursement(tx)}
+                          >
+                            Remove
+                          </button>
+                        {:else}
+                          <button
+                            type="button"
+                            class="btn-ghost px-2 py-1 text-[11px] text-[var(--text-muted)]"
+                            onclick={() => (tx._owedEditorOpen = false)}
+                          >
+                            Cancel
+                          </button>
+                        {/if}
+                      </div>
+                    </div>
+                  {/if}
                 {/if}
               </div>
             {/each}
@@ -1899,103 +2447,242 @@
               </div>
             </div>
 
-            <div class="relative max-w-md">
-              <Search class="w-3.5 h-3.5 text-[var(--text-faint)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                aria-label="Search brokerage activity rows"
-                placeholder="Search ticker, security, code, date..."
-                value={activitySearch}
-                oninput={(e) => {
-                  activitySearch = e.currentTarget.value;
-                  activityVisibleCount = PAGE_SIZE;
-                }}
-                class="input-clean w-full py-1.5 pl-8 pr-7 text-xs"
-              />
-              {#if activitySearch}
-                <button
-                  type="button"
-                  aria-label="Clear brokerage search"
-                  class="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-faint)] hover:text-[var(--text)]"
-                  onclick={() => {
-                    activitySearch = '';
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <div class="relative flex-1 min-w-[200px] max-w-md">
+                <Search class="w-3.5 h-3.5 text-[var(--text-faint)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  aria-label="Search brokerage activity rows"
+                  placeholder="Search ticker, security, code, date..."
+                  value={activitySearch}
+                  oninput={(e) => {
+                    activitySearch = e.currentTarget.value;
                     activityVisibleCount = PAGE_SIZE;
                   }}
-                >
-                  <X class="w-3.5 h-3.5" />
-                </button>
+                  class="input-clean w-full py-1.5 pl-8 pr-7 text-xs"
+                />
+                {#if activitySearch}
+                  <button
+                    type="button"
+                    aria-label="Clear brokerage search"
+                    class="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-faint)] hover:text-[var(--text)]"
+                    onclick={() => {
+                      activitySearch = '';
+                      activityVisibleCount = PAGE_SIZE;
+                    }}
+                  >
+                    <X class="w-3.5 h-3.5" />
+                  </button>
+                {/if}
+              </div>
+
+              {#if hasCustomPortfolioActivities}
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span class="text-[var(--text-muted)] font-medium">Portfolio:</span>
+                  <input
+                    type="text"
+                    class="input-clean py-1 px-2 text-xs w-[150px]"
+                    aria-label="Portfolio name"
+                    value={activityPortfolioName}
+                    onchange={(e) => applyPortfolioNameToDrafts(e.currentTarget.value)}
+                  />
+                  {#each existingCustomPortfolios as pName (pName)}
+                    <button
+                      type="button"
+                      class="px-2 py-0.5 rounded-full font-medium transition-colors {activityPortfolioName.toLowerCase() === pName.toLowerCase()
+                        ? 'bg-[var(--text)] text-[var(--bg)]'
+                        : 'surface text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                      onclick={() => applyPortfolioNameToDrafts(pName)}
+                    >
+                      {pName}
+                    </button>
+                  {/each}
+                </div>
               {/if}
             </div>
           </div>
 
           {#if visibleActivities.length > 0}
+            <div class="hidden sm:flex items-center gap-2.5 px-4 py-1.5 hairline-b bg-[var(--bg-subtle)]/50 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+              <div class="flex items-center gap-2 flex-1 min-w-0">
+                <span class="w-4 shrink-0"></span>
+                <span class="w-[84px] shrink-0">Date</span>
+                <span class="w-[46px] shrink-0">Type</span>
+                <span class="w-[64px] shrink-0">Symbol</span>
+                <span class="flex-1 min-w-0">Security</span>
+              </div>
+              <div class="flex items-center justify-end gap-2.5 shrink-0">
+                <span class="w-[90px] text-right shrink-0">Shares</span>
+                <span class="w-[76px] text-right shrink-0 hidden md:inline">Avg Price</span>
+                <span class="w-[96px] text-right shrink-0">Total Paid</span>
+                <span class="w-6 shrink-0"></span>
+              </div>
+            </div>
             <div class="divide-y divide-[var(--border)]">
               {#each visibleActivities as act (act._uid)}
-                <div class="px-4 py-3 sm:py-2.5 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5 text-xs {act.alreadyImported ? 'opacity-45' : ''}">
-                  <div class="flex items-center justify-between gap-2 sm:flex-1 sm:min-w-0">
-                    <div class="flex items-center gap-2 min-w-0">
-                      <input
-                        type="checkbox"
-                        bind:checked={act.selected}
-                        disabled={act.alreadyImported}
-                        title={act.alreadyImported
-                          ? 'Already in your vault — skipped to prevent duplicates'
-                          : 'Include brokerage activity event'}
-                        class="accent-[var(--accent)] w-4 h-4 shrink-0"
-                      />
-                      {#if act.alreadyImported}
-                        <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
-                          Saved
+                <div class="px-4 py-3 sm:py-2.5 text-xs {act.alreadyImported ? 'opacity-45' : ''}">
+                  <div class="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5">
+                    <div class="flex items-center justify-between gap-2 sm:flex-1 sm:min-w-0">
+                      <div class="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          bind:checked={act.selected}
+                          disabled={act.alreadyImported}
+                          title={act.alreadyImported
+                            ? 'Already in your vault — skipped to prevent duplicates'
+                            : 'Include brokerage activity event'}
+                          class="accent-[var(--accent)] w-4 h-4 shrink-0"
+                        />
+                        {#if act.alreadyImported}
+                          <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                            Saved
+                          </span>
+                        {/if}
+                        <span class="hidden sm:inline tabular text-[var(--text-muted)] w-[84px] shrink-0">{act.date}</span>
+                        <span
+                          class="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full shrink-0 {act.kind === 'buy'
+                            ? 'bg-[var(--info-soft)] text-[var(--info)]'
+                            : act.kind === 'sell'
+                              ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                              : act.kind === 'dividend'
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : act.kind === 'deposit'
+                                  ? 'bg-[var(--fixed-soft)] text-[var(--fixed)]'
+                                  : act.kind === 'fee' || act.kind === 'divtax'
+                                    ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
+                                    : 'surface-subtle text-[var(--text-muted)]'}"
+                        >
+                          {act.transCode}
                         </span>
-                      {/if}
-                      <span class="hidden sm:inline tabular text-[var(--text-muted)] w-[84px] shrink-0">{act.date}</span>
+                        <span class="font-semibold sm:w-[64px] shrink-0 truncate">
+                          {act.ticker || '—'}
+                        </span>
+                        <span class="text-[var(--text-muted)] flex-1 min-w-0 truncate" title={act.name}>
+                          {act.name}
+                        </span>
+                      </div>
                       <span
-                        class="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full shrink-0 {act.kind === 'buy'
-                          ? 'bg-[var(--info-soft)] text-[var(--info)]'
-                          : act.kind === 'sell'
-                            ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
-                            : act.kind === 'dividend'
-                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                              : act.kind === 'deposit'
-                                ? 'bg-[var(--fixed-soft)] text-[var(--fixed)]'
-                                : act.kind === 'fee' || act.kind === 'divtax'
-                                  ? 'bg-[var(--danger-soft)] text-[var(--danger)]'
-                                  : 'surface-subtle text-[var(--text-muted)]'}"
+                        class="sm:hidden tabular font-semibold shrink-0 {act.amount >= 0
+                          ? 'text-[var(--accent)]'
+                          : 'text-[var(--text)]'}"
                       >
-                        {act.transCode}
-                      </span>
-                      <span class="font-semibold sm:w-[64px] shrink-0 truncate">
-                        {act.ticker || '—'}
-                      </span>
-                      <span class="text-[var(--text-muted)] flex-1 min-w-0 truncate" title={act.name}>
-                        {act.name}
+                        {act.amount > 0 ? '+' : ''}{formatMoney(act.amount, act.currency)}
                       </span>
                     </div>
-                    <span
-                      class="sm:hidden tabular font-semibold shrink-0 {act.amount >= 0
-                        ? 'text-[var(--accent)]'
-                        : 'text-[var(--text)]'}"
-                    >
-                      {act.amount > 0 ? '+' : ''}{formatMoney(act.amount, act.currency)}
-                    </span>
+
+                    <div class="flex items-center justify-between sm:justify-end gap-2.5 pl-6 sm:pl-0 shrink-0 tabular text-[11px] sm:text-xs text-[var(--text-muted)]">
+                      <span class="sm:hidden">{act.date}</span>
+                      <span class="sm:w-[90px] sm:text-right shrink-0">
+                        {act.quantity > 0 ? `${act.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 })} sh` : '—'}
+                      </span>
+                      <span class="sm:w-[76px] sm:text-right shrink-0 hidden md:inline">
+                        {act.price !== undefined ? formatMoney(act.price, act.currency) : '—'}
+                      </span>
+                      <span
+                        class="hidden sm:inline font-semibold w-[96px] text-right shrink-0 {act.amount >= 0
+                          ? 'text-[var(--accent)]'
+                          : 'text-[var(--text)]'}"
+                      >
+                        {act.amount > 0 ? '+' : ''}{formatMoney(act.amount, act.currency)}
+                      </span>
+                      {#if !act.alreadyImported}
+                        <button
+                          type="button"
+                          class="btn-ghost p-1 text-[var(--text-faint)] hover:text-[var(--text)]"
+                          onclick={() => toggleActivityEditor(act)}
+                          aria-label={`Edit ${act.ticker}`}
+                          title="Edit trade row"
+                        >
+                          <Pencil class="w-3.5 h-3.5" />
+                        </button>
+                      {/if}
+                    </div>
                   </div>
 
-                  <div class="flex items-center justify-between sm:justify-end gap-2.5 pl-6 sm:pl-0 shrink-0 tabular text-[11px] sm:text-xs text-[var(--text-muted)]">
-                    <span class="sm:hidden">{act.date}</span>
-                    <span class="sm:w-[90px] sm:text-right shrink-0">
-                      {act.quantity > 0 ? `${act.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 })} sh` : '—'}
-                    </span>
-                    <span class="sm:w-[76px] sm:text-right shrink-0 hidden md:inline">
-                      {act.price !== undefined ? formatMoney(act.price, act.currency) : '—'}
-                    </span>
-                    <span
-                      class="hidden sm:inline font-semibold w-[96px] text-right shrink-0 {act.amount >= 0
-                        ? 'text-[var(--accent)]'
-                        : 'text-[var(--text)]'}"
-                    >
-                      {act.amount > 0 ? '+' : ''}{formatMoney(act.amount, act.currency)}
-                    </span>
-                  </div>
+                  {#if (act.costInr || act.needsReviewNote) && !act._editing}
+                    <div class="mt-1.5 pl-6 flex flex-wrap items-center gap-2 text-[11px] tabular">
+                      {#if act.costInr}
+                        <span class="px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)]">
+                          {formatMoney(act.costInr, 'INR', { decimals: 0 })}{act.fxRate ? ` @ ${act.fxRate.toFixed(2)}` : ''}
+                        </span>
+                      {/if}
+                      {#if act.needsReviewNote}
+                        <span class="px-2 py-0.5 rounded-full bg-[var(--warning-soft)] text-[var(--warning)] font-medium">
+                          {act.needsReviewNote}
+                        </span>
+                      {/if}
+                    </div>
+                  {/if}
+
+                  {#if act._editing}
+                    <div class="mt-2.5 ml-6 surface-subtle rounded-xl p-3 grid grid-cols-2 sm:grid-cols-6 gap-2 text-[11px]">
+                      <input type="date" class="input-clean py-1 px-2 text-xs tabular" aria-label="Trade date" bind:value={act.date} />
+                      <select class="input-clean py-1 px-2 text-xs" aria-label="Trade action" bind:value={act.kind}>
+                        <option value="buy">Buy</option>
+                        <option value="sell">Sell</option>
+                      </select>
+                      <input type="text" class="input-clean py-1 px-2 text-xs uppercase" aria-label="Ticker symbol" bind:value={act.ticker} />
+                      <input
+                        type="number"
+                        inputmode="decimal"
+                        step="0.01"
+                        class="input-clean py-1 px-2 text-xs text-right tabular"
+                        placeholder="Total paid"
+                        aria-label="Total paid"
+                        value={act._editPaid}
+                        oninput={(e) => onEditActPaid(act, e.currentTarget.value)}
+                      />
+                      <input
+                        type="number"
+                        inputmode="decimal"
+                        step="0.0001"
+                        class="input-clean py-1 px-2 text-xs text-right tabular"
+                        placeholder="Buy price"
+                        aria-label="Buy price"
+                        value={act._editPrice}
+                        oninput={(e) => onEditActPrice(act, e.currentTarget.value)}
+                      />
+                      <input
+                        type="number"
+                        inputmode="decimal"
+                        step="0.000001"
+                        class="input-clean py-1 px-2 text-xs text-right tabular"
+                        placeholder="Shares"
+                        aria-label="Shares"
+                        value={act._editShares}
+                        oninput={(e) => onEditActShares(act, e.currentTarget.value)}
+                      />
+                      {#if act.currency === 'USD'}
+                        <input
+                          type="number"
+                          inputmode="decimal"
+                          step="0.0001"
+                          class="input-clean py-1 px-2 text-xs text-right tabular col-span-1 sm:col-span-2"
+                          placeholder="USD-INR rate (opt)"
+                          aria-label="USD-INR rate"
+                          value={act._editFxRate}
+                          oninput={(e) => onEditActFx(act, e.currentTarget.value)}
+                        />
+                        <input
+                          type="number"
+                          inputmode="decimal"
+                          step="0.01"
+                          class="input-clean py-1 px-2 text-xs text-right tabular col-span-1 sm:col-span-2"
+                          placeholder="INR paid (opt)"
+                          aria-label="INR paid"
+                          value={act._editCostInr}
+                          oninput={(e) => onEditActInr(act, e.currentTarget.value)}
+                        />
+                      {/if}
+                      <button
+                        type="button"
+                        class="btn-accent py-1 px-3 text-xs col-span-2 sm:col-span-2"
+                        onclick={() => finishActivityEdit(act)}
+                      >
+                        Done
+                      </button>
+                    </div>
+                  {/if}
                 </div>
               {/each}
             </div>

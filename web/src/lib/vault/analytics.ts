@@ -10,6 +10,7 @@ import type {
   UserPreferences,
   WindowMode,
 } from '../types';
+import { getEffectiveSpendAmount } from './reimbursements';
 
 export function convertCurrency(
   amount: number,
@@ -171,7 +172,9 @@ export function buildSpendSeries(
   for (const t of transactions) {
     if (t.direction !== 'debit' || t.bucketId === 'transfers') continue;
     if (t.date < range.start || t.date > range.end) continue;
-    const val = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    const eff = getEffectiveSpendAmount(t);
+    if (eff <= 0) continue;
+    const val = convertCurrency(eff, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
     byDay.set(t.date, (byDay.get(t.date) ?? 0) + val);
   }
 
@@ -250,6 +253,7 @@ export function classifyCashflowRole(
   bucketMap: Map<string, Bucket>,
   accountMap?: Map<string, Account>,
 ): CashflowRole {
+  if (tx.settlesReimbursementTxId) return 'transfer';
   if (isTransferBucket(tx.bucketId, bucketMap)) return 'transfer';
   if (isInvestmentBucket(tx.bucketId, bucketMap)) return 'investment';
   if (tx.direction === 'credit') {
@@ -298,7 +302,10 @@ export function buildCashflowSummary(
     } else if (role === 'refund') {
       spent -= val;
     } else {
-      spent += val;
+      const eff = getEffectiveSpendAmount(t);
+      if (eff > 0) {
+        spent += convertCurrency(eff, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+      }
     }
   }
 
@@ -428,7 +435,12 @@ export function buildCashflowSeries(
     if (!slot) continue;
     if (role === 'income') slot.earned += val;
     else if (role === 'refund') slot.spent -= val;
-    else slot.spent += val;
+    else {
+      const eff = getEffectiveSpendAmount(t);
+      if (eff > 0) {
+        slot.spent += convertCurrency(eff, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+      }
+    }
   }
 
   const points = orderedKeys.map((k) => {
@@ -558,7 +570,14 @@ export function buildSpendStructure(
     }
     if (role === 'income' || role === 'investment') continue;
 
-    const signed = role === 'refund' ? -val : val;
+    let signed: number;
+    if (role === 'refund') {
+      signed = -val;
+    } else {
+      const eff = getEffectiveSpendAmount(t);
+      if (eff <= 0) continue;
+      signed = convertCurrency(eff, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    }
     const rootId = resolveRootBucketId(t.bucketId, bucketMap);
     const isFixed = Boolean(t.isSubscription || FIXED_ROOT_IDS.has(rootId));
     if (isFixed) {
@@ -693,8 +712,14 @@ export function buildBucketBreakdown(
   for (const t of transactions) {
     const role = classifyCashflowRole(t, bucketMap);
     if (role !== 'spend' && role !== 'refund') continue;
-    const rawVal = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
-    const val = role === 'refund' ? -rawVal : rawVal;
+    let val: number;
+    if (role === 'refund') {
+      val = -convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    } else {
+      const eff = getEffectiveSpendAmount(t);
+      if (eff <= 0) continue;
+      val = convertCurrency(eff, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    }
 
     const rootId = resolveRootBucketId(t.bucketId, bucketMap);
     let agg = rootTotals.get(rootId);
@@ -1360,8 +1385,14 @@ export function buildTopMerchants(
   for (const t of transactions) {
     const role = classifyCashflowRole(t, bucketMap);
     if (role !== 'spend' && role !== 'refund') continue;
-    const rawVal = convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
-    const val = role === 'refund' ? -rawVal : rawVal;
+    let val: number;
+    if (role === 'refund') {
+      val = -convertCurrency(t.amount, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    } else {
+      const eff = getEffectiveSpendAmount(t);
+      if (eff <= 0) continue;
+      val = convertCurrency(eff, t.currency, prefs.displayCurrency, prefs.usdToInrRate);
+    }
 
     // Strip "Refund: " prefix so refunds net against the merchant cleanly
     const canonicalName = t.merchant.replace(/^refund:\s*/i, '').trim() || t.merchant;

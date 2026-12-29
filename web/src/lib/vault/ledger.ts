@@ -4,6 +4,7 @@ import type {
   Bucket,
   Currency,
   MerchantRule,
+  ReimbursementInfo,
   SubscriptionItem,
   Transaction,
 } from '../types';
@@ -33,6 +34,8 @@ export interface TransactionPatch {
   note?: string | undefined;
   isSubscription?: boolean;
   extraBucketIds?: string[] | undefined;
+  reimbursement?: ReimbursementInfo | undefined;
+  settlesReimbursementTxId?: string | undefined;
 }
 
 /**
@@ -159,6 +162,57 @@ export function applyTransactionPatch(
   } else if (next.extraBucketIds?.length) {
     const filtered = next.extraBucketIds.filter((id) => id !== next.bucketId);
     next.extraBucketIds = filtered.length > 0 ? filtered : undefined;
+  }
+  if ('reimbursement' in patch) {
+    next.reimbursement = patch.reimbursement ? { ...patch.reimbursement } : undefined;
+  }
+  if ('settlesReimbursementTxId' in patch) {
+    next.settlesReimbursementTxId = patch.settlesReimbursementTxId || undefined;
+  }
+
+  // Enforce reimbursement direction and clamping invariants
+  if (next.direction !== 'debit') {
+    next.reimbursement = undefined;
+  }
+  if (next.direction !== 'credit') {
+    next.settlesReimbursementTxId = undefined;
+  }
+  if (next.reimbursement) {
+    const rawOwed = Number.isFinite(next.reimbursement.owedAmount)
+      ? next.reimbursement.owedAmount
+      : 0;
+    const clampedOwed = Math.min(next.amount, Math.max(0, Math.round(rawOwed * 100) / 100));
+    if (clampedOwed <= 0) {
+      next.reimbursement = undefined;
+    } else {
+      const counterparty = next.reimbursement.counterparty.trim() || 'Someone';
+      const rawSettled = Number.isFinite(next.reimbursement.settledAmount)
+        ? (next.reimbursement.settledAmount as number)
+        : 0;
+      let clampedSettled = Math.min(clampedOwed, Math.max(0, Math.round(rawSettled * 100) / 100));
+      let status = next.reimbursement.status;
+      if (status === 'pending' && clampedSettled >= clampedOwed - 0.005) {
+        status = 'settled';
+        clampedSettled = clampedOwed;
+      } else if (status === 'settled' && next.reimbursement.settledAmount === undefined) {
+        clampedSettled = clampedOwed;
+      } else if (status === 'settled' && clampedSettled < clampedOwed - 0.005) {
+        status = 'pending';
+      }
+      const nextReimb: ReimbursementInfo = {
+        ...next.reimbursement,
+        owedAmount: clampedOwed,
+        counterparty,
+        status,
+        settledAmount: clampedSettled > 0 ? clampedSettled : next.reimbursement.settledAmount !== undefined ? 0 : undefined,
+        settledAt: status === 'settled' ? next.reimbursement.settledAt : undefined,
+      };
+      if (next.reimbursement.settledByTxIds) {
+        nextReimb.settledByTxIds = Array.from(new Set(next.reimbursement.settledByTxIds.filter(Boolean)));
+        if (nextReimb.settledByTxIds.length === 0) delete nextReimb.settledByTxIds;
+      }
+      next.reimbursement = nextReimb;
+    }
   }
 
   return next;

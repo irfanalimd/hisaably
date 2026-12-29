@@ -17,6 +17,7 @@ import {
   buildSpendStructure,
   buildTopMerchants,
   calculateLoanAmortization,
+  classifyCashflowRole,
   filterTransactionsByAccount,
   matchTransactionBucket,
   resolveDateRange,
@@ -613,5 +614,112 @@ describe('Loan Amortization & Wealth Composition', () => {
     expect(rh?.investmentsValue).toBe(12500);
     expect(rh?.cardLiabilities).toBe(1000);
     expect(rh?.netPosition).toBe(11500);
+  });
+
+  it('applies Option A reimbursement exclusions and payback credit neutrality across analytics', () => {
+    const prefs = { displayCurrency: 'INR' as const, usdToInrRate: 85.5 };
+    const bucketMap = new Map(DEFAULT_BUCKETS.map((b) => [b.id, b]));
+    const range = {
+      mode: '30d' as const,
+      start: '2026-10-01',
+      end: '2026-10-31',
+      label: 'Oct 2026',
+      days: 31,
+    };
+
+    const txs: Transaction[] = [
+      {
+        id: 'reimb-salary',
+        date: '2026-10-01',
+        merchant: 'Employer Payroll',
+        amount: 10000,
+        currency: 'INR',
+        direction: 'credit',
+        bucketId: 'income-salary',
+        source: 'ICICI Checking',
+        createdAt: '2026-10-01T09:00:00Z',
+      },
+      {
+        id: 'reimb-full',
+        date: '2026-10-05',
+        merchant: 'Corner Cafe',
+        amount: 600,
+        currency: 'INR',
+        direction: 'debit',
+        bucketId: 'food-dining',
+        source: 'GPay',
+        reimbursement: { owedAmount: 600, counterparty: 'Alex', status: 'pending' },
+        createdAt: '2026-10-05T12:00:00Z',
+      },
+      {
+        id: 'reimb-partial',
+        date: '2026-10-08',
+        merchant: 'City Diner',
+        amount: 1200,
+        currency: 'INR',
+        direction: 'debit',
+        bucketId: 'food-dining',
+        source: 'ICICI Checking',
+        reimbursement: { owedAmount: 800, counterparty: 'Sam', status: 'settled', settledAmount: 800, settledAt: '2026-10-09' },
+        createdAt: '2026-10-08T19:00:00Z',
+      },
+      {
+        id: 'reimb-payback',
+        date: '2026-10-09',
+        merchant: 'UPI Sam Payback',
+        amount: 800,
+        currency: 'INR',
+        direction: 'credit',
+        bucketId: 'other', // even if not categorized as transfer, link must force neutrality
+        source: 'ICICI Checking',
+        settlesReimbursementTxId: 'reimb-partial',
+        createdAt: '2026-10-09T10:00:00Z',
+      },
+      {
+        id: 'reimb-writeoff',
+        date: '2026-10-12',
+        merchant: 'Cinema Hall',
+        amount: 500,
+        currency: 'INR',
+        direction: 'debit',
+        bucketId: 'entertainment',
+        source: 'GPay',
+        reimbursement: {
+          owedAmount: 500,
+          counterparty: 'Priya',
+          status: 'written_off',
+          settledAmount: 200,
+        },
+        createdAt: '2026-10-12T18:00:00Z',
+      },
+    ];
+
+    expect(classifyCashflowRole(txs[3], bucketMap)).toBe('transfer');
+
+    // Spent = 0 (Corner Cafe) + 400 (City Diner your share) + 300 (Cinema Hall unpaid write-off) = 700
+    const summary = buildCashflowSummary(txs, DEFAULT_BUCKETS, prefs);
+    expect(summary.earned).toBe(10000);
+    expect(summary.spent).toBe(700);
+    expect(summary.excludedTransfers).toBe(800);
+
+    const breakdown = buildBucketBreakdown(txs, DEFAULT_BUCKETS, prefs);
+    expect(breakdown.find((b) => b.bucket.id === 'food')?.total).toBe(400);
+    expect(breakdown.find((b) => b.bucket.id === 'entertainment')?.total).toBe(300);
+
+    const series = buildCashflowSeries(txs, DEFAULT_BUCKETS, range, prefs);
+    const totalSeriesSpent = series.points.reduce((s, p) => s + p.spent, 0);
+    const totalSeriesEarned = series.points.reduce((s, p) => s + p.earned, 0);
+    expect(totalSeriesSpent).toBe(700);
+    expect(totalSeriesEarned).toBe(10000);
+
+    const structure = buildSpendStructure(txs, DEFAULT_BUCKETS, prefs);
+    expect(structure.totalSpent).toBe(700);
+    expect(structure.excludedTransfers).toBe(800);
+
+    const merchants = buildTopMerchants(txs, DEFAULT_BUCKETS, prefs);
+    expect(merchants.map((m) => [m.merchant, m.total])).toEqual([
+      ['City Diner', 400],
+      ['Cinema Hall', 300],
+    ]);
   });
 });

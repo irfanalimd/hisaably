@@ -3,9 +3,9 @@
   import AccountSwitcher from '../components/AccountSwitcher.svelte';
   import BudgetPacingModal from '../components/BudgetPacingModal.svelte';
   import CashflowChart from '../components/CashflowChart.svelte';
-  import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
   import NotificationBell from '../components/NotificationBell.svelte';
-  import type { Transaction, WindowMode } from '../lib/types';
+  import OwedToMeDrawer from '../components/OwedToMeDrawer.svelte';
+  import type { WindowMode } from '../lib/types';
   import {
     buildBucketBreakdown,
     buildBudgetPacing,
@@ -13,20 +13,17 @@
     buildCashflowSummary,
     buildInstitutionEcosystem,
     buildPeriodDelta,
-    buildSpendStructure,
-    buildTopMerchants,
-    classifyCashflowRole,
     convertCurrency,
     filterTransactionsByAccount,
     filterTransactionsInRange,
     formatMoney,
-    getBucketDisplayPath,
     monthlyEquivalent,
     resolveDateRange,
     summarizeNetWorth,
     type CashflowBucketPoint,
   } from '../lib/vault/analytics';
   import { buildMonthlyCashflowTable } from '../lib/vault/audit';
+  import { summarizeReimbursements } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
@@ -36,12 +33,10 @@
   let cashflowView = $state<'chart' | 'monthly'>('chart');
   let showWindowTuner = $state(false);
   let expandedBuckets = $state<Record<string, boolean>>({});
-  let activityFilter = $state<'all' | 'income' | 'spend'>('all');
-  let railMode = $state<'accounts' | 'rails'>('accounts');
-  let allocationMode = $state<'categories' | 'merchants'>('categories');
+  let showAllCategories = $state(false);
   let budgetModalOpen = $state(false);
-  let quickPickerOpen = $state(false);
-  let quickPickerTxId = $state<string | null>(null);
+  let owedDrawerOpen = $state(false);
+  const owedSummary = $derived(summarizeReimbursements(vaultStore.vault.transactions, prefs));
 
   const range = $derived(resolveDateRange(vaultStore.windowMode, prefs));
   const accountFilteredTxs = $derived(
@@ -52,7 +47,6 @@
     ),
   );
   const rangeTxs = $derived(filterTransactionsInRange(accountFilteredTxs, range));
-  const bucketById = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
   const activeAccount = $derived(
     vaultStore.vault.accounts.find((a) => a.id === vaultStore.selectedAccountId) ?? null,
   );
@@ -79,15 +73,11 @@
   const monthlyTable = $derived(
     buildMonthlyCashflowTable(accountFilteredTxs, vaultStore.vault.buckets, prefs, 12),
   );
-  const structure = $derived(
-    buildSpendStructure(rangeTxs, vaultStore.vault.buckets, prefs, vaultStore.vault.accounts),
-  );
   const breakdown = $derived(buildBucketBreakdown(rangeTxs, vaultStore.vault.buckets, prefs));
-  const topMerchants = $derived(buildTopMerchants(rangeTxs, vaultStore.vault.buckets, prefs, 8));
   const budgetPacing = $derived(buildBudgetPacing(rangeTxs, vaultStore.vault.buckets, range, prefs));
   const pacingByBucket = $derived(new Map(budgetPacing.items.map((p) => [p.bucket.id, p])));
-  const topBreakdownRows = $derived(
-    breakdown.slice(0, 8).map((item) => ({
+  const visibleBreakdownRows = $derived(
+    (showAllCategories ? breakdown : breakdown.slice(0, 10)).map((item) => ({
       item,
       pace: pacingByBucket.get(item.bucket.id) ?? null,
     })),
@@ -100,18 +90,16 @@
       : null,
   );
 
-  // Monarch-style 1-bar Income Flow allocation (Fixed + Variable + Invested + Saved)
+  // Simplified 1-bar Income Flow allocation (Spent + Invested + Saved)
   const incomeFlowSegments = $derived.by(() => {
     if (cashflow.earned <= 0) return [];
-    const fixedAmt = structure.fixed;
-    const varAmt = structure.variable;
+    const spentAmt = cashflow.spent;
     const invAmt = cashflow.invested;
-    const savedAmt = Math.max(0, cashflow.earned - fixedAmt - varAmt - invAmt);
-    const total = Math.max(cashflow.earned, fixedAmt + varAmt + invAmt + savedAmt);
+    const savedAmt = Math.max(0, cashflow.earned - spentAmt - invAmt);
+    const total = Math.max(cashflow.earned, spentAmt + invAmt + savedAmt);
     if (total <= 0) return [];
     return [
-      { id: 'fixed', label: 'Fixed', amount: fixedAmt, pct: (fixedAmt / total) * 100, color: 'var(--fixed)' },
-      { id: 'variable', label: 'Variable', amount: varAmt, pct: (varAmt / total) * 100, color: 'var(--danger)' },
+      { id: 'spent', label: 'Spent', amount: spentAmt, pct: (spentAmt / total) * 100, color: 'var(--danger)' },
       { id: 'invested', label: 'Invested', amount: invAmt, pct: (invAmt / total) * 100, color: 'var(--info)' },
       { id: 'saved', label: 'Saved', amount: savedAmt, pct: (savedAmt / total) * 100, color: 'var(--accent)' },
     ].filter((s) => s.amount > 0);
@@ -144,22 +132,6 @@
   const hasAnyEarningsInWindow = $derived(cashflow.earned > 0);
   const activeSavingsRate = $derived(
     activeEarned > 0 ? ((activeEarned - activeSpent) / activeEarned) * 100 : null,
-  );
-
-  const recentTxs = $derived.by(() => {
-    const out: Transaction[] = [];
-    for (const tx of accountFilteredTxs) {
-      const role = classifyCashflowRole(tx, bucketById);
-      if (activityFilter === 'income' && role !== 'income') continue;
-      if (activityFilter === 'spend' && role !== 'spend' && role !== 'refund') continue;
-      out.push(tx);
-      if (out.length >= 8) break;
-    }
-    return out;
-  });
-
-  const quickPickerTx = $derived(
-    quickPickerTxId ? vaultStore.vault.transactions.find((t) => t.id === quickPickerTxId) ?? null : null,
   );
 
   const STANDARD_ROLLING_DAYS = [7, 14, 30, 90];
@@ -197,11 +169,6 @@
 
   function toggleExpand(bucketId: string) {
     expandedBuckets = { ...expandedBuckets, [bucketId]: !expandedBuckets[bucketId] };
-  }
-
-  function openQuickPicker(tx: Transaction) {
-    quickPickerTxId = tx.id;
-    quickPickerOpen = true;
   }
 
   function formatSigned(val: number): string {
@@ -246,6 +213,15 @@
             <span class="px-2 py-0.5 rounded-full surface-subtle text-[11px] tabular">
               Balance {formatMoney(activeAccount.currentBalance, activeAccount.currency)} / {formatMoney(activeAccount.creditLimit, activeAccount.currency)} ({activeCardUtil.toFixed(0)}%)
             </span>
+          {/if}
+          {#if owedSummary.pendingCount > 0}
+            <button
+              type="button"
+              class="px-2 py-0.5 rounded-full bg-[var(--warning-soft)] text-[var(--warning)] text-[11px] font-medium tabular hover:opacity-85 transition-opacity cursor-pointer"
+              onclick={() => (owedDrawerOpen = true)}
+            >
+              Owed to you · {formatMoney(owedSummary.totalPendingDisplay, currency)}
+            </button>
           {/if}
         </div>
 
@@ -714,441 +690,191 @@
     </section>
   {/if}
 
-  <!-- Spend Segregation Pair: Fixed vs Variable + By Payment Rail (Zero Overlap) -->
-  {#if structure.totalSpent > 0}
-    <section class="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <!-- Fixed vs Variable -->
-      <div class="surface rounded-2xl p-4 space-y-3.5">
-        <div class="flex items-center justify-between">
-          <h2 class="text-xs font-semibold tracking-tight">Fixed vs Variable</h2>
-          <span class="text-[11px] text-[var(--text-muted)] tabular">
-            {structure.fixedPct.toFixed(0)}% fixed
-          </span>
+  <!-- Spending by Category (clean standalone breakdown) -->
+  <section class="space-y-3">
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-sm font-semibold tracking-tight">Spending by Category</h2>
+      <div class="flex items-center gap-3 text-xs">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text)]"
+          onclick={() => (budgetModalOpen = true)}
+        >
+          <Target class="w-3 h-3" />
+          Budgets
+        </button>
+        <button
+          type="button"
+          class="text-[var(--text-muted)] hover:text-[var(--text)]"
+          onclick={() => vaultStore.navigateToExpenses({ bucketId: 'all', query: '' })}
+        >
+          Ledger
+        </button>
+      </div>
+    </div>
+
+    {#if breakdown.length === 0}
+      <div class="surface-subtle rounded-2xl p-8 text-center">
+        <p class="text-sm font-medium">No spending in {range.label.toLowerCase()}</p>
+        <p class="text-xs text-[var(--text-muted)] mt-1">
+          Import a statement or add an entry to see where your money goes.
+        </p>
+        <button
+          type="button"
+          class="btn-primary mt-4 px-4 py-2 text-xs"
+          onclick={() => (vaultStore.activeModule = 'ingest')}
+        >
+          Import
+        </button>
+      </div>
+    {:else}
+      <div class="surface rounded-2xl overflow-hidden">
+        <div class="px-4 pt-4 pb-3 hairline-b">
+          <div class="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
+            {#each breakdown as item}
+              <div
+                style={`width:${Math.max(1.5, item.share)}%; background:${item.bucket.color}`}
+                title={`${item.bucket.name}: ${formatMoney(item.total, currency)} (${item.share.toFixed(1)}%)`}
+              ></div>
+            {/each}
+          </div>
         </div>
 
-        <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
-          {#if structure.fixed > 0}
-            <div style={`width:${Math.max(2, structure.fixedPct)}%; background:var(--fixed)`}></div>
-          {/if}
-          {#if structure.variable > 0}
-            <div style={`width:${Math.max(2, structure.variablePct)}%; background:var(--text); opacity:0.72`}></div>
-          {/if}
-        </div>
+        <div class="divide-y divide-[var(--border)]">
+          {#each visibleBreakdownRows as row (row.item.bucket.id)}
+            <div class="px-4 py-3.5 hover:bg-[var(--bg-subtle)]/40 transition-colors">
+              <div class="flex items-center justify-between text-sm gap-3">
+                <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                  {#if row.item.subcategories.length > 0}
+                    <button
+                      type="button"
+                      class="p-0.5 -ml-1 rounded text-[var(--text-faint)] hover:text-[var(--text)] shrink-0"
+                      aria-label={expandedBuckets[row.item.bucket.id] ? `Collapse ${row.item.bucket.name}` : `Expand ${row.item.bucket.name}`}
+                      onclick={() => toggleExpand(row.item.bucket.id)}
+                    >
+                      {#if expandedBuckets[row.item.bucket.id]}
+                        <ChevronDown class="w-3.5 h-3.5" />
+                      {:else}
+                        <ChevronRight class="w-3.5 h-3.5" />
+                      {/if}
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    class="flex items-center gap-2.5 min-w-0 text-left flex-1 group cursor-pointer"
+                    onclick={() => vaultStore.navigateToExpenses({ bucketId: row.item.bucket.id, query: '' })}
+                    title={`Open ${row.item.bucket.name} in Expenses`}
+                  >
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${row.item.bucket.color}`}></span>
+                    <span class="font-medium truncate group-hover:underline">{row.item.bucket.name}</span>
+                  </button>
+                </div>
 
-        <div class="space-y-2 text-xs">
-          <div class="flex items-center justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full bg-[var(--fixed)] shrink-0"></span>
-                <span class="font-medium">Fixed</span>
+                <button
+                  type="button"
+                  class="text-right tabular shrink-0 cursor-pointer"
+                  onclick={() => vaultStore.navigateToExpenses({ bucketId: row.item.bucket.id, query: '' })}
+                >
+                  <span class="font-semibold">{formatMoney(row.item.total, currency)}</span>
+                  <span class="text-[11px] text-[var(--text-faint)] ml-2 inline-block w-8 text-right">{row.item.share.toFixed(0)}%</span>
+                </button>
               </div>
-              {#if structure.fixedDrivers.length > 0}
-                <div class="text-[11px] text-[var(--text-faint)] pl-4 truncate">
-                  {structure.fixedDrivers.join(' · ')}
+
+              {#if row.pace}
+                <div class="mt-2 space-y-1">
+                  <div class="relative h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                    <div
+                      class="h-full rounded-full"
+                      style={`width:${Math.min(100, row.pace.usedPct)}%; background:${row.pace.status === 'over' ? 'var(--danger)' : row.pace.status === 'watch' ? 'var(--warning)' : 'var(--accent)'}`}
+                    ></div>
+                    <div
+                      class="absolute top-0 bottom-0 w-0.5 bg-[var(--text)]/55"
+                      style={`left:${row.pace.pacePct}%`}
+                      title="Today's month pace"
+                    ></div>
+                  </div>
+                  <div class="flex items-center justify-between text-[10px] tabular text-[var(--text-muted)]">
+                    <span class={row.pace.status === 'over' ? 'text-[var(--danger)] font-semibold' : row.pace.status === 'watch' ? 'text-[var(--warning)] font-medium' : 'text-[var(--accent)]'}>
+                      {row.pace.status === 'over'
+                        ? `Over by ${formatMoney(Math.abs(row.pace.remaining), currency)}`
+                        : `${formatMoney(row.pace.remaining, currency)} left`}
+                    </span>
+                    <span>{formatMoney(row.pace.budget, currency)} target</span>
+                  </div>
+                </div>
+              {/if}
+
+              {#if row.item.subcategories.length > 0 && expandedBuckets[row.item.bucket.id]}
+                <div class="mt-2.5 pl-6 space-y-1.5 hairline-t pt-2">
+                  {#each row.item.subcategories as sub (sub.bucket.id)}
+                    <button
+                      type="button"
+                      class="w-full flex items-center justify-between text-xs text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                      onclick={() => vaultStore.navigateToExpenses({ bucketId: sub.bucket.id, query: '' })}
+                    >
+                      <span class="truncate">{sub.bucket.name}</span>
+                      <span class="tabular font-medium text-[var(--text)]">
+                        {formatMoney(sub.total, currency)}
+                      </span>
+                    </button>
+                  {/each}
                 </div>
               {/if}
             </div>
-            <div class="text-right tabular shrink-0">
-              <span class="font-semibold">{formatMoney(structure.fixed, currency)}</span>
-              <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{structure.fixedPct.toFixed(0)}%</span>
-            </div>
-          </div>
-
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <span class="w-2 h-2 rounded-full bg-[var(--text)] opacity-75 shrink-0"></span>
-              <span class="font-medium">Variable</span>
-            </div>
-            <div class="text-right tabular shrink-0">
-              <span class="font-semibold">{formatMoney(structure.variable, currency)}</span>
-              <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{structure.variablePct.toFixed(0)}%</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- By Account & Card (with Rails micro-toggle & 1-click drill-down) -->
-      <div class="surface rounded-2xl p-4 flex flex-col justify-between gap-3.5">
-        <div class="space-y-3.5">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-xs font-semibold tracking-tight">
-              {railMode === 'accounts' ? 'By Account' : 'By Rail'}
-            </h2>
-            <div class="flex rounded-full surface-subtle p-0.5 text-[10px] font-medium">
-              <button
-                type="button"
-                class="px-2 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {railMode === 'accounts' ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
-                onclick={() => (railMode = 'accounts')}
-              >
-                Accounts
-              </button>
-              <button
-                type="button"
-                class="px-2 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {railMode === 'rails' ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
-                onclick={() => (railMode = 'rails')}
-              >
-                Rails
-              </button>
-            </div>
-          </div>
-
-          {#if railMode === 'accounts'}
-            <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
-              {#each structure.byAccount as item}
-                <div
-                  style={`width:${Math.max(2, item.share)}%; background:${item.color}`}
-                  title={`${item.label}: ${formatMoney(item.total, currency)} (${item.share.toFixed(0)}%)`}
-                ></div>
-              {/each}
-            </div>
-
-            <div class="space-y-2 text-xs">
-              {#each structure.byAccount as item}
-                <button
-                  type="button"
-                  class="w-full flex items-center justify-between gap-2 text-left hover:opacity-80 transition-opacity"
-                  onclick={() => {
-                    if (item.accountId) vaultStore.selectedAccountId = item.accountId;
-                  }}
-                >
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span class="w-2 h-2 rounded-full shrink-0" style={`background:${item.color}`}></span>
-                    <span class="font-medium truncate">{item.label}</span>
-                  </div>
-                  <div class="text-right tabular shrink-0">
-                    <span class="font-semibold">{formatMoney(item.total, currency)}</span>
-                    <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{item.share.toFixed(0)}%</span>
-                  </div>
-                </button>
-              {/each}
-            </div>
-          {:else}
-            <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
-              {#each structure.rails as rail}
-                <div
-                  style={`width:${Math.max(2, rail.share)}%; background:${rail.color}`}
-                  title={`${rail.label}: ${formatMoney(rail.total, currency)} (${rail.share.toFixed(0)}%)`}
-                ></div>
-              {/each}
-            </div>
-
-            <div class="space-y-2 text-xs">
-              {#each structure.rails as rail}
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span class="w-2 h-2 rounded-full shrink-0" style={`background:${rail.color}`}></span>
-                    <span class="font-medium truncate">{rail.label}</span>
-                  </div>
-                  <div class="text-right tabular shrink-0">
-                    <span class="font-semibold">{formatMoney(rail.total, currency)}</span>
-                    <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{rail.share.toFixed(0)}%</span>
-                  </div>
-                </div>
-              {/each}
-            </div>
-          {/if}
-        </div>
-
-        {#if structure.excludedTransfers > 0}
-          <div class="pt-2.5 hairline-t flex items-center justify-between text-[11px] text-[var(--text-faint)] tabular">
-            <span>Excluded transfers</span>
-            <span>{formatMoney(structure.excludedTransfers, currency)}</span>
-          </div>
-        {/if}
-      </div>
-    </section>
-  {/if}
-
-  <!-- Two-Column Detail: Primary Allocation + Recent Activity -->
-  <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-    <!-- Primary Allocation / Top Merchants (Strictly Non-Overlapping) -->
-    <div class="lg:col-span-5 space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2.5">
-          <div class="flex rounded-full surface-subtle p-0.5 text-[11px] font-medium">
-            <button
-              type="button"
-              class="px-2.5 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {allocationMode === 'categories'
-                ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
-                : 'text-[var(--text-muted)]'}"
-              onclick={() => (allocationMode = 'categories')}
-            >
-              Categories
-            </button>
-            <button
-              type="button"
-              class="px-2.5 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {allocationMode === 'merchants'
-                ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
-                : 'text-[var(--text-muted)]'}"
-              onclick={() => (allocationMode = 'merchants')}
-            >
-              Merchants
-            </button>
-          </div>
-        </div>
-        <div class="flex items-center gap-2.5 text-xs">
-          <button
-            type="button"
-            class="inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text)]"
-            onclick={() => (budgetModalOpen = true)}
-          >
-            <Target class="w-3 h-3" />
-            Budgets
-          </button>
-          <button
-            type="button"
-            class="text-[var(--text-muted)] hover:text-[var(--text)]"
-            onclick={() => vaultStore.navigateToExpenses({ bucketId: 'all', query: '' })}
-          >
-            Ledger
-          </button>
-        </div>
-      </div>
-
-      {#if allocationMode === 'merchants'}
-        {#if topMerchants.length === 0}
-          <div class="surface-subtle rounded-2xl p-6 text-center text-xs text-[var(--text-muted)]">
-            No merchant spend in {range.label.toLowerCase()}.
-          </div>
-        {:else}
-          <div class="surface rounded-2xl divide-y divide-[var(--border)]">
-            {#each topMerchants as m (m.merchant)}
-              <button
-                type="button"
-                class="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-subtle)] transition-colors"
-                onclick={() => vaultStore.navigateToExpenses({ bucketId: 'all', query: m.merchant })}
-              >
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="w-2 h-2 rounded-full shrink-0" style={`background:${m.bucketColor}`}></span>
-                  <span class="text-sm font-medium truncate">{m.merchant}</span>
-                  <span class="text-[10px] text-[var(--text-faint)] tabular shrink-0">{m.count}×</span>
-                </div>
-                <div class="text-right tabular shrink-0 text-sm">
-                  <span class="font-semibold">{formatMoney(m.total, currency)}</span>
-                  <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{m.share.toFixed(0)}%</span>
-                </div>
-              </button>
-            {/each}
-          </div>
-        {/if}
-      {:else if breakdown.length === 0}
-        <div class="surface-subtle rounded-2xl p-6 text-center">
-          <p class="text-sm font-medium">No spending in {range.label.toLowerCase()}</p>
-          <p class="text-xs text-[var(--text-muted)] mt-1">
-            Import a statement to see spending breakdown.
-          </p>
-          <button
-            type="button"
-            class="btn-primary mt-4 px-4 py-2 text-xs"
-            onclick={() => (vaultStore.activeModule = 'ingest')}
-          >
-            Import
-          </button>
-        </div>
-      {:else}
-        <div class="surface rounded-2xl overflow-hidden">
-          <div class="px-4 pt-4 pb-3 hairline-b">
-            <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
-              {#each breakdown as item}
-                <div
-                  style={`width:${Math.max(1.5, item.share)}%; background:${item.bucket.color}`}
-                  title={`${item.bucket.name}: ${formatMoney(item.total, currency)} (${item.share.toFixed(1)}%)`}
-                ></div>
-              {/each}
-            </div>
-          </div>
-
-          <div class="divide-y divide-[var(--border)]">
-            {#each topBreakdownRows as row (row.item.bucket.id)}
-              <div class="p-3.5">
-                <div class="flex items-center justify-between text-sm gap-2">
-                  <button
-                    type="button"
-                    class="flex items-center gap-2 min-w-0 text-left {row.item.subcategories.length > 0 ? 'cursor-pointer' : 'cursor-default'}"
-                    onclick={() => row.item.subcategories.length > 0 && toggleExpand(row.item.bucket.id)}
-                  >
-                    {#if row.item.subcategories.length > 0}
-                      {#if expandedBuckets[row.item.bucket.id]}
-                        <ChevronDown class="w-3.5 h-3.5 text-[var(--text-faint)] shrink-0" />
-                      {:else}
-                        <ChevronRight class="w-3.5 h-3.5 text-[var(--text-faint)] shrink-0" />
-                      {/if}
-                    {/if}
-                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${row.item.bucket.color}`}></span>
-                    <span class="font-medium truncate">{row.item.bucket.name}</span>
-                  </button>
-
-                  <div class="text-right tabular shrink-0">
-                    <span class="font-semibold">{formatMoney(row.item.total, currency)}</span>
-                    <span class="text-[11px] text-[var(--text-faint)] ml-1.5">{row.item.share.toFixed(0)}%</span>
-                  </div>
-                </div>
-
-                {#if row.pace}
-                  <div class="mt-2 space-y-1">
-                    <div class="relative h-1.5 w-full rounded-full bg-[var(--bg-subtle)] overflow-hidden">
-                      <div
-                        class="h-full rounded-full"
-                        style={`width:${Math.min(100, row.pace.usedPct)}%; background:${row.pace.status === 'over' ? 'var(--danger)' : row.pace.status === 'watch' ? 'var(--warning)' : 'var(--accent)'}`}
-                      ></div>
-                      <div
-                        class="absolute top-0 bottom-0 w-0.5 bg-[var(--text)]/55"
-                        style={`left:${row.pace.pacePct}%`}
-                        title="Today's month pace"
-                      ></div>
-                    </div>
-                    <div class="flex items-center justify-between text-[10px] tabular text-[var(--text-muted)]">
-                      <span class={row.pace.status === 'over' ? 'text-[var(--danger)] font-semibold' : row.pace.status === 'watch' ? 'text-[var(--warning)] font-medium' : 'text-[var(--accent)]'}>
-                        {row.pace.status === 'over'
-                          ? `Over by ${formatMoney(Math.abs(row.pace.remaining), currency)}`
-                          : `${formatMoney(row.pace.remaining, currency)} left`}
-                      </span>
-                      <span>{formatMoney(row.pace.budget, currency)} target</span>
-                    </div>
-                  </div>
-                {/if}
-
-                {#if row.item.subcategories.length > 0 && expandedBuckets[row.item.bucket.id]}
-                  <div class="mt-2.5 pl-5 space-y-1.5 hairline-t pt-2">
-                    {#each row.item.subcategories as sub}
-                      <div class="flex items-center justify-between text-xs text-[var(--text-muted)]">
-                        <span class="truncate">{sub.bucket.name}</span>
-                        <span class="tabular font-medium text-[var(--text)]">
-                          {formatMoney(sub.total, currency)}
-                        </span>
-                      </div>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        </div>
-      {/if}
-    </div>
-
-    <!-- Recent Activity (Segregated: All | Income | Spend) -->
-    <div class="lg:col-span-7 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-2.5">
-          <h2 class="text-sm font-semibold tracking-tight">Recent Activity</h2>
-          <div class="flex rounded-full surface-subtle p-0.5 text-[11px] font-medium">
-            {#each ['all', 'income', 'spend'] as mode}
-              <button
-                type="button"
-                class="px-2.5 py-0.5 rounded-full capitalize transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {activityFilter === mode
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
-                  : 'text-[var(--text-muted)]'}"
-                onclick={() => (activityFilter = mode as 'all' | 'income' | 'spend')}
-              >
-                {mode}
-              </button>
-            {/each}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          class="text-xs text-[var(--text-muted)] hover:text-[var(--text)] shrink-0"
-          onclick={() => (vaultStore.activeModule = 'expenses')}
-        >
-          View all
-        </button>
-      </div>
-
-      {#if recentTxs.length === 0}
-        <div class="surface-subtle rounded-2xl p-6 text-center">
-          <p class="text-sm font-medium">No activity yet</p>
-          <p class="text-xs text-[var(--text-muted)] mt-1">
-            Add an entry or import a statement.
-          </p>
-        </div>
-      {:else}
-        <div class="surface rounded-2xl divide-y divide-[var(--border)]">
-          {#each recentTxs as tx (tx.id)}
-            <div class="px-4 py-3 flex items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="text-sm font-medium truncate">{tx.merchant}</div>
-                <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)] mt-0.5 tabular">
-                  <span>{tx.date}</span>
-                  <span>·</span>
-                  <button
-                    type="button"
-                    class="inline-flex items-center gap-1 hover:text-[var(--text)] hover:underline"
-                    onclick={() => openQuickPicker(tx)}
-                    title="Click to move category or cross-tag"
-                  >
-                    <span
-                      class="w-1.5 h-1.5 rounded-full"
-                      style={`background:${bucketById.get(tx.bucketId)?.color ?? 'var(--text-faint)'}`}
-                    ></span>
-                    {getBucketDisplayPath(tx.bucketId, bucketById)}
-                  </button>
-                  {#if tx.extraBucketIds?.length}
-                    <span class="text-[10px] text-[var(--text-faint)]">+{tx.extraBucketIds.length}</span>
-                  {/if}
-                  <span class="hidden sm:inline">· {tx.source}</span>
-                </div>
-              </div>
-              <div class="text-right shrink-0 tabular">
-                <div
-                  class="text-sm font-semibold {tx.direction === 'credit'
-                    ? 'text-[var(--accent)]'
-                    : ''}"
-                >
-                  {tx.direction === 'credit' ? '+' : '-'}{formatMoney(tx.amount, tx.currency)}
-                </div>
-                {#if tx.currency !== currency}
-                  <div class="text-[10px] text-[var(--text-faint)]">
-                    ≈ {formatMoney(convertCurrency(tx.amount, tx.currency, currency, prefs.usdToInrRate), currency)}
-                  </div>
-                {/if}
-              </div>
-            </div>
           {/each}
         </div>
-      {/if}
-    </div>
+
+        {#if breakdown.length > 10}
+          <div class="hairline-t px-4 py-2.5 text-center bg-[var(--bg-subtle)]/40">
+            <button
+              type="button"
+              class="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+              onclick={() => (showAllCategories = !showAllCategories)}
+            >
+              {showAllCategories ? 'Show top 10' : `Show all ${breakdown.length} categories`}
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/if}
   </section>
 
-  <!-- Quiet Commitments & Wealth Footer Strip -->
+  <!-- Quiet Commitments, Wealth & Ledger Footer Strip -->
   <section class="pt-4 hairline-t flex flex-wrap items-center justify-between gap-4 text-xs">
-    <button
-      type="button"
-      class="inline-flex items-center gap-2 text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
-      onclick={() => (vaultStore.activeModule = 'subscriptions')}
-    >
-      <span class="w-1.5 h-1.5 rounded-full bg-[var(--fixed)]"></span>
-      <span>Subscriptions</span>
-      <strong class="text-[var(--text)] tabular">{formatMoney(monthlySubBurn, currency)}/mo</strong>
-      <ArrowUpRight class="w-3.5 h-3.5" />
-    </button>
+    <div class="flex flex-wrap items-center gap-5">
+      <button
+        type="button"
+        class="inline-flex items-center gap-2 text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+        onclick={() => (vaultStore.activeModule = 'subscriptions')}
+      >
+        <span class="w-1.5 h-1.5 rounded-full bg-[var(--fixed)]"></span>
+        <span>Subscriptions</span>
+        <strong class="text-[var(--text)] tabular">{formatMoney(monthlySubBurn, currency)}/mo</strong>
+        <ArrowUpRight class="w-3.5 h-3.5" />
+      </button>
+
+      <button
+        type="button"
+        class="inline-flex items-center gap-2 text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+        onclick={() => (vaultStore.activeModule = 'net-worth')}
+      >
+        <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
+        <span>Net Worth</span>
+        <strong class="text-[var(--text)] tabular">{formatMoney(netWorthSummary.netWorth, currency)}</strong>
+        <ArrowUpRight class="w-3.5 h-3.5" />
+      </button>
+    </div>
 
     <button
       type="button"
-      class="inline-flex items-center gap-2 text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
-      onclick={() => (vaultStore.activeModule = 'net-worth')}
+      class="inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text)] transition-colors"
+      onclick={() => vaultStore.navigateToExpenses({ bucketId: 'all', query: '' })}
     >
-      <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
-      <span>Net Worth</span>
-      <strong class="text-[var(--text)] tabular">{formatMoney(netWorthSummary.netWorth, currency)}</strong>
+      <span>All Transactions</span>
       <ArrowUpRight class="w-3.5 h-3.5" />
     </button>
   </section>
 </div>
 
 <BudgetPacingModal bind:open={budgetModalOpen} />
-
-<CategoryPickerModal
-  bind:open={quickPickerOpen}
-  title={quickPickerTx?.merchant ?? 'Move Category'}
-  subtitle={quickPickerTx ? `${formatMoney(quickPickerTx.amount, quickPickerTx.currency)} · ${quickPickerTx.date}` : ''}
-  primaryBucketId={quickPickerTx?.bucketId ?? ''}
-  extraBucketIds={quickPickerTx?.extraBucketIds ?? []}
-  onSelectPrimary={(bucketId) => {
-    if (quickPickerTxId) vaultStore.updateTransactionBucket(quickPickerTxId, bucketId, true);
-  }}
-  onToggleExtra={(bucketId) => {
-    if (quickPickerTxId) vaultStore.toggleTransactionExtraBucket(quickPickerTxId, bucketId);
-  }}
-/>
+<OwedToMeDrawer bind:open={owedDrawerOpen} />

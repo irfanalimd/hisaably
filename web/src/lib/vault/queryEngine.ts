@@ -14,6 +14,11 @@ import {
   summarizeNetWorth,
   summarizePortfolio,
 } from './analytics';
+import {
+  getEffectiveSpendAmount,
+  getRemainingOwedAmount,
+  summarizeReimbursements,
+} from './reimbursements';
 
 export interface QueryAnswer {
   headline: string;
@@ -216,6 +221,65 @@ export function answerVaultQueryLocal(
     };
   }
 
+  // 3.5 Owed to Me / Reimbursements query (across all transactions so older unpaid IOUs stay visible)
+  if (
+    /\b(owes?\s*me|owed\s*to\s*me|reimburs\w*|ious?|pay\s*me\s*back|who\s+owes|how\s+much\s+does\s+.+\s+owe)\b/i.test(
+      lower,
+    )
+  ) {
+    const summary = summarizeReimbursements(vault.transactions, prefs);
+    const matchedGroup = summary.byCounterparty.find((g) => {
+      if (g.key.length < 2 || g.key === 'someone') return false;
+      return lower.includes(g.key);
+    });
+
+    if (matchedGroup) {
+      return {
+        headline: `${matchedGroup.counterparty} owes you`,
+        metric: formatMoney(matchedGroup.totalRemainingDisplay, cur),
+        detail: `${matchedGroup.items.length} open expense${matchedGroup.items.length === 1 ? '' : 's'}.`,
+        rows: matchedGroup.items.slice(0, 8).map((item) => ({
+          label: item.tx.merchant,
+          meta: `${item.tx.date} · Paid ${formatMoney(item.tx.amount, item.tx.currency)}`,
+          value: formatMoney(getRemainingOwedAmount(item.tx), item.tx.currency),
+        })),
+        engine: 'local',
+      };
+    }
+
+    if (summary.pendingCount === 0) {
+      return {
+        headline: 'Owed to Me',
+        metric: formatMoney(0, cur),
+        detail: 'All settled up — nobody currently owes you money.',
+        rows: [],
+        engine: 'local',
+      };
+    }
+
+    const peopleCount = summary.byCounterparty.length;
+    const rows =
+      peopleCount === 1
+        ? summary.byCounterparty[0].items.slice(0, 8).map((item) => ({
+            label: item.tx.merchant,
+            meta: `${item.tx.date} · ${summary.byCounterparty[0].counterparty}`,
+            value: formatMoney(item.remainingOwed, item.tx.currency),
+          }))
+        : summary.byCounterparty.slice(0, 8).map((g) => ({
+            label: g.counterparty,
+            meta: `${g.items.length} open expense${g.items.length === 1 ? '' : 's'}`,
+            value: formatMoney(g.totalRemainingDisplay, cur),
+          }));
+
+    return {
+      headline: 'Owed to Me',
+      metric: formatMoney(summary.totalPendingDisplay, cur),
+      detail: `${summary.pendingCount} open item${summary.pendingCount === 1 ? '' : 's'} across ${peopleCount} ${peopleCount === 1 ? 'person' : 'people'}.`,
+      rows,
+      engine: 'local',
+    };
+  }
+
   // Detect optional account/institution scope (e.g. "Robinhood", "Chase", "BofA", "Sapphire Preferred")
   const accountScope = detectAccountScope(lower, vault.accounts);
   const scopedTxs = accountScope
@@ -227,17 +291,19 @@ export function answerVaultQueryLocal(
   if (/\bfood\b/.test(lower) && /\bcoffee\b/.test(lower)) {
     let foodTotal = 0;
     let coffeeTotal = 0;
-    const hits: { tx: (typeof scopedTxs)[number]; val: number }[] = [];
+    const hits: { tx: (typeof scopedTxs)[number]; val: number; eff: number }[] = [];
 
     for (const tx of scopedTxs) {
       if (tx.direction !== 'debit' || isTransferBucket(tx.bucketId, bucketMap)) continue;
       const mFood = matchTransactionBucket(tx, 'food', bucketMap);
       const mCoffee = matchTransactionBucket(tx, 'beverages-coffee', bucketMap);
       if (!mFood.matched && !mCoffee.matched) continue;
-      const val = convertCurrency(tx.amount, tx.currency, cur, prefs.usdToInrRate);
-      if (mCoffee.matched && !mFood.matched) coffeeTotal += val;
+      const eff = getEffectiveSpendAmount(tx);
+      if (eff <= 0) continue;
+      const val = convertCurrency(eff, tx.currency, cur, prefs.usdToInrRate);
+      if (mCoffee.matched) coffeeTotal += val;
       else foodTotal += val;
-      hits.push({ tx, val });
+      hits.push({ tx, val, eff });
     }
 
     const total = foodTotal + coffeeTotal;
@@ -251,7 +317,7 @@ export function answerVaultQueryLocal(
         .map((h) => ({
           label: h.tx.merchant,
           meta: `${h.tx.date} · ${bucketMap.get(h.tx.bucketId)?.name ?? h.tx.source}`,
-          value: formatMoney(h.tx.amount, h.tx.currency),
+          value: formatMoney(h.eff, h.tx.currency),
         })),
       engine: 'local',
     };
@@ -265,22 +331,41 @@ export function answerVaultQueryLocal(
 
   const matchedBucket = sortedBuckets.find((b) => {
     const name = b.name.toLowerCase();
-    return lower.includes(name) || (name === 'beverages' && /\bbev\b/.test(lower));
+    if (lower.includes(name) || (name === 'beverages' && /\bbev\b/.test(lower))) {
+      return true;
+    }
+    if (name.includes('&') || name.includes('/')) {
+      const parts = name
+        .split(/[&/]/)
+        .map((p) => p.trim())
+        .filter((p) => p.length >= 3);
+      for (const part of parts) {
+        const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) {
+          return true;
+        }
+      }
+    }
+    if (b.id === 'housing' && /\b(housing|rent|home)\b/.test(lower)) return true;
+    if (b.id === 'food' && /\b(food|dining|drinks?)\b/.test(lower)) return true;
+    return false;
   });
 
   if (matchedBucket) {
     let primaryTotal = 0;
     let crossTotal = 0;
-    const hits: { tx: (typeof scopedTxs)[number]; isSecondary: boolean; val: number }[] = [];
+    const hits: { tx: (typeof scopedTxs)[number]; isSecondary: boolean; val: number; eff: number }[] = [];
 
     for (const tx of scopedTxs) {
       if (tx.direction !== 'debit') continue;
       const m = matchTransactionBucket(tx, matchedBucket.id, bucketMap);
       if (!m.matched) continue;
-      const val = convertCurrency(tx.amount, tx.currency, cur, prefs.usdToInrRate);
+      const eff = getEffectiveSpendAmount(tx);
+      if (eff <= 0) continue;
+      const val = convertCurrency(eff, tx.currency, cur, prefs.usdToInrRate);
       if (m.isSecondary) crossTotal += val;
       else primaryTotal += val;
-      hits.push({ tx, isSecondary: m.isSecondary, val });
+      hits.push({ tx, isSecondary: m.isSecondary, val, eff });
     }
 
     const combined = primaryTotal + crossTotal;
@@ -299,7 +384,7 @@ export function answerVaultQueryLocal(
         .map((h) => ({
           label: h.tx.merchant,
           meta: `${h.tx.date} · ${h.tx.source}${h.isSecondary ? ' · Also in' : ''}`,
-          value: formatMoney(h.tx.amount, h.tx.currency),
+          value: formatMoney(h.eff, h.tx.currency),
         })),
       engine: 'local',
     };
@@ -309,10 +394,15 @@ export function answerVaultQueryLocal(
   if (/\b(top|biggest|largest|highest|most expensive)\b/i.test(lower)) {
     const debits = scopedTxs
       .filter((t) => classifyCashflowRole(t, bucketMap) === 'spend')
-      .map((t) => ({
-        tx: t,
-        val: convertCurrency(t.amount, t.currency, cur, prefs.usdToInrRate),
-      }))
+      .map((t) => {
+        const eff = getEffectiveSpendAmount(t);
+        return {
+          tx: t,
+          eff,
+          val: convertCurrency(eff, t.currency, cur, prefs.usdToInrRate),
+        };
+      })
+      .filter((d) => d.eff > 0)
       .sort((a, b) => b.val - a.val);
 
     const topSum = debits.slice(0, 5).reduce((s, d) => s + d.val, 0);
@@ -323,7 +413,7 @@ export function answerVaultQueryLocal(
       rows: debits.slice(0, 8).map((d) => ({
         label: d.tx.merchant,
         meta: `${d.tx.date} · ${bucketMap.get(d.tx.bucketId)?.name ?? d.tx.bucketId}`,
-        value: formatMoney(d.tx.amount, d.tx.currency),
+        value: formatMoney(d.eff, d.tx.currency),
       })),
       engine: 'local',
     };
@@ -333,7 +423,9 @@ export function answerVaultQueryLocal(
   if (accountScope) {
     const cf = buildCashflowSummary(scopedTxs, vault.buckets, prefs);
     const breakdown = buildBucketBreakdown(scopedTxs, vault.buckets, prefs);
-    const spendCount = scopedTxs.filter((t) => classifyCashflowRole(t, bucketMap) === 'spend').length;
+    const spendCount = scopedTxs.filter(
+      (t) => classifyCashflowRole(t, bucketMap) === 'spend' && getEffectiveSpendAmount(t) > 0,
+    ).length;
 
     const detailParts = [`${spendCount} expense${spendCount === 1 ? '' : 's'} across ${breakdown.length} categor${breakdown.length === 1 ? 'y' : 'ies'}`];
     if (cf.earned > 0) detailParts.push(`earned ${formatMoney(cf.earned, cur)}`);
@@ -363,27 +455,30 @@ export function answerVaultQueryLocal(
     .trim();
 
   if (cleanTokens.length >= 2) {
-    const merchantHits = fullRangeTxs.filter(
-      (t) =>
-        t.direction === 'debit' &&
-        !isTransferBucket(t.bucketId, bucketMap) &&
-        (t.merchant.toLowerCase().includes(cleanTokens) ||
-          (t.note ?? '').toLowerCase().includes(cleanTokens) ||
-          t.source.toLowerCase().includes(cleanTokens)),
-    );
+    const merchantHits = fullRangeTxs
+      .filter(
+        (t) =>
+          t.direction === 'debit' &&
+          !isTransferBucket(t.bucketId, bucketMap) &&
+          (t.merchant.toLowerCase().includes(cleanTokens) ||
+            (t.note ?? '').toLowerCase().includes(cleanTokens) ||
+            t.source.toLowerCase().includes(cleanTokens)),
+      )
+      .map((t) => ({ tx: t, eff: getEffectiveSpendAmount(t) }))
+      .filter((h) => h.eff > 0);
     if (merchantHits.length > 0) {
       const total = merchantHits.reduce(
-        (sum, t) => sum + convertCurrency(t.amount, t.currency, cur, prefs.usdToInrRate),
+        (sum, h) => sum + convertCurrency(h.eff, h.tx.currency, cur, prefs.usdToInrRate),
         0,
       );
       return {
         headline: `"${cleanTokens}" · ${range.label}`,
         metric: formatMoney(total, cur),
         detail: `${merchantHits.length} matching expense${merchantHits.length === 1 ? '' : 's'}.`,
-        rows: merchantHits.slice(0, 8).map((t) => ({
-          label: t.merchant,
-          meta: `${t.date} · ${t.source}`,
-          value: formatMoney(t.amount, t.currency),
+        rows: merchantHits.slice(0, 8).map((h) => ({
+          label: h.tx.merchant,
+          meta: `${h.tx.date} · ${h.tx.source}`,
+          value: formatMoney(h.eff, h.tx.currency),
         })),
         engine: 'local',
       };

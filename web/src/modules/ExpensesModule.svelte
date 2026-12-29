@@ -5,6 +5,7 @@
     Calendar,
     Download,
     FolderTree,
+    HandCoins,
     ListChecks,
     Plus,
     Search,
@@ -17,6 +18,7 @@
   import CategoryManagerDrawer from '../components/CategoryManagerDrawer.svelte';
   import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
   import MerchantRulesDrawer from '../components/MerchantRulesDrawer.svelte';
+  import OwedToMeDrawer from '../components/OwedToMeDrawer.svelte';
   import TransactionDrawer from '../components/TransactionDrawer.svelte';
   import TriageDrawer from '../components/TriageDrawer.svelte';
   import type { Transaction } from '../lib/types';
@@ -35,8 +37,19 @@
     resolveRootBucketId,
     toISODate,
   } from '../lib/vault/analytics';
+  import {
+    CORE_SPENDING_ROOT_IDS,
+    getAvailableSubcategorySuggestions,
+    isFlowBucketKind,
+    type SuggestedSubcategory,
+  } from '../lib/vault/categories';
   import { formatMonthLabel, getAvailableMonths } from '../lib/vault/audit';
   import { exportTransactionsToCsv } from '../lib/vault/ledger';
+  import {
+    getEffectiveSpendAmount,
+    getRemainingOwedAmount,
+    summarizeReimbursements,
+  } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
@@ -48,12 +61,24 @@
   let directionFilter = $state<'all' | 'debit' | 'credit'>('all');
   let sortBy = $state<'newest' | 'highest' | 'lowest'>('newest');
   let managerOpen = $state(false);
+  let focusManagerCreate = $state(false);
+  let showAllSpendingPills = $state(false);
+  let showSubCreator = $state(false);
+  let newSubName = $state('');
   let rulesOpen = $state(false);
   let triageOpen = $state(false);
+  let owedDrawerOpen = $state(false);
 
   // Slide-over transaction detail & split inspector
   let drawerOpen = $state(false);
   let drawerTxId = $state<string | null>(null);
+
+  $effect(() => {
+    if (selectedBucket !== 'all' && !bucketMap.has(selectedBucket)) {
+      selectedBucket = 'all';
+      showSubCreator = false;
+    }
+  });
 
   $effect(() => {
     vaultStore.expenseSearchQuery = query;
@@ -91,7 +116,19 @@
   const bucketMap = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
   const accountMap = $derived(new Map(vaultStore.vault.accounts.map((a) => [a.id, a])));
   const rootBuckets = $derived(vaultStore.vault.buckets.filter((b) => !b.parentId));
+  const spendingRoots = $derived(rootBuckets.filter((b) => !isFlowBucketKind(b.kind)));
+  const flowRoots = $derived(rootBuckets.filter((b) => isFlowBucketKind(b.kind)));
   const selectedIdSet = $derived(new Set(selectedIds));
+  const reimbursementSummary = $derived(summarizeReimbursements(vaultStore.vault.transactions, prefs));
+
+  const txCountByRoot = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const tx of vaultStore.vault.transactions) {
+      const rootId = resolveRootBucketId(tx.bucketId, bucketMap);
+      counts.set(rootId, (counts.get(rootId) ?? 0) + 1);
+    }
+    return counts;
+  });
 
   const scopeLabel = $derived.by(() => {
     const sel = vaultStore.selectedAccountId;
@@ -130,6 +167,35 @@
   const visibleSubcategories = $derived(
     activeParentId ? vaultStore.vault.buckets.filter((b) => b.parentId === activeParentId) : [],
   );
+  const isFlowSelected = $derived(
+    activeParentId ? flowRoots.some((f) => f.id === activeParentId) : false,
+  );
+  const availableSubSuggestions = $derived(
+    activeParentId ? getAvailableSubcategorySuggestions(activeParentId, vaultStore.vault.buckets) : [],
+  );
+
+  const spendingPillSplit = $derived.by(() => {
+    if (spendingRoots.length <= 10 || showAllSpendingPills) {
+      return { visible: spendingRoots, overflow: [] as typeof spendingRoots };
+    }
+    const visible: typeof spendingRoots = [];
+    const overflow: typeof spendingRoots = [];
+    for (const b of spendingRoots) {
+      const used = (txCountByRoot.get(b.id) ?? 0) > 0;
+      const isCore = CORE_SPENDING_ROOT_IDS.has(b.id);
+      const isSelected = activeParentId === b.id;
+      if (isSelected || used || (isCore && visible.length < 10)) {
+        visible.push(b);
+      } else {
+        overflow.push(b);
+      }
+    }
+    // Keep at least 10 pills visible when possible
+    while (visible.length < 10 && overflow.length > 0) {
+      visible.push(overflow.shift()!);
+    }
+    return { visible, overflow };
+  });
 
   const periodTxs = $derived.by(() => {
     const byAcc = filterTransactionsByAccount(
@@ -163,6 +229,7 @@
           tx.merchant.toLowerCase().includes(q) ||
           tx.source.toLowerCase().includes(q) ||
           (tx.note ?? '').toLowerCase().includes(q) ||
+          (tx.reimbursement?.counterparty ?? '').toLowerCase().includes(q) ||
           (linkedAcc?.name.toLowerCase().includes(q) ?? false) ||
           (linkedAcc?.institution.toLowerCase().includes(q) ?? false) ||
           primaryPath.includes(q) ||
@@ -193,7 +260,8 @@
   );
 
   // Reconciled hero total: uses exact same cashflow accounting rules as Overview (nets refunds,
-  // excludes transfers/investments/income when viewing spending, avoids double-counting cross-tags)
+  // excludes transfers/investments/income when viewing spending, avoids double-counting cross-tags,
+  // and applies Option A reimbursement exclusions)
   const filteredHeroTotal = $derived.by(() => {
     const viewingTransfers = selectedBucket !== 'all' && isTransferBucket(selectedBucket, bucketMap);
     const viewingIncome = selectedBucket !== 'all' && isIncomeBucket(selectedBucket, bucketMap);
@@ -219,8 +287,12 @@
       }
 
       const role = classifyCashflowRole(r.tx, bucketMap, accountMap);
-      if (role === 'spend') total += r.displayAmount;
-      else if (role === 'refund') total -= r.displayAmount;
+      if (role === 'spend') {
+        const eff = getEffectiveSpendAmount(r.tx);
+        if (eff > 0) {
+          total += convertCurrency(eff, r.tx.currency, currency, prefs.usdToInrRate);
+        }
+      } else if (role === 'refund') total -= r.displayAmount;
     }
     return Math.max(0, total);
   });
@@ -345,6 +417,53 @@
   function bucketColor(bucketId: string): string {
     return bucketMap.get(bucketId)?.color ?? 'var(--text-faint)';
   }
+
+  function openCategoryManager(focusCreate = false) {
+    focusManagerCreate = focusCreate;
+    managerOpen = true;
+  }
+
+  function selectRootCategory(id: string) {
+    selectedBucket = id;
+    showSubCreator = false;
+    newSubName = '';
+  }
+
+  function addSuggestedSubcategory(parentId: string, sug: SuggestedSubcategory) {
+    const parent = bucketMap.get(parentId);
+    if (!parent) return;
+    const createdId = vaultStore.addBucket({
+      name: sug.name,
+      color: sug.color ?? parent.color,
+      icon: sug.icon ?? parent.icon,
+      kind: parent.kind,
+      parentId,
+      preferredId: sug.preferredId,
+    });
+    if (createdId) {
+      selectedBucket = createdId;
+    }
+  }
+
+  function addCustomSubcategory(e: SubmitEvent) {
+    e.preventDefault();
+    if (!activeParentId) return;
+    const trimmed = newSubName.trim();
+    if (!trimmed) return;
+    const parent = bucketMap.get(activeParentId);
+    const createdId = vaultStore.addBucket({
+      name: trimmed,
+      color: parent?.color ?? '#71717A',
+      icon: parent?.icon ?? 'tag',
+      kind: parent?.kind ?? 'expense',
+      parentId: activeParentId,
+    });
+    newSubName = '';
+    showSubCreator = false;
+    if (createdId) {
+      selectedBucket = createdId;
+    }
+  }
 </script>
 
 <div class="space-y-6">
@@ -389,7 +508,7 @@
       <button
         type="button"
         class="btn-ghost surface min-h-[40px] sm:min-h-0 px-2.5 sm:px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5"
-        onclick={() => (managerOpen = true)}
+        onclick={() => openCategoryManager(false)}
       >
         <FolderTree class="w-3.5 h-3.5" />
         Categories
@@ -497,10 +616,53 @@
             <option value="lowest">Lowest</option>
           </select>
         </label>
+
+        <!-- Flows Selector (Income · Transfers · Investments separated cleanly from spending categories) -->
+        {#if flowRoots.length > 0}
+          <div class="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs {isFlowSelected ? 'bg-[var(--text)] text-[var(--bg)]' : 'surface-subtle text-[var(--text)]'}">
+            <select
+              class="bg-transparent text-xs font-medium focus:outline-none cursor-pointer pr-0.5 {isFlowSelected ? 'text-[var(--bg)]' : 'text-[var(--text)]'}"
+              aria-label="Filter money flows"
+              value={isFlowSelected && activeParentId ? activeParentId : ''}
+              onchange={(e) => {
+                const v = e.currentTarget.value;
+                selectRootCategory(v || 'all');
+              }}
+            >
+              <option value="" class="text-[var(--text)] bg-[var(--bg)]">Flows</option>
+              {#each flowRoots as f (f.id)}
+                <option value={f.id} class="text-[var(--text)] bg-[var(--bg)]">{f.name}</option>
+              {/each}
+            </select>
+            {#if isFlowSelected}
+              <button
+                type="button"
+                class="opacity-80 hover:opacity-100 -mr-0.5"
+                aria-label="Clear flow filter"
+                onclick={() => selectRootCategory('all')}
+              >
+                <X class="w-3 h-3" />
+              </button>
+            {/if}
+          </div>
+        {/if}
       </div>
 
       <!-- Subtle Inline Hygiene Triggers -->
       <div class="flex flex-wrap items-center gap-1.5">
+        {#if reimbursementSummary.pendingCount > 0}
+          <button
+            type="button"
+            class="surface-subtle hover:border-[var(--border-strong)] rounded-full px-3 py-1 text-xs font-medium inline-flex items-center gap-1.5 transition-[border-color,color] duration-[120ms] ease-[var(--ease-out)]"
+            onclick={() => (owedDrawerOpen = true)}
+          >
+            <HandCoins class="w-3.5 h-3.5 text-[var(--warning)]" />
+            <span class="tabular">Owed to me · {formatMoney(reimbursementSummary.totalPendingDisplay, currency)}</span>
+            <span class="text-[10px] font-semibold tabular px-1.5 py-0.2 rounded-full bg-[var(--bg-elevated)] text-[var(--text)]">
+              {reimbursementSummary.pendingCount}
+            </span>
+          </button>
+        {/if}
         {#if uncategorizedIds.length > 0}
           <button
             type="button"
@@ -517,7 +679,7 @@
       </div>
     </div>
 
-    <!-- Top-Level Categories (2 tidy wrapped rows on desktop, swipeable with fade on mobile) -->
+    <!-- Clean 10 Spending Categories (Income/Transfers/Investments live in Flows above) -->
     <div class="relative">
       <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pr-6 sm:pr-0 sm:flex-wrap sm:overflow-visible pb-0.5">
         <button
@@ -525,28 +687,45 @@
           class="px-2.5 py-1 rounded-full text-xs font-medium shrink-0 transition-colors {selectedBucket === 'all'
             ? 'bg-[var(--text)] text-[var(--bg)]'
             : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
-          onclick={() => (selectedBucket = 'all')}
+          onclick={() => selectRootCategory('all')}
         >
           All
         </button>
-        {#each rootBuckets as b (b.id)}
+        {#each spendingPillSplit.visible as b (b.id)}
           <button
             type="button"
             class="px-2.5 py-1 rounded-full text-xs font-medium shrink-0 inline-flex items-center gap-1.5 transition-colors {activeParentId === b.id
               ? 'bg-[var(--text)] text-[var(--bg)]'
               : 'surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]'}"
-            onclick={() => (selectedBucket = b.id)}
+            onclick={() => selectRootCategory(b.id)}
           >
             <span class="w-2 h-2 rounded-full" style={`background:${b.color}`}></span>
             {b.name}
           </button>
         {/each}
+        {#if spendingPillSplit.overflow.length > 0 && !showAllSpendingPills}
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded-full text-xs font-medium shrink-0 surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]"
+            onclick={() => (showAllSpendingPills = true)}
+          >
+            +{spendingPillSplit.overflow.length} more
+          </button>
+        {:else if showAllSpendingPills && spendingRoots.length > 10}
+          <button
+            type="button"
+            class="px-2.5 py-1 rounded-full text-xs font-medium shrink-0 surface-subtle text-[var(--text-muted)] hover:text-[var(--text)]"
+            onclick={() => (showAllSpendingPills = false)}
+          >
+            Less
+          </button>
+        {/if}
         <button
           type="button"
           class="px-2.5 py-1 rounded-full text-xs font-medium shrink-0 border border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)]"
-          onclick={() => (managerOpen = true)}
+          onclick={() => openCategoryManager(true)}
         >
-          + Manage
+          + New
         </button>
       </div>
       <div
@@ -555,36 +734,78 @@
       ></div>
     </div>
 
-    <!-- Nested Subcategories for the Selected Category -->
-    {#if visibleSubcategories.length > 0 && activeParentId}
-      <div class="relative">
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pr-6 sm:pr-0 sm:flex-wrap sm:overflow-visible pl-1">
-          <button
-            type="button"
-            class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 {selectedBucket === activeParentId
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
-              : 'text-[var(--text-muted)] hover:text-[var(--text)] surface-subtle'}"
-            onclick={() => (selectedBucket = activeParentId)}
-          >
-            All {bucketMap.get(activeParentId)?.name}
-          </button>
-          {#each visibleSubcategories as sub (sub.id)}
+    <!-- Nested Subcategories + On-Demand + Sub Suggestions for Selected Category -->
+    {#if activeParentId}
+      <div class="space-y-2 pl-0.5">
+        <div class="relative">
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pr-6 sm:pr-0 sm:flex-wrap sm:overflow-visible">
             <button
               type="button"
-              class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 inline-flex items-center gap-1.5 {selectedBucket === sub.id
+              class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 {selectedBucket === activeParentId
                 ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
                 : 'text-[var(--text-muted)] hover:text-[var(--text)] surface-subtle'}"
-              onclick={() => (selectedBucket = sub.id)}
+              onclick={() => (selectedBucket = activeParentId)}
             >
-              <span class="w-1.5 h-1.5 rounded-full" style={`background:${sub.color}`}></span>
-              {sub.name}
+              All {bucketMap.get(activeParentId)?.name}
             </button>
-          {/each}
+            {#each visibleSubcategories as sub (sub.id)}
+              <button
+                type="button"
+                class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 inline-flex items-center gap-1.5 {selectedBucket === sub.id
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text)] surface-subtle'}"
+                onclick={() => (selectedBucket = sub.id)}
+              >
+                <span class="w-1.5 h-1.5 rounded-full" style={`background:${sub.color}`}></span>
+                {sub.name}
+              </button>
+            {/each}
+            <button
+              type="button"
+              class="px-2.5 py-1 rounded-full text-[11px] font-medium shrink-0 border border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1"
+              onclick={() => (showSubCreator = !showSubCreator)}
+            >
+              <Plus class="w-3 h-3" />
+              Sub
+            </button>
+          </div>
+          <div
+            class="sm:hidden pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[var(--bg)] to-transparent"
+            aria-hidden="true"
+          ></div>
         </div>
-        <div
-          class="sm:hidden pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-[var(--bg)] to-transparent"
-          aria-hidden="true"
-        ></div>
+
+        {#if showSubCreator}
+          <div class="surface-subtle rounded-xl p-2.5 space-y-2">
+            {#if availableSubSuggestions.length > 0}
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-[10px] font-medium text-[var(--text-faint)] mr-0.5">Suggested:</span>
+                {#each availableSubSuggestions as sug (sug.name)}
+                  <button
+                    type="button"
+                    class="px-2 py-0.5 rounded-full text-[11px] border border-dashed border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text)] hover:border-[var(--text)] transition-colors inline-flex items-center gap-1"
+                    onclick={() => addSuggestedSubcategory(activeParentId, sug)}
+                  >
+                    <Plus class="w-2.5 h-2.5" />
+                    {sug.name}
+                  </button>
+                {/each}
+              </div>
+            {/if}
+            <form onsubmit={addCustomSubcategory} class="flex items-center gap-2">
+              <input
+                type="text"
+                class="input-clean flex-1 py-1 px-2.5 text-xs"
+                placeholder={`New subcategory under ${bucketMap.get(activeParentId)?.name ?? 'category'}...`}
+                bind:value={newSubName}
+                required
+              />
+              <button type="submit" class="btn-primary px-3 py-1 text-xs shrink-0">
+                Add
+              </button>
+            </form>
+          </div>
+        {/if}
       </div>
     {/if}
   </div>
@@ -679,6 +900,25 @@
                         Split
                       </span>
                     {/if}
+                    {#if row.tx.reimbursement}
+                      {#if row.tx.reimbursement.status === 'pending'}
+                        <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] shrink-0 tabular">
+                          Owed {formatMoney(getRemainingOwedAmount(row.tx), row.tx.currency)} · {row.tx.reimbursement.counterparty}
+                        </span>
+                      {:else if row.tx.reimbursement.status === 'settled'}
+                        <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                          Paid back · {row.tx.reimbursement.counterparty}
+                        </span>
+                      {:else}
+                        <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                          My spend
+                        </span>
+                      {/if}
+                    {:else if row.tx.settlesReimbursementTxId}
+                      <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                        Payback
+                      </span>
+                    {/if}
                   </div>
                 </button>
                 <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] text-[var(--text-muted)] mt-1 tabular">
@@ -730,6 +970,13 @@
                 <div class="text-sm font-semibold {row.tx.direction === 'credit' ? 'text-[var(--accent)]' : ''}">
                   {row.tx.direction === 'credit' ? '+' : '-'}{formatMoney(row.tx.amount, row.tx.currency)}
                 </div>
+                {#if row.tx.reimbursement && row.tx.reimbursement.status !== 'written_off'}
+                  <div class="text-[10px] text-[var(--text-muted)] tabular">
+                    {getEffectiveSpendAmount(row.tx) > 0
+                      ? `Yours ${formatMoney(getEffectiveSpendAmount(row.tx), row.tx.currency)}`
+                      : 'Excluded'}
+                  </div>
+                {/if}
               </button>
 
               <button
@@ -832,7 +1079,15 @@
   onToggleExtra={handleToggleExtra}
 />
 
+<OwedToMeDrawer
+  bind:open={owedDrawerOpen}
+  onInspectTransaction={(id) => {
+    owedDrawerOpen = false;
+    drawerTxId = id;
+    drawerOpen = true;
+  }}
+/>
 <TriageDrawer bind:open={triageOpen} transactionIds={uncategorizedIds} />
 <TransactionDrawer bind:open={drawerOpen} transactionId={drawerTxId} />
 <MerchantRulesDrawer bind:open={rulesOpen} />
-<CategoryManagerDrawer bind:open={managerOpen} />
+<CategoryManagerDrawer bind:open={managerOpen} focusCreate={focusManagerCreate} />

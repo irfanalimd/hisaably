@@ -216,3 +216,55 @@ func TestNormalizeCaptureItems(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeCaptureItemsReimbursement(t *testing.T) {
+	now := time.Date(2026, 12, 28, 10, 30, 0, 0, time.UTC)
+
+	items, err := NormalizeCaptureItems([]CaptureItemInput{
+		{Amount: 600, Merchant: "Corner Bistro", OwedBy: "Alex"},
+		{Amount: 1200, Merchant: "City Diner", OwedBy: " Sam ", OwedAmount: 800.456},
+		{Amount: 450, Merchant: "Stationery Shop", Reimbursable: true},
+		{Amount: 500, Merchant: "Friend Payback", Direction: "credit", OwedBy: "Alex", OwedAmount: 500},
+	}, "INR", "Meta Muse", now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if items[0].OwedAmount != 600 || items[0].OwedBy != "Alex" {
+		t.Fatalf("expected owedBy without owedAmount to default to full amount, got %+v", items[0])
+	}
+	if items[1].OwedAmount != 800.46 || items[1].OwedBy != "Sam" {
+		t.Fatalf("expected rounded partial owedAmount, got %+v", items[1])
+	}
+	if items[2].OwedAmount != 450 || items[2].OwedBy != "Someone" {
+		t.Fatalf("expected reimbursable=true to default to Someone & full amount, got %+v", items[2])
+	}
+	if items[3].OwedAmount != 0 || items[3].OwedBy != "" {
+		t.Fatalf("expected credit item to ignore owed fields, got %+v", items[3])
+	}
+
+	roundedItems, err := NormalizeCaptureItems([]CaptureItemInput{
+		{Amount: 100, Merchant: "Rounding Test Cafe", OwedBy: "Alex", OwedAmount: 100.004},
+	}, "INR", "Meta Muse", now)
+	if err != nil {
+		t.Fatalf("expected rounded equal owedAmount to succeed, got %v", err)
+	}
+	if roundedItems[0].OwedAmount != 100 || roundedItems[0].Amount != 100 {
+		t.Fatalf("expected rounded equal amount/owedAmount of 100, got %+v", roundedItems[0])
+	}
+
+	badReimb := []struct {
+		name string
+		item CaptureItemInput
+	}{
+		{"negative owedAmount", CaptureItemInput{Amount: 500, Merchant: "Shop", OwedAmount: -10}},
+		{"owedAmount exceeds amount", CaptureItemInput{Amount: 500, Merchant: "Shop", OwedAmount: 600}},
+	}
+	for _, tc := range badReimb {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := NormalizeCaptureItems([]CaptureItemInput{tc.item}, "INR", "API", now); !errors.Is(err, ErrInvalidPayload) {
+				t.Fatalf("expected ErrInvalidPayload for %s, got %v", tc.name, err)
+			}
+		})
+	}
+}

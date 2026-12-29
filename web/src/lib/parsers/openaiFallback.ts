@@ -1,6 +1,12 @@
-import type { Bucket, Currency } from '../types';
+import type { Bucket, Currency, InvestmentActivityKind } from '../types';
+import { buildInvestmentActivityHash } from './brokerageCsvParser';
 import { buildImportHash } from './categorizer';
-import type { ParsedHoldingDraft, ParsedTransactionDraft } from './types';
+import { inferPortfolioAssetClass } from './portfolioSheetParser';
+import type {
+  ParsedHoldingDraft,
+  ParsedInvestmentActivityDraft,
+  ParsedTransactionDraft,
+} from './types';
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -13,7 +19,7 @@ function fileToDataUrl(file: File): Promise<string> {
 
 /**
  * Optional BYO OpenAI fallback (user's own API key decrypted from their E2EE vault).
- * Supports both raw extracted PDF text and Vision directly on payment screenshots.
+ * Supports both raw extracted PDF text and Vision directly on payment or portfolio screenshots.
  */
 export async function parseWithOpenAI(opts: {
   apiKey: string;
@@ -25,10 +31,11 @@ export async function parseWithOpenAI(opts: {
 }): Promise<{
   transactions: ParsedTransactionDraft[];
   holdings: ParsedHoldingDraft[];
+  investmentActivities: ParsedInvestmentActivityDraft[];
 }> {
   const bucketList = opts.buckets.map((b) => `${b.id} (${b.name})`).join(', ');
   const systemPrompt = `You are a precision personal finance parser for Hisaably.
-Extract either bank/payment transactions OR investment portfolio holdings from the user's input.
+Extract ONE of the following from the user's input: bank/payment transactions, investment portfolio holdings snapshots, OR dated stock/ETF purchase lots.
 Return strict JSON ONLY with this exact schema:
 {
   "transactions": [
@@ -57,8 +64,24 @@ Return strict JSON ONLY with this exact schema:
       "currency": "INR" | "USD",
       "broker": "Broker name"
     }
+  ],
+  "investmentActivities": [
+    {
+      "date": "YYYY-MM-DD",
+      "kind": "buy" | "sell",
+      "ticker": "AAPL",
+      "name": "Apple Inc.",
+      "quantity": 2.5,
+      "price": 200.0,
+      "amount": 500.0,
+      "currency": "USD" | "INR",
+      "broker": "Personal Portfolio",
+      "fxRate": 88.5,
+      "costInr": 44250.0
+    }
   ]
 }
+If the input is a dated stock purchase/portfolio table (e.g., Date, Symbol, Name, Price (Avg), Price Paid, Shares, optional Current Price / Gain / USD-INR Rate / Price Paid INR), extract every dated buy/sell lot into "investmentActivities" (ignoring totals and changing market columns like Current Price, % Change, Portfolio Price, Gain) and leave "transactions" and "holdings" empty. Omit fxRate and costInr if not shown.
 Use today's date (${new Date().toISOString().slice(0, 10)}) only if no date is visible. Prefer INR for ₹/UPI/Indian entities and USD for $/US entities.`;
 
   const userContent: unknown[] = [
@@ -66,7 +89,7 @@ Use today's date (${new Date().toISOString().slice(0, 10)}) only if no date is v
       type: 'text',
       text: opts.rawText
         ? `Filename: ${opts.filename}\n\nExtracted document text:\n${opts.rawText.slice(0, 28000)}`
-        : `Filename: ${opts.filename}\nExtract all payment/transaction details from this screenshot.`,
+        : `Filename: ${opts.filename}\nExtract all payment/transaction or dated portfolio purchase rows from this screenshot.`,
     },
   ];
 
@@ -151,5 +174,79 @@ Use today's date (${new Date().toISOString().slice(0, 10)}) only if no date is v
       selected: true,
     }));
 
-  return { transactions, holdings };
+  const rawActivities: Omit<ParsedInvestmentActivityDraft, 'importedHash' | 'selected'>[] = [];
+  for (const a of (parsed.investmentActivities ?? []) as Record<string, unknown>[]) {
+    const ticker = String(a.ticker || '').trim().replace(/\s+/g, '').toUpperCase();
+    const date = String(a.date || '').slice(0, 10);
+    if (!ticker || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    let quantity = Math.abs(Number(a.quantity) || 0);
+    let price = Math.abs(Number(a.price) || 0);
+    let paid = Math.abs(Number(a.amount) || 0);
+    if (quantity <= 0 && paid > 0 && price > 0) quantity = paid / price;
+    else if (paid <= 0 && quantity > 0 && price > 0) paid = quantity * price;
+    else if (price <= 0 && paid > 0 && quantity > 0) price = paid / quantity;
+    if (quantity <= 0 || paid <= 0) continue;
+    const kind: InvestmentActivityKind = String(a.kind || 'buy').toLowerCase() === 'sell' ? 'sell' : 'buy';
+    const currency: Currency = a.currency === 'INR' ? 'INR' : 'USD';
+    const name = String(a.name || ticker).trim() || ticker;
+    const broker = String(a.broker || 'Personal Portfolio').trim() || 'Personal Portfolio';
+    const fxRaw = Number(a.fxRate);
+    const inrRaw = Number(a.costInr);
+    const fxRate = Number.isFinite(fxRaw) && fxRaw > 0 ? Math.round(fxRaw * 10000) / 10000 : undefined;
+    const costInr = Number.isFinite(inrRaw) && inrRaw > 0 ? Math.round(inrRaw * 100) / 100 : undefined;
+    rawActivities.push({
+      date,
+      kind,
+      ticker,
+      name,
+      transCode: kind.toUpperCase(),
+      quantity: Math.round(quantity * 1_000_000) / 1_000_000,
+      price: price > 0 ? Math.round(price * 10000) / 10000 : undefined,
+      amount: kind === 'buy' ? -Math.round(paid * 100) / 100 : Math.round(paid * 100) / 100,
+      currency,
+      broker,
+      assetClass: inferPortfolioAssetClass(ticker, name),
+      fxRate,
+      costInr,
+    });
+  }
+
+  rawActivities.sort((a, b) => {
+    if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+    if (a.ticker !== b.ticker) return a.ticker < b.ticker ? -1 : 1;
+    if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+    if (a.quantity !== b.quantity) return a.quantity - b.quantity;
+    return a.amount - b.amount;
+  });
+  const actOcc = new Map<string, number>();
+  const investmentActivities: ParsedInvestmentActivityDraft[] = rawActivities.map((item) => {
+    const baseKey = buildInvestmentActivityHash(
+      item.date,
+      item.kind,
+      item.ticker,
+      item.quantity,
+      item.amount,
+      item.transCode,
+      item.broker,
+      1,
+    );
+    const occ = (actOcc.get(baseKey) ?? 0) + 1;
+    actOcc.set(baseKey, occ);
+    return {
+      ...item,
+      importedHash: buildInvestmentActivityHash(
+        item.date,
+        item.kind,
+        item.ticker,
+        item.quantity,
+        item.amount,
+        item.transCode,
+        item.broker,
+        occ,
+      ),
+      selected: true,
+    };
+  });
+
+  return { transactions, holdings, investmentActivities };
 }

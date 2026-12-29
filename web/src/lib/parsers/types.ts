@@ -1,4 +1,4 @@
-import type { AccountType, AssetClass, Currency, InvestmentActivityKind } from '../types';
+import type { AccountType, AssetClass, Currency, InvestmentActivityKind, ReimbursementInfo } from '../types';
 
 export type DetectedDocumentKind =
   | 'sbi_statement'
@@ -17,6 +17,7 @@ export type DetectedDocumentKind =
   | 'paytm_screenshot'
   | 'upi_screenshot'
   | 'investment_statement'
+  | 'portfolio_lot_sheet'
   | 'unknown';
 
 export interface DetectedAccountHint {
@@ -55,6 +56,7 @@ export interface ParsedTransactionDraft {
   upiRef?: string;
   vpa?: string;
   accountLast4?: string;
+  reimbursement?: ReimbursementInfo;
   importedHash: string;
   selected: boolean;
   alreadyImported?: boolean;
@@ -88,6 +90,9 @@ export interface ParsedInvestmentActivityDraft {
   accountId?: string;
   assetClass?: AssetClass;
   cashback?: boolean;
+  fxRate?: number;
+  costInr?: number;
+  needsReviewNote?: string;
   importedHash: string;
   selected: boolean;
   alreadyImported?: boolean;

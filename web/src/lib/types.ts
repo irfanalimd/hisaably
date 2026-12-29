@@ -51,6 +51,17 @@ export interface Bucket {
   budgetCurrency?: Currency;
 }
 
+export type ReimbursementStatus = 'pending' | 'settled' | 'written_off';
+
+export interface ReimbursementInfo {
+  owedAmount: number; // positive, <= tx.amount, in tx.currency
+  counterparty: string; // e.g. "Alex", "Office", "Parents"
+  status: ReimbursementStatus;
+  settledAmount?: number; // tracks partial/full payback (0..owedAmount)
+  settledAt?: string; // YYYY-MM-DD when fully settled
+  settledByTxIds?: string[]; // linked incoming credit tx IDs
+}
+
 export interface Transaction {
   id: string;
   date: string; // YYYY-MM-DD
@@ -68,6 +79,8 @@ export interface Transaction {
   isSubscription?: boolean;
   upiRef?: string; // 12-digit UPI UTR / RRN for cross-channel reconciliation
   vpa?: string; // normalized payee UPI handle (e.g. "store@okbizax")
+  reimbursement?: ReimbursementInfo;
+  settlesReimbursementTxId?: string; // set on incoming payback credit tx -> forces neutral 'transfer' role
   importedHash?: string; // occurrence-aware deterministic hash for duplicate prevention
   createdAt: string;
 }
@@ -112,6 +125,8 @@ export interface InvestmentActivity {
   accountId?: string;
   assetClass?: AssetClass;
   cashback?: boolean; // e.g. Robinhood Gold Card XENT_CC cashback deposits
+  fxRate?: number; // optional historical USD->INR FX rate paid on trade date (e.g. 92.5)
+  costInr?: number; // optional actual INR paid on trade date
   importedHash: string; // occurrence-aware deterministic hash for idempotent deduplication
   createdAt: string;
 }

@@ -1,4 +1,4 @@
-import type { InvestmentActivity, InvestmentHolding, Transaction } from '../types';
+import type { InvestmentActivity, InvestmentHolding, ReimbursementInfo, Transaction } from '../types';
 import { cleanMerchantName } from '../parsers/categorizer';
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -247,6 +247,8 @@ function survivorQualityScore(tx: TransactionLike): number {
   if (tx.bucketId && tx.bucketId !== 'other') score += 40;
   if (tx.accountId) score += 20;
   if (tx.extraBucketIds?.length) score += 15;
+  if (tx.reimbursement) score += 25;
+  if (tx.settlesReimbursementTxId) score += 15;
   if (!isPendingTransaction(tx)) score += 16;
   if (tx.importedHash) score += 10;
   if (tx.note && !isPendingTransaction(tx)) score += 8;
@@ -365,6 +367,8 @@ export type TransactionLike = Pick<
   status?: 'posted' | 'pending';
   upiRef?: string;
   vpa?: string;
+  reimbursement?: ReimbursementInfo;
+  settlesReimbursementTxId?: string;
   createdAt?: string;
 };
 
@@ -468,6 +472,12 @@ export function reconcileUpiTransaction(
   if (!next.note && incoming.note) {
     next.note = incoming.note;
   }
+  if (!next.reimbursement && incoming.reimbursement) {
+    next.reimbursement = { ...incoming.reimbursement };
+  }
+  if (!next.settlesReimbursementTxId && incoming.settlesReimbursementTxId) {
+    next.settlesReimbursementTxId = incoming.settlesReimbursementTxId;
+  }
   if (inIsBank && !exIsBank && incoming.source) {
     next.source = incoming.source;
     next.date = incoming.date;
@@ -548,6 +558,12 @@ function mergeSurvivorWithAbsorbed(survivor: Transaction, cand: Transaction): Tr
   if (!next.vpa && cand.vpa) {
     clone().vpa = cand.vpa;
   }
+  if (!next.reimbursement && cand.reimbursement) {
+    clone().reimbursement = { ...cand.reimbursement };
+  }
+  if (!next.settlesReimbursementTxId && cand.settlesReimbursementTxId) {
+    clone().settlesReimbursementTxId = cand.settlesReimbursementTxId;
+  }
 
   if ((!next.bucketId || next.bucketId === 'other') && cand.bucketId && cand.bucketId !== 'other') {
     const updated = clone();
@@ -583,6 +599,12 @@ export function promotePendingTransactionWithPosted(
   if (!next.account && posted.account) next.account = posted.account;
   if (!next.upiRef && posted.upiRef) next.upiRef = posted.upiRef;
   if (!next.vpa && posted.vpa) next.vpa = posted.vpa;
+  if (!next.reimbursement && posted.reimbursement) {
+    next.reimbursement = { ...posted.reimbursement };
+  }
+  if (!next.settlesReimbursementTxId && posted.settlesReimbursementTxId) {
+    next.settlesReimbursementTxId = posted.settlesReimbursementTxId;
+  }
   if ((!next.bucketId || next.bucketId === 'other') && posted.bucketId && posted.bucketId !== 'other') {
     next.bucketId = posted.bucketId;
     next.isSubscription = Boolean(posted.isSubscription || posted.bucketId === 'subscriptions');
@@ -1178,7 +1200,59 @@ function activityQualityScore(act: Partial<InvestmentActivity>): number {
     score += 4;
   }
   if (act.cashback) score += 2;
+  if (typeof act.fxRate === 'number' && act.fxRate > 0) score += 2;
+  if (typeof act.costInr === 'number' && act.costInr > 0) score += 2;
   return score;
+}
+
+const PROTECTED_BROKERAGES = new Set([
+  'robinhood',
+  'fidelity',
+  'charlesschwab',
+  'schwab',
+  'vanguard',
+  'etrade',
+  'interactivebrokers',
+  'ibkr',
+]);
+
+function normBrokerKey(raw?: string): string {
+  return (raw || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Checks whether two brokerage/portfolio names are eligible for cross-format tolerant lot matching.
+ * Protected US brokerages (Robinhood, Fidelity, Schwab, etc.) ONLY match their exact selves so
+ * custom sheets / manual entries can never collide with an imported US brokerage statement.
+ */
+function areBrokersLotCompatible(brokerA?: string, brokerB?: string): boolean {
+  const a = normBrokerKey(brokerA);
+  const b = normBrokerKey(brokerB);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (PROTECTED_BROKERAGES.has(a) || PROTECTED_BROKERAGES.has(b)) return false;
+  return true;
+}
+
+function isTolerantTradeLotMatch(
+  draft: Pick<InvestmentActivity, 'date' | 'kind' | 'ticker' | 'quantity' | 'amount' | 'currency' | 'broker'>,
+  existing: Pick<InvestmentActivity, 'date' | 'kind' | 'ticker' | 'quantity' | 'amount' | 'currency' | 'broker'>,
+): boolean {
+  if (draft.kind !== 'buy' && draft.kind !== 'sell') return false;
+  if (draft.kind !== existing.kind) return false;
+  if (draft.date !== existing.date) return false;
+  const dTick = (draft.ticker || '').trim().replace(/\s+/g, '').toUpperCase();
+  const eTick = (existing.ticker || '').trim().replace(/\s+/g, '').toUpperCase();
+  if (!dTick || dTick !== eTick) return false;
+  if (draft.currency !== existing.currency) return false;
+  if (!areBrokersLotCompatible(draft.broker, existing.broker)) return false;
+
+  const amtDiff = Math.abs(Math.abs(draft.amount) - Math.abs(existing.amount));
+  if (amtDiff > 0.05) return false;
+
+  const qtyTol = Math.max(0.002, existing.quantity * 0.005);
+  const qtyDiff = Math.abs(draft.quantity - existing.quantity);
+  return qtyDiff <= qtyTol;
 }
 
 export interface DeduplicateActivitiesResult {
@@ -1250,6 +1324,9 @@ export type IncomingInvestmentActivityDraft = Omit<InvestmentActivity, 'id' | 'c
 /**
  * Multiset-safe classifier for incoming brokerage activity drafts (single or multi-file batch drop)
  * against existing vault investment activities.
+ * - Pass 1: exact occurrence-aware canonical hash match (leaves Robinhood & CSV dedup identical).
+ * - Pass 2: cross-format rounding/OCR-tolerant match for dated buy/sell lots across custom sheets,
+ *   PDFs, screenshots, and manual entries (strictly isolated from protected US brokerages).
  */
 export function classifyIncomingInvestmentActivities(
   drafts: IncomingInvestmentActivityDraft[],
@@ -1261,20 +1338,30 @@ export function classifyIncomingInvestmentActivities(
 
   if (n === 0) return { isDuplicate, canonicalHashes };
 
+  interface ActivitySlot {
+    act: Pick<InvestmentActivity, 'date' | 'kind' | 'ticker' | 'quantity' | 'amount' | 'currency' | 'broker'>;
+    hash: string;
+    consumed: boolean;
+  }
+
   const existingHashes = new Set<string>();
+  const availableSlots: ActivitySlot[] = [];
   const unhashedOccByMinute = new Map<string, number>();
 
   for (const act of existing) {
+    let h: string;
     if (act.importedHash && act.importedHash.trim()) {
-      existingHashes.add(normalizeInvestmentActivityHash(act.importedHash));
+      h = normalizeInvestmentActivityHash(act.importedHash);
     } else {
       const base = buildCanonicalActivityBaseHash(act);
       const minBucket = (act.createdAt || '').slice(0, 16);
       const minKey = `${minBucket}::${base}`;
       const occ = (unhashedOccByMinute.get(minKey) ?? 0) + 1;
       unhashedOccByMinute.set(minKey, occ);
-      existingHashes.add(occ > 1 ? `${base}#${occ}` : base);
+      h = occ > 1 ? `${base}#${occ}` : base;
     }
+    existingHashes.add(h);
+    availableSlots.push({ act, hash: h, consumed: false });
   }
 
   const fileOrder = new Map<number, number[]>();
@@ -1287,6 +1374,7 @@ export function classifyIncomingInvestmentActivities(
 
   for (const fKey of Array.from(fileOrder.keys()).sort((a, b) => a - b)) {
     const fileOccCounts = new Map<string, number>();
+    const newlyAcceptedInFile: ActivitySlot[] = [];
     for (const dIdx of fileOrder.get(fKey)!) {
       const d = drafts[dIdx];
       let hash: string;
@@ -1299,12 +1387,40 @@ export function classifyIncomingInvestmentActivities(
         hash = occ > 1 ? `${base}#${occ}` : base;
       }
       canonicalHashes[dIdx] = hash;
+
+      // Pass 1: exact canonical hash match
       if (existingHashes.has(hash)) {
         isDuplicate[dIdx] = true;
+        const slot = availableSlots.find((s) => !s.consumed && s.hash === hash);
+        if (slot) slot.consumed = true;
+        continue;
+      }
+
+      // Pass 2: cross-format rounding/OCR-tolerant match against prior vault / prior file slots
+      let bestSlot: ActivitySlot | null = null;
+      let bestQtyDiff = Infinity;
+      for (const slot of availableSlots) {
+        if (slot.consumed) continue;
+        if (!isTolerantTradeLotMatch(d, slot.act)) continue;
+        const diff = Math.abs(d.quantity - slot.act.quantity);
+        if (diff < bestQtyDiff) {
+          bestQtyDiff = diff;
+          bestSlot = slot;
+        }
+      }
+
+      if (bestSlot) {
+        bestSlot.consumed = true;
+        isDuplicate[dIdx] = true;
+        canonicalHashes[dIdx] = bestSlot.hash;
       } else {
         existingHashes.add(hash);
+        newlyAcceptedInFile.push({ act: d, hash, consumed: false });
       }
     }
+    // Commit newly accepted rows from this file only AFTER the file completes, so
+    // legitimate identical same-day repeat buys within one file never collapse each other.
+    availableSlots.push(...newlyAcceptedInFile);
   }
 
   return { isDuplicate, canonicalHashes };

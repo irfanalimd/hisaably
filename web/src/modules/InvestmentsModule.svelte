@@ -31,12 +31,14 @@
     SERIES_PALETTE,
   } from '../components/investments/palette';
   import type { AssetClass, Currency } from '../lib/types';
+  import { inferPortfolioAssetClass } from '../lib/parsers/portfolioSheetParser';
   import {
     convertCurrency,
     formatMoney,
     isInvestmentBucket,
     resolveDateRange,
     summarizePortfolio,
+    toISODate,
   } from '../lib/vault/analytics';
   import {
     analyzePortfolio,
@@ -419,7 +421,233 @@
     other: 'Other',
   };
 
+  const filteredInrOutlay = $derived.by(() => {
+    let sum = 0;
+    let found = false;
+    for (const a of activities) {
+      if (brokerFilter !== 'all' && a.broker.toLowerCase() !== brokerFilter.toLowerCase()) continue;
+      if (a.kind !== 'buy') continue;
+      if (typeof a.costInr === 'number' && a.costInr > 0) {
+        sum += a.costInr;
+        found = true;
+      }
+    }
+    return found ? Math.round(sum * 100) / 100 : 0;
+  });
+
+  const existingTickerMeta = $derived.by(() => {
+    const map = new Map<string, string>();
+    for (const h of vaultStore.vault.holdings) {
+      const sym = h.symbol.trim().toUpperCase();
+      if (sym && h.name && h.name.toUpperCase() !== sym) map.set(sym, h.name);
+    }
+    for (const a of activities) {
+      const sym = a.ticker.trim().toUpperCase();
+      if (sym && a.name && a.name.toUpperCase() !== sym && !map.has(sym)) map.set(sym, a.name);
+    }
+    return map;
+  });
+
+  const defaultCustomPortfolio = $derived.by(() => {
+    const custom = activityBrokers.filter((b) => b.toLowerCase() !== 'robinhood');
+    return custom.length === 1 ? custom[0] : 'Personal Portfolio';
+  });
+
   let showForm = $state(false);
+  let addFormMode = $state<'trade' | 'holding'>('trade');
+
+  // Log Trade (dated buy/sell lot) form state
+  let tradeKind = $state<'buy' | 'sell'>('buy');
+  let tradeDate = $state(toISODate(new Date()));
+  let tradeSymbol = $state('');
+  let tradeName = $state('');
+  let tradeCurrency = $state<Currency>('USD');
+  let tradePortfolio = $state('Personal Portfolio');
+  let tradePaid = $state('');
+  let tradePrice = $state('');
+  let tradeShares = $state('');
+  let tradeFxExpanded = $state(false);
+  let tradeFxRate = $state('');
+  let tradeCostInr = $state('');
+  let tradeFormError = $state('');
+  let wasFormOpen = false;
+
+  $effect(() => {
+    if (brokerFilter !== 'all' && !activityBrokers.includes(brokerFilter)) {
+      brokerFilter = 'all';
+    }
+  });
+
+  $effect(() => {
+    if (showForm && !wasFormOpen) {
+      tradePortfolio =
+        brokerFilter !== 'all' && brokerFilter.toLowerCase() !== 'robinhood'
+          ? brokerFilter
+          : defaultCustomPortfolio;
+      tradeFormError = '';
+    }
+    wasFormOpen = showForm;
+  });
+
+  function onTradeSymbolInput() {
+    tradeFormError = '';
+    const sym = tradeSymbol.trim().toUpperCase();
+    if (!tradeName.trim() && existingTickerMeta.has(sym)) {
+      tradeName = existingTickerMeta.get(sym) ?? '';
+    }
+  }
+
+  function onTradePaidInput(val: string) {
+    tradeFormError = '';
+    tradePaid = val;
+    const paid = Number(val);
+    const price = Number(tradePrice);
+    const shares = Number(tradeShares);
+    const fx = Number(tradeFxRate);
+    if (Number.isFinite(paid) && paid > 0) {
+      if (Number.isFinite(price) && price > 0) {
+        tradeShares = (Math.round((paid / price) * 1_000_000) / 1_000_000).toString();
+      } else if (Number.isFinite(shares) && shares > 0) {
+        tradePrice = (Math.round((paid / shares) * 10000) / 10000).toString();
+      }
+      if (Number.isFinite(fx) && fx > 0) {
+        tradeCostInr = (Math.round(paid * fx * 100) / 100).toFixed(2);
+      }
+    }
+  }
+
+  function onTradePriceInput(val: string) {
+    tradeFormError = '';
+    tradePrice = val;
+    const paid = Number(tradePaid);
+    const price = Number(val);
+    const shares = Number(tradeShares);
+    if (Number.isFinite(price) && price > 0) {
+      if (Number.isFinite(paid) && paid > 0) {
+        tradeShares = (Math.round((paid / price) * 1_000_000) / 1_000_000).toString();
+      } else if (Number.isFinite(shares) && shares > 0) {
+        tradePaid = (Math.round(price * shares * 100) / 100).toFixed(2);
+        const fx = Number(tradeFxRate);
+        if (Number.isFinite(fx) && fx > 0) {
+          tradeCostInr = (Math.round(price * shares * fx * 100) / 100).toFixed(2);
+        }
+      }
+    }
+  }
+
+  function onTradeSharesInput(val: string) {
+    tradeFormError = '';
+    tradeShares = val;
+    const paid = Number(tradePaid);
+    const price = Number(tradePrice);
+    const shares = Number(val);
+    if (Number.isFinite(shares) && shares > 0) {
+      if (Number.isFinite(paid) && paid > 0) {
+        tradePrice = (Math.round((paid / shares) * 10000) / 10000).toString();
+      } else if (Number.isFinite(price) && price > 0) {
+        tradePaid = (Math.round(price * shares * 100) / 100).toFixed(2);
+        const fx = Number(tradeFxRate);
+        if (Number.isFinite(fx) && fx > 0) {
+          tradeCostInr = (Math.round(price * shares * fx * 100) / 100).toFixed(2);
+        }
+      }
+    }
+  }
+
+  function onTradeFxInput(val: string) {
+    tradeFxRate = val;
+    const fx = Number(val);
+    const paid = Number(tradePaid);
+    if (Number.isFinite(fx) && fx > 0 && Number.isFinite(paid) && paid > 0) {
+      tradeCostInr = (Math.round(paid * fx * 100) / 100).toFixed(2);
+    }
+  }
+
+  function onTradeCostInrInput(val: string) {
+    tradeCostInr = val;
+    const inr = Number(val);
+    const paid = Number(tradePaid);
+    if (Number.isFinite(inr) && inr > 0 && Number.isFinite(paid) && paid > 0) {
+      tradeFxRate = (Math.round((inr / paid) * 10000) / 10000).toString();
+    }
+  }
+
+  function addTradeLot(e: SubmitEvent) {
+    e.preventDefault();
+    tradeFormError = '';
+    const sym = tradeSymbol.trim().replace(/\s+/g, '').toUpperCase();
+    if (!sym || !/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) return;
+
+    let paid = Number(tradePaid);
+    let price = Number(tradePrice);
+    let shares = Number(tradeShares);
+    if ((!Number.isFinite(shares) || shares <= 0) && paid > 0 && price > 0) {
+      shares = paid / price;
+    } else if ((!Number.isFinite(paid) || paid <= 0) && shares > 0 && price > 0) {
+      paid = shares * price;
+    } else if ((!Number.isFinite(price) || price <= 0) && paid > 0 && shares > 0) {
+      price = paid / shares;
+    }
+    if (!Number.isFinite(paid) || paid <= 0 || !Number.isFinite(shares) || shares <= 0) {
+      tradeFormError = 'Enter at least 2 of Total Paid, Price, and Shares.';
+      return;
+    }
+    if (!Number.isFinite(price) || price <= 0) price = paid / shares;
+
+    const cleanName = tradeName.trim() || existingTickerMeta.get(sym) || sym;
+    const portfolioLabel = tradePortfolio.trim() || 'Personal Portfolio';
+    const roundedPaid = Math.round(paid * 100) / 100;
+    const roundedShares = Math.round(shares * 1_000_000) / 1_000_000;
+    const roundedPrice = Math.round(price * 10000) / 10000;
+    const rawFx = tradeCurrency === 'USD' ? Number(tradeFxRate) : NaN;
+    const rawInr = tradeCurrency === 'USD' ? Number(tradeCostInr) : NaN;
+    const fxRate = Number.isFinite(rawFx) && rawFx > 0 ? Math.round(rawFx * 10000) / 10000 : undefined;
+    const costInr =
+      Number.isFinite(rawInr) && rawInr > 0
+        ? Math.round(rawInr * 100) / 100
+        : fxRate
+          ? Math.round(roundedPaid * fxRate * 100) / 100
+          : undefined;
+
+    const res = vaultStore.addInvestmentActivities([
+      {
+        date: tradeDate,
+        kind: tradeKind,
+        ticker: sym,
+        name: cleanName,
+        transCode: tradeKind.toUpperCase(),
+        quantity: roundedShares,
+        price: roundedPrice,
+        amount: tradeKind === 'buy' ? -roundedPaid : roundedPaid,
+        currency: tradeCurrency,
+        broker: portfolioLabel,
+        assetClass: inferPortfolioAssetClass(sym, cleanName),
+        fxRate,
+        costInr,
+      },
+    ]);
+
+    if (res.added > 0) {
+      vaultStore.showToast(
+        `Logged ${tradeKind === 'buy' ? 'Buy' : 'Sell'} ${roundedShares.toLocaleString('en-US', { maximumFractionDigits: 4 })} ${sym} · ${formatMoney(roundedPaid, tradeCurrency)}`,
+      );
+    } else {
+      vaultStore.showToast(`Already logged — skipped duplicate ${sym}`);
+    }
+
+    tradeSymbol = '';
+    tradeName = '';
+    tradePaid = '';
+    tradePrice = '';
+    tradeShares = '';
+    tradeFxRate = '';
+    tradeCostInr = '';
+    tradeFxExpanded = false;
+    tradeFormError = '';
+    showForm = false;
+  }
+
+  // Holding snapshot form state (preserved intact)
   let symbol = $state('');
   let name = $state('');
   let assetClass = $state<AssetClass>('equity');
@@ -608,29 +836,208 @@
     </div>
   {/if}
 
-  <!-- Manual Add Holding Form -->
+  <!-- Manual Add Form (Log Trade | Holding Snapshot) -->
   {#if showForm}
-    <form onsubmit={addHolding} class="surface rounded-2xl p-4 grid grid-cols-2 sm:grid-cols-6 gap-3">
-      <input type="text" class="input-clean text-xs uppercase" placeholder="Symbol (VOO, TCS)" bind:value={symbol} required />
-      <input type="text" class="input-clean text-xs sm:col-span-2" placeholder="Name" bind:value={name} />
-      <select class="input-clean text-xs" bind:value={assetClass}>
-        <option value="equity">Equity</option>
-        <option value="mutual_fund">Mutual Fund</option>
-        <option value="etf">ETF</option>
-        <option value="bond">Bond</option>
-        <option value="crypto">Crypto</option>
-        <option value="cash">Cash</option>
-      </select>
-      <select class="input-clean text-xs" bind:value={holdCurrency}>
-        <option value="USD">$ USD</option>
-        <option value="INR">₹ INR</option>
-      </select>
-      <input type="text" class="input-clean text-xs" placeholder="Broker" bind:value={broker} />
-      <input type="number" inputmode="decimal" step="0.0001" class="input-clean text-xs tabular" placeholder="Qty / Units" bind:value={quantity} required />
-      <input type="number" inputmode="decimal" step="0.01" class="input-clean text-xs tabular" placeholder="Avg Cost" bind:value={avgCost} />
-      <input type="number" inputmode="decimal" step="0.01" class="input-clean text-xs tabular" placeholder="Current Price" bind:value={currentPrice} required />
-      <button type="submit" class="btn-primary text-xs py-2 col-span-2 sm:col-span-3">Save Holding</button>
-    </form>
+    <div class="surface rounded-2xl p-4 space-y-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="inline-flex rounded-full surface-subtle p-0.5 text-xs font-semibold">
+          <button
+            type="button"
+            class="px-3 py-1 rounded-full transition-colors {addFormMode === 'trade'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            onclick={() => (addFormMode = 'trade')}
+          >
+            Log Trade
+          </button>
+          <button
+            type="button"
+            class="px-3 py-1 rounded-full transition-colors {addFormMode === 'holding'
+              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
+              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            onclick={() => (addFormMode = 'holding')}
+          >
+            Holding Snapshot
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="btn-ghost p-1 text-[var(--text-muted)] hover:text-[var(--text)]"
+          onclick={() => (showForm = false)}
+          aria-label="Close add form"
+        >
+          <X class="w-4 h-4" />
+        </button>
+      </div>
+
+      {#if addFormMode === 'trade'}
+        <form onsubmit={addTradeLot} class="space-y-3">
+          <datalist id="hisaably-trade-tickers">
+            {#each Array.from(existingTickerMeta.keys()) as sym (sym)}
+              <option value={sym}>{existingTickerMeta.get(sym)}</option>
+            {/each}
+          </datalist>
+
+          <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
+            <div class="inline-flex rounded-full surface-subtle p-0.5 text-xs font-semibold h-[36px]">
+              <button
+                type="button"
+                class="flex-1 rounded-full transition-colors {tradeKind === 'buy'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--info)] shadow-xs'
+                  : 'text-[var(--text-muted)]'}"
+                onclick={() => (tradeKind = 'buy')}
+              >
+                Buy
+              </button>
+              <button
+                type="button"
+                class="flex-1 rounded-full transition-colors {tradeKind === 'sell'
+                  ? 'bg-[var(--bg-elevated)] text-[var(--warning)] shadow-xs'
+                  : 'text-[var(--text-muted)]'}"
+                onclick={() => (tradeKind = 'sell')}
+              >
+                Sell
+              </button>
+            </div>
+            <input type="date" class="input-clean text-xs tabular" aria-label="Trade date" bind:value={tradeDate} required />
+            <input
+              type="text"
+              list="hisaably-trade-tickers"
+              class="input-clean text-xs uppercase"
+              placeholder="Symbol (AAPL, VGT)"
+              aria-label="Ticker symbol"
+              bind:value={tradeSymbol}
+              oninput={onTradeSymbolInput}
+              required
+            />
+            <input
+              type="text"
+              class="input-clean text-xs sm:col-span-2"
+              placeholder="Company / ETF name (optional)"
+              aria-label="Security name"
+              bind:value={tradeName}
+            />
+            <select class="input-clean text-xs" aria-label="Trade currency" bind:value={tradeCurrency}>
+              <option value="USD">$ USD</option>
+              <option value="INR">₹ INR</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 items-center">
+            <input
+              type="number"
+              inputmode="decimal"
+              step="0.01"
+              min="0.01"
+              class="input-clean text-xs text-right tabular font-semibold"
+              placeholder={tradeKind === 'buy' ? 'Total Paid' : 'Total Received'}
+              aria-label="Total paid"
+              value={tradePaid}
+              oninput={(e) => onTradePaidInput(e.currentTarget.value)}
+            />
+            <input
+              type="number"
+              inputmode="decimal"
+              step="0.0001"
+              min="0.0001"
+              class="input-clean text-xs text-right tabular"
+              placeholder={tradeKind === 'buy' ? 'Buy Price' : 'Sell Price'}
+              aria-label="Unit price"
+              value={tradePrice}
+              oninput={(e) => onTradePriceInput(e.currentTarget.value)}
+            />
+            <input
+              type="number"
+              inputmode="decimal"
+              step="0.000001"
+              min="0.000001"
+              class="input-clean text-xs text-right tabular"
+              placeholder="Shares"
+              aria-label="Shares"
+              value={tradeShares}
+              oninput={(e) => onTradeSharesInput(e.currentTarget.value)}
+            />
+            <input
+              type="text"
+              class="input-clean text-xs sm:col-span-2"
+              placeholder="Portfolio (Personal Portfolio)"
+              aria-label="Portfolio name"
+              bind:value={tradePortfolio}
+            />
+            <button type="submit" class="btn-primary text-xs py-2 col-span-2 sm:col-span-1">
+              Save {tradeKind === 'buy' ? 'Buy' : 'Sell'}
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+            <span>Enter any 2 of Total Paid, Price, and Shares — the 3rd fills in automatically.</span>
+            {#if tradeCurrency === 'USD'}
+              <button
+                type="button"
+                class="font-medium hover:text-[var(--text)] transition-colors"
+                onclick={() => (tradeFxExpanded = !tradeFxExpanded)}
+              >
+                {tradeFxExpanded ? 'Hide INR FX cost' : '+ INR FX Cost'}
+              </button>
+            {/if}
+          </div>
+
+          {#if tradeFormError}
+            <p class="text-xs text-[var(--danger)]">{tradeFormError}</p>
+          {/if}
+
+          {#if tradeCurrency === 'USD' && tradeFxExpanded}
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+              <input
+                type="number"
+                inputmode="decimal"
+                step="0.0001"
+                min="1"
+                class="input-clean text-xs text-right tabular"
+                placeholder="USD-INR rate (opt)"
+                aria-label="USD-INR rate"
+                value={tradeFxRate}
+                oninput={(e) => onTradeFxInput(e.currentTarget.value)}
+              />
+              <input
+                type="number"
+                inputmode="decimal"
+                step="0.01"
+                min="1"
+                class="input-clean text-xs text-right tabular"
+                placeholder="Paid in INR (opt)"
+                aria-label="Paid in INR"
+                value={tradeCostInr}
+                oninput={(e) => onTradeCostInrInput(e.currentTarget.value)}
+              />
+            </div>
+          {/if}
+        </form>
+      {:else}
+        <form onsubmit={addHolding} class="grid grid-cols-2 sm:grid-cols-6 gap-3">
+          <input type="text" class="input-clean text-xs uppercase" placeholder="Symbol (VOO, TCS)" bind:value={symbol} required />
+          <input type="text" class="input-clean text-xs sm:col-span-2" placeholder="Name" bind:value={name} />
+          <select class="input-clean text-xs" bind:value={assetClass}>
+            <option value="equity">Equity</option>
+            <option value="mutual_fund">Mutual Fund</option>
+            <option value="etf">ETF</option>
+            <option value="bond">Bond</option>
+            <option value="crypto">Crypto</option>
+            <option value="cash">Cash</option>
+          </select>
+          <select class="input-clean text-xs" bind:value={holdCurrency}>
+            <option value="USD">$ USD</option>
+            <option value="INR">₹ INR</option>
+          </select>
+          <input type="text" class="input-clean text-xs" placeholder="Broker" bind:value={broker} />
+          <input type="number" inputmode="decimal" step="0.0001" class="input-clean text-xs tabular" placeholder="Qty / Units" bind:value={quantity} required />
+          <input type="number" inputmode="decimal" step="0.01" class="input-clean text-xs tabular" placeholder="Avg Cost" bind:value={avgCost} />
+          <input type="number" inputmode="decimal" step="0.01" class="input-clean text-xs tabular" placeholder="Current Price" bind:value={currentPrice} required />
+          <button type="submit" class="btn-primary text-xs py-2 col-span-2 sm:col-span-3">Save Holding</button>
+        </form>
+      {/if}
+    </div>
   {/if}
 
   <!-- ====================================================================== -->
@@ -691,7 +1098,14 @@
           <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Net deposits</div>
           <div class="text-[18px] sm:text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate">{formatMoney(analysis.summary.netInvested, currency, { decimals: 0 })}</div>
           <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular truncate">
-            {formatMoney(analysis.summary.cash, currency)} cash
+            {#if filteredInrOutlay > 0}
+              Actual INR paid: {formatMoney(filteredInrOutlay, 'INR', { decimals: 0 })}
+              {#if analysis.summary.cash > 0.01}
+                · {formatMoney(analysis.summary.cash, currency)} cash
+              {/if}
+            {:else}
+              {formatMoney(analysis.summary.cash, currency)} cash
+            {/if}
           </div>
         </div>
 
@@ -1213,6 +1627,7 @@
               class="px-2.5 py-1 rounded-full bg-[var(--danger)] text-white text-[11px] font-semibold"
               onclick={() => {
                 vaultStore.clearInvestmentActivities(brokerFilter);
+                brokerFilter = 'all';
                 confirmClearBroker = false;
                 activeTab = 'dashboard';
               }}
@@ -1265,6 +1680,11 @@
                     {#if act.price}
                       @ {formatMoney(act.price, act.currency)}
                     {/if}
+                  </span>
+                {/if}
+                {#if act.costInr}
+                  <span>
+                    · {formatMoney(act.costInr, 'INR', { decimals: 0 })}{act.fxRate ? ` @ ${act.fxRate.toFixed(2)}` : ''}
                   </span>
                 {/if}
               </div>
@@ -1389,7 +1809,7 @@
     <div class="surface-subtle rounded-2xl p-10 text-center">
       <p class="text-sm font-medium">No holdings yet</p>
       <p class="text-xs text-[var(--text-muted)] mt-1 max-w-md mx-auto">
-        Import a brokerage CSV (Robinhood) or investment PDF (MF CAS, Zerodha, Fidelity, Schwab, Vanguard).
+        Import a brokerage CSV (Robinhood), a portfolio screenshot/PDF/CSV, an investment statement (MF CAS, Zerodha, Fidelity, Schwab, Vanguard), or log buys manually with + Add.
       </p>
       <button
         type="button"
