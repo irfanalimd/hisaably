@@ -65,6 +65,123 @@ export async function extractPdfLocal(
 }
 
 /**
+ * Upscales compact/wide table screenshots (~2x-3x) on an offscreen canvas with white background
+ * and gentle 1%-clipped grayscale contrast normalization so small table fonts & decimal points
+ * read crisply in local Tesseract.js. Tall phone payment screenshots pass through untouched.
+ */
+async function preprocessImageForOcr(file: File): Promise<File | Blob> {
+  if (typeof document === 'undefined') return file;
+  let source: CanvasImageSource | null = null;
+  let width = 0;
+  let height = 0;
+  let cleanup: (() => void) | null = null;
+
+  try {
+    if (typeof createImageBitmap === 'function') {
+      const bitmap = await createImageBitmap(file);
+      source = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+      cleanup = () => bitmap.close?.();
+    } else {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('image load failed'));
+          el.src = url;
+        });
+        source = img;
+        width = img.naturalWidth || img.width;
+        height = img.naturalHeight || img.height;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    if (!source || width < 40 || height < 40) return file;
+
+    const maxDim = Math.max(width, height);
+    const minDim = Math.min(width, height);
+    // Keep tall phone payment screenshots (GPay/PhonePe/Apple Pay) untouched & fast
+    if (height > width * 1.35 && maxDim >= 1800) return file;
+
+    if (maxDim >= 2800 && minDim >= 1200) return file;
+
+    let scale = Math.min(3, Math.max(2, Math.floor(3800 / maxDim)));
+    scale = Math.min(scale, 4096 / maxDim);
+    if (scale < 1.3) return file;
+
+    const targetW = Math.round(width * scale);
+    const targetH = Math.round(height * scale);
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return file;
+
+    // White background prevents transparent dark PNG artifacts
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+
+    // Grayscale luminance + gentle 1%-clipped autocontrast stretch
+    const imgData = ctx.getImageData(0, 0, targetW, targetH);
+    const data = imgData.data;
+    const pixelCount = targetW * targetH;
+    const hist = new Uint32Array(256);
+
+    for (let i = 0; i < data.length; i += 4) {
+      const lum = Math.min(255, Math.max(0, Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2])));
+      data[i] = lum;
+      hist[lum]++;
+    }
+
+    const clip = Math.floor(pixelCount * 0.01);
+    let minL = 0;
+    let acc = 0;
+    while (minL < 255) {
+      acc += hist[minL];
+      if (acc > clip) break;
+      minL++;
+    }
+    let maxL = 255;
+    acc = 0;
+    while (maxL > 0) {
+      acc += hist[maxL];
+      if (acc > clip) break;
+      maxL--;
+    }
+
+    const stretch = maxL - minL >= 16;
+    const span = stretch ? maxL - minL : 1;
+    for (let i = 0; i < data.length; i += 4) {
+      const l = data[i];
+      const out = stretch
+        ? Math.min(255, Math.max(0, Math.round(((l - minL) / span) * 255)))
+        : l;
+      data[i] = out;
+      data[i + 1] = out;
+      data[i + 2] = out;
+      data[i + 3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/png'),
+    );
+    return blob ?? file;
+  } catch {
+    return file;
+  } finally {
+    cleanup?.();
+  }
+}
+
+/**
  * Extracts text from a payment screenshot locally in the browser via Tesseract.js WASM.
  * Raw image never leaves the user's device.
  */
@@ -73,8 +190,9 @@ export async function extractImageLocal(
   onProgress?: (p: ExtractProgress) => void,
 ): Promise<{ text: string; engine: string }> {
   onProgress?.({ stage: 'Starting local OCR engine...', percent: 10 });
+  const ocrInput = await preprocessImageForOcr(file);
   const Tesseract = await import('tesseract.js');
-  const res = await Tesseract.recognize(file, 'eng', {
+  const res = await Tesseract.recognize(ocrInput, 'eng', {
     logger: (m) => {
       if (m.status === 'recognizing text' && typeof m.progress === 'number') {
         onProgress?.({

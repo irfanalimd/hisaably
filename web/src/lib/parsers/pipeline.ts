@@ -5,6 +5,7 @@ import { extractFileText, type ExtractProgress } from './extractors';
 import { isLikelyInvestmentStatement, parseInvestmentStatementText } from './investmentParser';
 import { parsePaymentScreenshotText } from './paymentOcrParsers';
 import {
+  hasPortfolioTableHeader,
   isLikelyPortfolioLotTable,
   parsePortfolioLotText,
 } from './portfolioSheetParser';
@@ -42,9 +43,11 @@ export function parseExtractedText(
       }
     }
 
-    if (isLikelyPortfolioLotTable(rawText)) {
+    const looksPortfolio = isLikelyPortfolioLotTable(rawText);
+    const hasPortfolioHdr = hasPortfolioTableHeader(rawText);
+    if (looksPortfolio || hasPortfolioHdr) {
       const sheetRes = parsePortfolioLotText(filename, rawText);
-      if (sheetRes.activities.length > 0) {
+      if (sheetRes.activities.length > 0 || hasPortfolioHdr) {
         return {
           filename,
           kind: sheetRes.kind,

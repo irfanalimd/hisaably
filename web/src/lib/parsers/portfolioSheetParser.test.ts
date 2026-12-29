@@ -238,4 +238,82 @@ describe('Personal Portfolio Lot Sheet Parser', () => {
     ].join('\n');
     expect(parseExtractedText('rh_brok.csv', rhBrokerageCsv, false, 'local:csv').kind).toBe('robinhood_brokerage_csv');
   });
+
+  it('recovers OCR-dropped decimal in Avg Price without swapping shares or stealing Current Price', () => {
+    const ocrText = [
+      'Detailed Portfolio',
+      'SNo. Date Symbol Name Price (Avg) Price Paid Shares Current Price % Change Portfolio Price Gain USD-INR Rate Price Paid (INR)',
+      '1 12 May 2026 SPUS SP Funds S&P 500 Sharia ETF $ 4450 § 100.00 2.2472 $ 43.80 -1.57% $ 98.43 -$1.57 $ 86.20 X 8,620.00',
+    ].join('\n');
+
+    const res = parseExtractedText('dropped_px.png', ocrText, true, 'local:tesseract.js');
+    expect(res.kind).toBe('portfolio_lot_sheet');
+    expect(res.investmentActivities).toHaveLength(1);
+    const row = res.investmentActivities![0];
+    expect(row).toMatchObject({
+      date: '2026-05-12',
+      ticker: 'SPUS',
+      price: 44.5,
+      amount: -100,
+      quantity: 2.2472,
+      fxRate: 86.2,
+      costInr: 8620,
+      assetClass: 'etf',
+    });
+    expect(row.needsReviewNote).toBeUndefined();
+  });
+
+  it('recovers OCR-dropped decimal in USD-INR FX rate', () => {
+    const ocrText = [
+      'Detailed Portfolio',
+      'SNo. Date Symbol Name Price (Avg) Price Paid Shares Current Price % Change Portfolio Price Gain USD-INR Rate Price Paid (INR)',
+      '1 18 Mar 2026 ACME Acme Corp $ 100.00 $ 200.00 2.0000 $ 105.00 5.00% $ 210.00 $10.00 $§ 8625 X 17,250.00',
+    ].join('\n');
+
+    const res = parseExtractedText('dropped_fx.png', ocrText, true, 'local:tesseract.js');
+    expect(res.kind).toBe('portfolio_lot_sheet');
+    expect(res.investmentActivities).toHaveLength(1);
+    expect(res.investmentActivities![0]).toMatchObject({
+      ticker: 'ACME',
+      price: 100,
+      amount: -200,
+      quantity: 2,
+      fxRate: 86.25,
+      costInr: 17250,
+    });
+  });
+
+  it('computes costInr from trailing FX rate when OCR misreads the trailing INR column', () => {
+    const ocrText = [
+      'Detailed Portfolio',
+      'SNo. Date Symbol Name Price (Avg) Price Paid Shares Current Price % Change Portfolio Price Gain USD-INR Rate Price Paid (INR)',
+      '1 9 Jun 2026 MSFT Microsoft Corp $ 250.00 $ 250.00 1.0000 $ 260.00 4.00% $ 260.00 $10.00 $ 86.40 X 28,600.00',
+    ].join('\n');
+
+    const res = parseExtractedText('inr_typo.png', ocrText, true, 'local:tesseract.js');
+    expect(res.kind).toBe('portfolio_lot_sheet');
+    expect(res.investmentActivities).toHaveLength(1);
+    expect(res.investmentActivities![0]).toMatchObject({
+      ticker: 'MSFT',
+      price: 250,
+      amount: -250,
+      quantity: 1,
+      fxRate: 86.4,
+      costInr: 21600,
+    });
+  });
+
+  it('never falls through a blurry Detailed Portfolio header to Apple Pay / payment screenshot parsing', () => {
+    const garbledOcr = [
+      'Detailed Portfolio',
+      'SNo Date Symbol Name Price Paid',
+      'Total Paid $213.00',
+    ].join('\n');
+
+    const res = parseExtractedText('blurry_pf.png', garbledOcr, true, 'local:tesseract.js');
+    expect(res.kind).toBe('portfolio_lot_sheet');
+    expect(res.transactions).toHaveLength(0);
+    expect(res.investmentActivities).toEqual([]);
+    expect(res.warnings.length).toBeGreaterThan(0);
+  });
 });

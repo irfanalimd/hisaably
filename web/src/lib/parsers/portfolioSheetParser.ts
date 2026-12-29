@@ -190,8 +190,8 @@ function parseSheetNumber(raw: string | undefined): number | null {
     .replace(/[\u2212\u2013\u2014]/g, '-')
     .replace(/^(?:rs\.?|inr|usd)\s*/i, '');
   if (!s) return null;
-  const neg = (s.startsWith('(') && s.endsWith(')')) || s.startsWith('-') || /^[$₹]\s*-/.test(s);
-  const cleaned = s.replace(/[₹$,%\s()\-+]/g, '');
+  const neg = (s.startsWith('(') && s.endsWith(')')) || s.startsWith('-') || /^(?:S?\$|[$₹§¥])\s*-/.test(s);
+  const cleaned = s.replace(/[₹$§¥,%\s()\-+]/g, '');
   if (!cleaned || cleaned === '.') return null;
   // Support Indian grouping (e.g. 1,25,000.50) and US grouping (12,345.67) seamlessly
   const noCommas = cleaned.replace(/,/g, '');
@@ -525,7 +525,7 @@ const ROW_DATE_RE =
   /\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[\s\-/]+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[\s\-/,']+\d{2,4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[\s\-/]+\d{1,2}[\s\-/,']+\d{2,4}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})\b/i;
 
 const NUM_TOKEN_RE =
-  /(?:[-−–]\s*)?(?:(?:[$₹]|rs\.?)\s*)?(?:[-−–]\s*)?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?%?/gi;
+  /(?:[-−–]\s*)?(?:(?:S?\$|[$₹§¥]|rs\.?)(?:\s*[$₹§¥])?\s*)?(?:[-−–]\s*)?(?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d+)?%?/gi;
 
 function extractNumericTokens(segment: string): { textBeforeNums: string; tokens: NumericToken[] } {
   const normalized = segment
@@ -545,20 +545,20 @@ function extractNumericTokens(segment: string): { textBeforeNums: string; tokens
     // Skip trailing stray number attached directly to letters (e.g. "Q3" / "V2")
     const prevCh = match.index > 0 ? normalized[match.index - 1] : ' ';
     const nextCh = normalized[match.index + raw.length] ?? ' ';
-    if (/[A-Za-z]/.test(prevCh) && !/[$₹]/.test(raw)) continue;
+    if (/[A-Za-z]/.test(prevCh) && !/[$₹§¥]/.test(raw)) continue;
     if (/[A-Za-z]/.test(nextCh) && !raw.endsWith('%')) continue;
 
     // Skip "500" inside "S&P 500" when followed by words like "Sharia" / "ETF" / "Index"
     if (
-      !/[$₹.%]/.test(raw) &&
+      !/[$₹§¥.%]/.test(raw) &&
       /\b[Ss]&[Pp]\s*$/.test(normalized.slice(Math.max(0, match.index - 6), match.index))
     ) {
       continue;
     }
 
     const isPercent = raw.endsWith('%');
-    const hasUsd = raw.includes('$');
-    const hasInr = raw.includes('₹') || /\brs\.?/i.test(raw);
+    const hasUsd = raw.includes('$') || raw.includes('§');
+    const hasInr = raw.includes('₹') || raw.includes('¥') || /\brs\.?/i.test(raw);
     const parsed = parseSheetNumber(raw);
     if (parsed === null) continue;
 
@@ -577,7 +577,7 @@ function extractNumericTokens(segment: string): { textBeforeNums: string; tokens
   let textBeforeNums = tokens.length > 0 ? normalized.slice(0, tokens[0].index) : normalized;
   // Clean stray OCR currency glyphs at the end of company names (e.g., "Acme Corp. $" or "Acme Corp. S")
   textBeforeNums = textBeforeNums
-    .replace(/\s+[$₹S]\s*$/, '')
+    .replace(/\s+[$₹§¥S]\s*$/, '')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -601,8 +601,8 @@ function detectHeaderLayoutHints(text: string): HeaderLayoutHints {
     hasAvgFirst: idxAvg >= 0 && (idxPaid < 0 || idxAvg < idxPaid) && (idxShares < 0 || idxAvg < idxShares),
     hasSharesFirst: idxShares >= 0 && (idxPaid < 0 || idxShares < idxPaid) && (idxAvg < 0 || idxShares < idxAvg),
     hasInrColumns: /\b(usd[\s\/\-_]*inr|price\s*paid\s*\(inr\)|paid\s*\(inr\))\b/.test(head),
-    hasUsdSymbol: head.includes('$') || /\busd\b/.test(head),
-    hasInrSymbol: head.includes('₹') || /\binr\b|\brs\.?\b/.test(head),
+    hasUsdSymbol: head.includes('$') || head.includes('§') || /\busd\b/.test(head),
+    hasInrSymbol: head.includes('₹') || head.includes('¥') || /\binr\b|\brs\.?\b/.test(head),
   };
 }
 
@@ -612,6 +612,48 @@ interface SolvedLotMetrics {
   shares: number;
   usedIndices: Set<number>;
   mathVerified: boolean;
+}
+
+function tryHeaderDroppedDecimalRecovery(
+  priceTok: NumericToken,
+  paidTok: NumericToken,
+  qtyTok: NumericToken,
+  isClose: (p: number, q: number, paid: number) => number,
+): SolvedLotMetrics | null {
+  const priceCands: { v: number; scaled: boolean }[] = [{ v: priceTok.abs, scaled: false }];
+  if (!priceTok.raw.includes('.') && priceTok.abs >= 100) {
+    priceCands.push({ v: priceTok.abs / 100, scaled: true });
+  }
+  const paidCands: { v: number; scaled: boolean }[] = [{ v: paidTok.abs, scaled: false }];
+  if (!paidTok.raw.includes('.') && paidTok.abs >= 100) {
+    paidCands.push({ v: paidTok.abs / 100, scaled: true });
+  }
+  const qtyCands: { v: number; scaled: boolean }[] = [{ v: qtyTok.abs, scaled: false }];
+  if (!qtyTok.raw.includes('.') && qtyTok.abs >= 1000) {
+    qtyCands.push({ v: qtyTok.abs / 10000, scaled: true });
+  }
+
+  let best: { price: number; paid: number; shares: number; err: number } | null = null;
+  for (const p of priceCands) {
+    for (const paid of paidCands) {
+      for (const q of qtyCands) {
+        const scaledCount = (p.scaled ? 1 : 0) + (paid.scaled ? 1 : 0) + (q.scaled ? 1 : 0);
+        if (scaledCount !== 1) continue;
+        const err = isClose(p.v, q.v, paid.v);
+        if (err <= 0.03 && (!best || err < best.err)) {
+          best = { price: p.v, paid: paid.v, shares: q.v, err };
+        }
+      }
+    }
+  }
+  if (!best) return null;
+  return {
+    price: best.price,
+    paid: best.paid,
+    shares: best.shares,
+    usedIndices: new Set([0, 1, 2]),
+    mathVerified: true,
+  };
 }
 
 function solveLotMetrics(
@@ -638,6 +680,14 @@ function solveLotMetrics(
           mathVerified: true,
         };
       }
+      // 1b. Recover single OCR-dropped decimal point in header order BEFORE any permutation
+      const recovered = tryHeaderDroppedDecimalRecovery(
+        posTokens[0],
+        posTokens[1],
+        posTokens[2],
+        isClose,
+      );
+      if (recovered) return recovered;
     } else if (hints.hasSharesFirst) {
       const err = isClose(posTokens[1].abs, posTokens[0].abs, posTokens[2].abs);
       if (err <= 0.03) {
@@ -649,11 +699,22 @@ function solveLotMetrics(
           mathVerified: true,
         };
       }
+      const recovered = tryHeaderDroppedDecimalRecovery(
+        posTokens[1],
+        posTokens[2],
+        posTokens[0],
+        isClose,
+      );
+      if (recovered) return recovered;
     }
 
-    // 2. Permutation search across first 4 positive non-percent tokens (handles arbitrary column orders)
-    const limit = Math.min(posTokens.length, 4);
-    let best: { pIdx: number; paidIdx: number; qIdx: number; err: number } | null = null;
+    // 2. Permutation search across leading positive non-percent tokens.
+    //    When header layout is known, restrict strictly to {0, 1, 2} so Current Price (index 3) is never stolen.
+    const limit =
+      hints.hasAvgFirst || hints.hasSharesFirst
+        ? Math.min(posTokens.length, 3)
+        : Math.min(posTokens.length, 4);
+    let best: { pIdx: number; paidIdx: number; qIdx: number; score: number } | null = null;
     for (let pIdx = 0; pIdx < limit; pIdx++) {
       for (let paidIdx = 0; paidIdx < limit; paidIdx++) {
         if (paidIdx === pIdx) continue;
@@ -662,10 +723,20 @@ function solveLotMetrics(
           const p = posTokens[pIdx].abs;
           const paid = posTokens[paidIdx].abs;
           const q = posTokens[qIdx].abs;
-          // Prefer realistic stock-lot ordering: don't match degenerate tiny residuals
           const err = isClose(p, q, paid);
-          if (err <= 0.03 && (!best || err < best.err)) {
-            best = { pIdx, paidIdx, qIdx, err };
+          if (err > 0.03) continue;
+          let currencyPenalty = 0;
+          if (posTokens[qIdx].hasUsd || posTokens[qIdx].hasInr) currencyPenalty += 0.02;
+          if (
+            !posTokens[pIdx].hasUsd &&
+            !posTokens[pIdx].hasInr &&
+            (posTokens[qIdx].hasUsd || posTokens[qIdx].hasInr)
+          ) {
+            currencyPenalty += 0.02;
+          }
+          const score = err + currencyPenalty;
+          if (!best || score < best.score) {
+            best = { pIdx, paidIdx, qIdx, score };
           }
         }
       }
@@ -724,28 +795,46 @@ function solveLotMetrics(
   };
 }
 
+function getFxCandidates(tok: NumericToken): { fx: number; scaled: boolean }[] {
+  const out: { fx: number; scaled: boolean }[] = [];
+  if (tok.abs >= 50 && tok.abs <= 150) {
+    out.push({ fx: tok.abs, scaled: false });
+  }
+  if (!tok.raw.includes('.') && tok.abs >= 5000 && tok.abs <= 15000) {
+    out.push({ fx: tok.abs / 100, scaled: true });
+  }
+  return out;
+}
+
 function solveFxAndInr(
   allPosTokens: NumericToken[],
   usedIndices: Set<number>,
   paidUsd: number,
+  hasInrColumns = false,
 ): { fxRate?: number; costInr?: number } {
   const unused = allPosTokens
     .map((tok, idx) => ({ tok, idx }))
     .filter((entry) => !usedIndices.has(entry.idx));
-  if (unused.length < 2 || paidUsd <= 0) return {};
+  if (unused.length < 1 || paidUsd <= 0) return {};
 
-  let best: { fx: number; inr: number; err: number } | null = null;
+  let best: { fx: number; inr: number; score: number } | null = null;
   for (let i = 0; i < unused.length; i++) {
-    const fx = unused[i].tok.abs;
-    if (fx < 50 || fx > 150) continue;
+    const fxCands = getFxCandidates(unused[i].tok);
+    if (fxCands.length === 0) continue;
     for (let j = 0; j < unused.length; j++) {
       if (i === j) continue;
       const inr = unused[j].tok.abs;
       if (inr <= paidUsd * 30) continue;
-      const err = Math.abs(paidUsd * fx - inr) / inr;
-      const bonus = unused[j].tok.hasInr ? -0.005 : 0;
-      if (err <= 0.03 && (!best || err + bonus < best.err)) {
-        best = { fx, inr, err: err + bonus };
+      for (const cand of fxCands) {
+        const err = Math.abs(paidUsd * cand.fx - inr) / inr;
+        const bonus =
+          (unused[j].tok.hasInr ? -0.005 : 0) +
+          (j > i ? -0.002 : 0) +
+          (cand.scaled ? 0.001 : 0);
+        const score = err + bonus;
+        if (err <= 0.03 && (!best || score < best.score)) {
+          best = { fx: cand.fx, inr, score };
+        }
       }
     }
   }
@@ -756,7 +845,23 @@ function solveFxAndInr(
     };
   }
 
-  // Fallback for explicitly ₹-tagged trailing total when FX rate is absent or blurred
+  // Fallback for trailing (FX rate, Price Paid INR) columns when OCR misread a single digit in the INR total
+  if (hasInrColumns && unused.length >= 2) {
+    const fxTok = unused[unused.length - 2].tok;
+    const inrTok = unused[unused.length - 1].tok;
+    if (inrTok.abs > paidUsd * 30) {
+      const fxCands = getFxCandidates(fxTok);
+      if (fxCands.length > 0) {
+        const fx = fxCands[0].fx;
+        return {
+          fxRate: round4(fx),
+          costInr: round2(paidUsd * fx),
+        };
+      }
+    }
+  }
+
+  // Fallback for explicitly ₹/¥-tagged trailing total when FX rate is absent or blurred
   const inrTagged = unused.filter((u) => u.tok.hasInr && u.tok.abs > paidUsd * 30);
   if (inrTagged.length === 1) {
     const inr = inrTagged[0].tok.abs;
@@ -820,7 +925,7 @@ function parseLotRowLine(
 
   const fxInfo =
     currency === 'USD'
-      ? solveFxAndInr(posTokens, solved.usedIndices, solved.paid)
+      ? solveFxAndInr(posTokens, solved.usedIndices, solved.paid, hints.hasInrColumns)
       : {};
 
   const cleanName =
@@ -855,6 +960,29 @@ function parseLotRowLine(
 }
 
 /**
+ * Checks whether OCR/PDF text clearly contains a personal portfolio table header
+ * (e.g. "Detailed Portfolio" or "Symbol" + "Shares/Price Paid"). Strictly rejects bank/UPI statements.
+ */
+export function hasPortfolioTableHeader(text: string): boolean {
+  if (!text || text.trim().length < 15) return false;
+  if (BANK_STATEMENT_GUARD_RE.test(text)) return false;
+
+  const head = text.slice(0, 1200).toLowerCase();
+  if (
+    /\b(brokerage statement|portfolio holdings summary|robinhood securities|fidelity investments|charles schwab|vanguard brokerage|cost basis)\b/.test(
+      head,
+    )
+  ) {
+    return false;
+  }
+  if (PORTFOLIO_HEADER_TITLE_RE.test(head)) return true;
+  return (
+    /\b(symbol|ticker)\b/.test(head) &&
+    /\b(shares|qty|quantity|price\s*paid|price\s*\(avg\)|avg\s*price|buy\s*price)\b/.test(head)
+  );
+}
+
+/**
  * Detects whether extracted OCR text (from a screenshot) or PDF text represents a
  * dated personal portfolio buy-lot sheet. Strictly rejects bank/UPI statements.
  */
@@ -862,14 +990,8 @@ export function isLikelyPortfolioLotTable(text: string): boolean {
   if (!text || text.trim().length < 20) return false;
   if (BANK_STATEMENT_GUARD_RE.test(text)) return false;
 
-  const head = text.slice(0, 1200).toLowerCase();
-  const hasTitle = PORTFOLIO_HEADER_TITLE_RE.test(head);
-  const hasCols =
-    /\b(symbol|ticker)\b/.test(head) &&
-    /\b(shares|qty|quantity|price\s+paid|price\s*\(avg\)|avg\s*price|buy\s*price)\b/.test(head);
-
-  if (hasTitle || hasCols) {
-    if (ROW_DATE_RE.test(text)) return true;
+  if (hasPortfolioTableHeader(text) && ROW_DATE_RE.test(text)) {
+    return true;
   }
 
   // Fallback for cropped screenshots with no header row: require >= 2 math-verified lot rows
