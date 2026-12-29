@@ -64,13 +64,94 @@ export async function extractPdfLocal(
   };
 }
 
+export interface OcrWordBox {
+  text: string;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+}
+
+export interface OcrBlockLike {
+  paragraphs?: {
+    lines?: {
+      words?: OcrWordBox[];
+    }[];
+  }[];
+}
+
+/**
+ * Reconstructs clean horizontal table rows strictly from OCR word bounding boxes
+ * when Tesseract fragments a wide table into multiple vertical column blocks.
+ */
+export function reconstructVisualRowsFromBlocks(
+  blocks: OcrBlockLike[] | null | undefined,
+): string | null {
+  if (!blocks || blocks.length === 0) return null;
+
+  const words: { text: string; x0: number; y0: number; x1: number; y1: number; yCenter: number; h: number }[] = [];
+  for (const block of blocks) {
+    for (const para of block.paragraphs ?? []) {
+      for (const line of para.lines ?? []) {
+        for (const w of line.words ?? []) {
+          const text = (w.text ?? '').trim();
+          if (!text || !w.bbox) continue;
+          const { x0, y0, x1, y1 } = w.bbox;
+          const h = Math.max(1, y1 - y0);
+          words.push({
+            text,
+            x0,
+            y0,
+            x1,
+            y1,
+            yCenter: (y0 + y1) / 2,
+            h,
+          });
+        }
+      }
+    }
+  }
+
+  if (words.length < 4) return null;
+
+  const sortedHeights = words.map((w) => w.h).sort((a, b) => a - b);
+  const medianH = Math.max(8, sortedHeights[Math.floor(sortedHeights.length / 2)]);
+  const rowTol = medianH * 0.65;
+
+  words.sort((a, b) => a.yCenter - b.yCenter || a.x0 - b.x0);
+
+  const rows: { meanY: number; items: typeof words }[] = [];
+  for (const w of words) {
+    const last = rows[rows.length - 1];
+    if (last && Math.abs(w.yCenter - last.meanY) <= rowTol) {
+      last.items.push(w);
+      last.meanY = (last.meanY * (last.items.length - 1) + w.yCenter) / last.items.length;
+    } else {
+      rows.push({ meanY: w.yCenter, items: [w] });
+    }
+  }
+
+  const lines: string[] = [];
+  for (const row of rows) {
+    row.items.sort((a, b) => a.x0 - b.x0);
+    let out = row.items[0].text;
+    for (let i = 1; i < row.items.length; i++) {
+      const gap = row.items[i].x0 - row.items[i - 1].x1;
+      out += gap > medianH * 0.9 ? '  ' : ' ';
+      out += row.items[i].text;
+    }
+    lines.push(out);
+  }
+
+  return lines.join('\n');
+}
+
 /**
  * Upscales compact/wide table screenshots (~2x-3x) on an offscreen canvas with white background
  * and gentle 1%-clipped grayscale contrast normalization so small table fonts & decimal points
  * read crisply in local Tesseract.js. Tall phone payment screenshots pass through untouched.
  */
-async function preprocessImageForOcr(file: File): Promise<File | Blob> {
-  if (typeof document === 'undefined') return file;
+async function preprocessImageForOcr(
+  file: File,
+): Promise<{ input: File | Blob; isTableLike: boolean }> {
+  if (typeof document === 'undefined') return { input: file, isTableLike: false };
   let source: CanvasImageSource | null = null;
   let width = 0;
   let height = 0;
@@ -100,18 +181,20 @@ async function preprocessImageForOcr(file: File): Promise<File | Blob> {
       }
     }
 
-    if (!source || width < 40 || height < 40) return file;
+    if (!source || width < 40 || height < 40) return { input: file, isTableLike: false };
 
     const maxDim = Math.max(width, height);
     const minDim = Math.min(width, height);
     // Keep tall phone payment screenshots (GPay/PhonePe/Apple Pay) untouched & fast
-    if (height > width * 1.35 && maxDim >= 1800) return file;
+    const isTallPhoneScreenshot = height > width * 1.35 && maxDim >= 1800;
+    if (isTallPhoneScreenshot) return { input: file, isTableLike: false };
 
-    if (maxDim >= 2800 && minDim >= 1200) return file;
+    const isTableLike = true;
+    if (maxDim >= 2800 && minDim >= 1200) return { input: file, isTableLike };
 
     let scale = Math.min(3, Math.max(2, Math.floor(3800 / maxDim)));
     scale = Math.min(scale, 4096 / maxDim);
-    if (scale < 1.3) return file;
+    if (scale < 1.3) return { input: file, isTableLike };
 
     const targetW = Math.round(width * scale);
     const targetH = Math.round(height * scale);
@@ -119,7 +202,7 @@ async function preprocessImageForOcr(file: File): Promise<File | Blob> {
     canvas.width = targetW;
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return file;
+    if (!ctx) return { input: file, isTableLike };
 
     // White background prevents transparent dark PNG artifacts
     ctx.fillStyle = '#ffffff';
@@ -173,26 +256,27 @@ async function preprocessImageForOcr(file: File): Promise<File | Blob> {
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob((b) => resolve(b), 'image/png'),
     );
-    return blob ?? file;
+    return { input: blob ?? file, isTableLike };
   } catch {
-    return file;
+    return { input: file, isTableLike: false };
   } finally {
     cleanup?.();
   }
 }
 
 /**
- * Extracts text from a payment screenshot locally in the browser via Tesseract.js WASM.
- * Raw image never leaves the user's device.
+ * Extracts text from a payment or portfolio table screenshot locally in the browser
+ * via Tesseract.js WASM. Wide/table screenshots use single-block layout mode (PSM 6)
+ * with word-bbox visual row reconstruction as a safety net so columns never split.
  */
 export async function extractImageLocal(
   file: File,
   onProgress?: (p: ExtractProgress) => void,
 ): Promise<{ text: string; engine: string }> {
   onProgress?.({ stage: 'Starting local OCR engine...', percent: 10 });
-  const ocrInput = await preprocessImageForOcr(file);
+  const { input: ocrInput, isTableLike } = await preprocessImageForOcr(file);
   const Tesseract = await import('tesseract.js');
-  const res = await Tesseract.recognize(ocrInput, 'eng', {
+  const worker = await Tesseract.createWorker('eng', 1, {
     logger: (m) => {
       if (m.status === 'recognizing text' && typeof m.progress === 'number') {
         onProgress?.({
@@ -202,10 +286,30 @@ export async function extractImageLocal(
       }
     },
   });
-  return {
-    text: res.data.text || '',
-    engine: 'local:tesseract.js',
-  };
+  try {
+    if (isTableLike) {
+      await worker.setParameters({
+        tessedit_pageseg_mode: Tesseract.PSM.SINGLE_BLOCK,
+        preserve_interword_spaces: '1',
+      });
+    }
+    const res = await worker.recognize(ocrInput, {}, { blocks: true, text: true });
+    let text = res.data.text || '';
+    // Safety net: if Tesseract ever fragmented a layout into >1 block on a table-like image,
+    // stitch visual rows back together strictly by (Y, X) word bounding boxes.
+    if (isTableLike && (res.data.blocks?.length ?? 0) > 1) {
+      const stitched = reconstructVisualRowsFromBlocks(res.data.blocks);
+      if (stitched && stitched.trim().length > 10) {
+        text = stitched;
+      }
+    }
+    return {
+      text,
+      engine: 'local:tesseract.js',
+    };
+  } finally {
+    await worker.terminate();
+  }
 }
 
 /**

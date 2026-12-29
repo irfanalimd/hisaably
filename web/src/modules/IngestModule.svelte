@@ -2446,6 +2446,21 @@
           </div>
 
           {#if visibleActivities.length > 0}
+            <div class="hidden sm:flex items-center gap-2.5 px-4 py-1.5 hairline-b bg-[var(--bg-subtle)]/50 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+              <div class="flex items-center gap-2 flex-1 min-w-0">
+                <span class="w-4 shrink-0"></span>
+                <span class="w-[84px] shrink-0">Date</span>
+                <span class="w-[46px] shrink-0">Type</span>
+                <span class="w-[64px] shrink-0">Symbol</span>
+                <span class="flex-1 min-w-0">Security</span>
+              </div>
+              <div class="flex items-center justify-end gap-2.5 shrink-0">
+                <span class="w-[90px] text-right shrink-0">Shares</span>
+                <span class="w-[76px] text-right shrink-0 hidden md:inline">Avg Price</span>
+                <span class="w-[96px] text-right shrink-0">Total Paid</span>
+                <span class="w-6 shrink-0"></span>
+              </div>
+            </div>
             <div class="divide-y divide-[var(--border)]">
               {#each visibleActivities as act (act._uid)}
                 <div class="px-4 py-3 sm:py-2.5 text-xs {act.alreadyImported ? 'opacity-45' : ''}">

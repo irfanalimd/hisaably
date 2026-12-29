@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { reconstructVisualRowsFromBlocks } from './extractors';
 import { parseExtractedText } from './pipeline';
 import {
   detectPortfolioLotCsv,
@@ -315,5 +316,80 @@ describe('Personal Portfolio Lot Sheet Parser', () => {
     expect(res.transactions).toHaveLength(0);
     expect(res.investmentActivities).toEqual([]);
     expect(res.warnings.length).toBeGreaterThan(0);
+  });
+
+  it('recomputes exact avg price from paid/shares when OCR drops Price (Avg) and leaves Current Price', () => {
+    const ocrText = [
+      'Detailed Portfolio',
+      'SNo. Date Symbol Name Price (Avg) Price Paid Shares Current Price % Change Portfolio Price Gain USD-INR Rate Price Paid (INR)',
+      '1 12 May 2026 SPUS SP Funds S&P 500 Sharia ETF $ 100.00 2.2472 $ 43.80 -1.57% $ 98.43 -$1.57 $ 86.20 X 8,620.00',
+    ].join('\n');
+
+    const res = parseExtractedText('dropped_avg_col.png', ocrText, true, 'local:tesseract.js');
+    expect(res.kind).toBe('portfolio_lot_sheet');
+    expect(res.investmentActivities).toHaveLength(1);
+    const row = res.investmentActivities![0];
+    expect(row).toMatchObject({
+      date: '2026-05-12',
+      ticker: 'SPUS',
+      amount: -100,
+      quantity: 2.2472,
+      price: 44.4998,
+      fxRate: 86.2,
+      costInr: 8620,
+    });
+    expect(row.price).not.toBe(43.8);
+    expect(row.needsReviewNote).toBeUndefined();
+  });
+
+  it('stitches fragmented multi-block OCR word boxes back into intact horizontal table rows', () => {
+    const stitched = reconstructVisualRowsFromBlocks([
+      {
+        paragraphs: [
+          {
+            lines: [
+              {
+                words: [
+                  { text: '1', bbox: { x0: 10, y0: 40, x1: 20, y1: 54 } },
+                  { text: '4', bbox: { x0: 40, y0: 40, x1: 50, y1: 54 } },
+                  { text: 'Feb', bbox: { x0: 54, y0: 40, x1: 80, y1: 54 } },
+                  { text: '2026', bbox: { x0: 84, y0: 40, x1: 118, y1: 54 } },
+                  { text: 'AAPL', bbox: { x0: 130, y0: 40, x1: 170, y1: 54 } },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        paragraphs: [
+          {
+            lines: [
+              {
+                words: [
+                  { text: '$200.00', bbox: { x0: 250, y0: 41, x1: 300, y1: 55 } },
+                  { text: '$400.00', bbox: { x0: 320, y0: 41, x1: 370, y1: 55 } },
+                  { text: '2.0000', bbox: { x0: 390, y0: 41, x1: 435, y1: 55 } },
+                ],
+              },
+              {
+                words: [
+                  { text: '2', bbox: { x0: 10, y0: 80, x1: 20, y1: 94 } },
+                  { text: 'MSFT', bbox: { x0: 130, y0: 80, x1: 170, y1: 94 } },
+                  { text: '$300.00', bbox: { x0: 250, y0: 81, x1: 300, y1: 95 } },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+
+    expect(stitched).toBe(
+      [
+        '1  4 Feb 2026 AAPL  $200.00  $400.00  2.0000',
+        '2  MSFT  $300.00',
+      ].join('\n'),
+    );
   });
 });

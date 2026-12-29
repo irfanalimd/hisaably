@@ -714,7 +714,7 @@ function solveLotMetrics(
       hints.hasAvgFirst || hints.hasSharesFirst
         ? Math.min(posTokens.length, 3)
         : Math.min(posTokens.length, 4);
-    let best: { pIdx: number; paidIdx: number; qIdx: number; score: number } | null = null;
+    let best: { pIdx: number; paidIdx: number; qIdx: number; err: number; score: number } | null = null;
     for (let pIdx = 0; pIdx < limit; pIdx++) {
       for (let paidIdx = 0; paidIdx < limit; paidIdx++) {
         if (paidIdx === pIdx) continue;
@@ -736,17 +736,25 @@ function solveLotMetrics(
           }
           const score = err + currencyPenalty;
           if (!best || score < best.score) {
-            best = { pIdx, paidIdx, qIdx, score };
+            best = { pIdx, paidIdx, qIdx, err, score };
           }
         }
       }
     }
 
     if (best) {
+      const paid = posTokens[best.paidIdx].abs;
+      const shares = posTokens[best.qIdx].abs;
+      // If Avg Price was dropped by OCR and permutation borrowed Current Price (within 0.5%..3%),
+      // derive the true average buy price directly from paid / shares.
+      const price =
+        hints.hasAvgFirst && best.pIdx !== 0 && best.err > 0.005
+          ? paid / shares
+          : posTokens[best.pIdx].abs;
       return {
-        price: posTokens[best.pIdx].abs,
-        paid: posTokens[best.paidIdx].abs,
-        shares: posTokens[best.qIdx].abs,
+        price,
+        paid,
+        shares,
         usedIndices: new Set([best.pIdx, best.paidIdx, best.qIdx]),
         mathVerified: true,
       };
