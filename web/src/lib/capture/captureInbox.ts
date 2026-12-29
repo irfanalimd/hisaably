@@ -1,4 +1,5 @@
 import { classifyMerchant } from '../parsers/categorizer';
+import { resolveBucketIdForVault } from '../vault/categories';
 import type {
   Bucket,
   CaptureCategorySummary,
@@ -283,6 +284,14 @@ export function resolveCapturedCategory(
       if (hit) {
         return { bucketId: hit.id, isSubscription: hit.kind === 'subscription' || hit.id === 'subscriptions' };
       }
+      const fallbackId = resolveBucketIdForVault(aliasTargets[0], buckets);
+      const fallbackBucket = byId.get(fallbackId);
+      if (fallbackBucket) {
+        return {
+          bucketId: fallbackBucket.id,
+          isSubscription: fallbackBucket.kind === 'subscription' || fallbackBucket.id === 'subscriptions',
+        };
+      }
     }
 
     // 4. Unique substring match on bucket name (min 3 chars)
@@ -297,7 +306,12 @@ export function resolveCapturedCategory(
     }
   }
 
-  return classifyMerchant(merchant, note, customRules, direction);
+  const classified = classifyMerchant(merchant, note, customRules, direction);
+  const resolvedId = resolveBucketIdForVault(classified.bucketId, buckets);
+  return {
+    bucketId: resolvedId,
+    isSubscription: classified.isSubscription || resolvedId === 'subscriptions',
+  };
 }
 
 /**

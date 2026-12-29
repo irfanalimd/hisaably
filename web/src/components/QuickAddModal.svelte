@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { HandCoins, Plus, ScanLine, X } from 'lucide-svelte';
+  import { ChevronDown, HandCoins, Plus, ScanLine, X } from 'lucide-svelte';
+  import CategoryPickerModal from './CategoryPickerModal.svelte';
   import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import type { Currency, ReimbursementInfo } from '../lib/types';
   import { classifyMerchant } from '../lib/parsers/categorizer';
-  import { formatMoney, isTransferBucket, toISODate } from '../lib/vault/analytics';
+  import { formatMoney, getBucketDisplayPath, isTransferBucket, toISODate } from '../lib/vault/analytics';
+  import { resolveBucketIdForVault } from '../lib/vault/categories';
   import { summarizeReimbursements } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
 
@@ -26,6 +28,7 @@
   let owedBy = $state('');
   let owedMode = $state<'full' | 'partial'>('full');
   let owedAmountInput = $state('');
+  let categoryPickerOpen = $state(false);
   let wasOpen = false;
 
   const activeAccounts = $derived(vaultStore.vault.accounts.filter((a) => !a.archived));
@@ -142,6 +145,8 @@
       const def = resolveDefaultSource();
       selectedAccountOrSource = def.source;
       currency = def.currency;
+      bucketId = resolveBucketIdForVault(bucketId, vaultStore.vault.buckets);
+      categoryPickerOpen = false;
       noteExpanded = Boolean(note.trim());
     }
     wasOpen = open;
@@ -177,7 +182,7 @@
   function onMerchantInput() {
     if (!manualBucketTouched && merchant.trim().length >= 3) {
       const hit = classifyMerchant(merchant, note, vaultStore.vault.merchantRules, direction);
-      bucketId = hit.bucketId;
+      bucketId = resolveBucketIdForVault(hit.bucketId, vaultStore.vault.buckets);
     }
   }
 
@@ -221,6 +226,7 @@
       // ignore storage restrictions
     }
 
+    const finalBucketId = resolveBucketIdForVault(bucketId, vaultStore.vault.buckets);
     const res = vaultStore.addTransactions([
       {
         date,
@@ -228,11 +234,11 @@
         amount: roundedAmount,
         currency,
         direction,
-        bucketId,
+        bucketId: finalBucketId,
         source,
         accountId,
         note: note.trim() || undefined,
-        isSubscription: bucketId === 'subscriptions',
+        isSubscription: finalBucketId === 'subscriptions',
         reimbursement,
       },
     ]);
@@ -403,19 +409,21 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-medium text-[var(--text-muted)] mb-1" for="qa-bucket">Primary Category</label>
-            <select
+            <button
               id="qa-bucket"
-              class="input-clean w-full"
-              bind:value={bucketId}
-              onchange={() => (manualBucketTouched = true)}
+              type="button"
+              class="input-clean w-full flex items-center justify-between gap-2 text-left text-sm cursor-pointer"
+              onclick={() => (categoryPickerOpen = true)}
             >
-              {#each vaultStore.vault.buckets.filter((b) => !b.parentId) as root}
-                <option value={root.id}>{root.name}</option>
-                {#each vaultStore.vault.buckets.filter((s) => s.parentId === root.id) as sub}
-                  <option value={sub.id}>↳ {root.name} / {sub.name}</option>
-                {/each}
-              {/each}
-            </select>
+              <span class="inline-flex items-center gap-2 min-w-0">
+                <span
+                  class="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={`background:${bucketMap.get(bucketId)?.color ?? 'var(--text-faint)'}`}
+                ></span>
+                <span class="truncate">{getBucketDisplayPath(bucketId, bucketMap)}</span>
+              </span>
+              <ChevronDown class="w-3.5 h-3.5 text-[var(--text-faint)] shrink-0" />
+            </button>
           </div>
           <div>
             <label class="block text-xs font-medium text-[var(--text-muted)] mb-1" for="qa-date">Date</label>
@@ -598,3 +606,14 @@
     </div>
   </div>
 {/if}
+
+<CategoryPickerModal
+  bind:open={categoryPickerOpen}
+  title="Pick Category"
+  primaryBucketId={bucketId}
+  allowCrossTags={false}
+  onSelectPrimary={(id) => {
+    bucketId = id;
+    manualBucketTouched = true;
+  }}
+/>

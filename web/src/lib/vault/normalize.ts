@@ -9,6 +9,7 @@ import {
   isGenericBankPrefix,
 } from '../parsers/categorizer';
 import type { DetectedAccountHint } from '../parsers/types';
+import { resolveBucketIdForVault } from './categories';
 import {
   deduplicateHoldings,
   deduplicateInvestmentActivities,
@@ -62,17 +63,9 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
   const base = createEmptyVault();
   const buckets = raw.buckets && raw.buckets.length > 0 ? [...raw.buckets] : base.buckets;
 
-  // Ensure Income + Investments + Loans & EMIs categories exist cleanly in older vaults
-  for (const reqId of [
-    'income',
-    'income-salary',
-    'income-other',
-    'investments',
-    'loans',
-    'loans-auto',
-    'loans-mortgage',
-    'loans-other',
-  ]) {
+  // Ensure core accounting roots exist in older vaults without resurrecting
+  // optional spending categories or starter subcategories the user deleted/simplified.
+  for (const reqId of ['income', 'investments', 'transfers', 'other']) {
     if (!buckets.some((b) => b.id === reqId)) {
       const def = base.buckets.find((b) => b.id === reqId);
       if (def) buckets.unshift(def);
@@ -138,13 +131,13 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
       return {
         ...tx,
         direction: 'credit' as const,
-        bucketId: isSalary ? 'income-salary' : 'income-other',
+        bucketId: resolveBucketIdForVault(isSalary ? 'income-salary' : 'income-other', buckets),
       };
     }
 
     // 0b. Heal BofA ATM cash withdrawals wrongly matched as CVS Health
     if (ATM_WITHDRAWAL_RE.test(hay) && tx.bucketId === 'health') {
-      return { ...tx, bucketId: 'other' };
+      return { ...tx, bucketId: resolveBucketIdForVault('other', buckets) };
     }
 
     // 0c. Heal non-brokerage transactions poisoned into `investments` (e.g. by old "pmnt sent" or bare "robinhood" rule!)
@@ -153,7 +146,7 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
       if (reclassified.bucketId !== 'investments') {
         return {
           ...tx,
-          bucketId: reclassified.bucketId,
+          bucketId: resolveBucketIdForVault(reclassified.bucketId, buckets),
           isSubscription: reclassified.isSubscription,
         };
       }
@@ -164,7 +157,7 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
     const transferHay = tx.source === 'Manual' ? merchantOnly : hay;
     if (INTERNAL_TRANSFER_RE.test(transferHay) || CARD_BILL_PAYOFF_RE.test(transferHay)) {
       if (tx.bucketId !== 'transfers' || tx.isSubscription) {
-        return { ...tx, bucketId: 'transfers', isSubscription: false };
+        return { ...tx, bucketId: resolveBucketIdForVault('transfers', buckets), isSubscription: false };
       }
     }
 
@@ -175,22 +168,22 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
       INVESTMENT_CONTRIBUTION_RE.test(hay)
     ) {
       if (tx.direction === 'credit' && /\b(dividend|interest)\b/i.test(hay)) {
-        return { ...tx, bucketId: 'income-other' };
+        return { ...tx, bucketId: resolveBucketIdForVault('income-other', buckets) };
       }
-      return { ...tx, bucketId: 'investments' };
+      return { ...tx, bucketId: resolveBucketIdForVault('investments', buckets) };
     }
 
-    // 3. Auto loans / Honda PMT / Honda Finance / Mortgage EMIs -> Loans & EMIs
+    // 3. Auto loans / Honda PMT / Honda Finance / Mortgage EMIs -> Loans & EMIs (or Bills & Home when simplified)
     if (tx.direction === 'debit' && tx.bucketId === 'other') {
       if (
         /\b(honda pmt|honda fin|american honda|toyota financial|chase auto|ally auto|auto loan|car loan)\b/i.test(
           hay,
         )
       ) {
-        return { ...tx, bucketId: 'loans-auto' };
+        return { ...tx, bucketId: resolveBucketIdForVault('loans-auto', buckets) };
       }
       if (/\b(mortgage|home loan|rocket mortgage|mr cooper|pennymac)\b/i.test(hay)) {
-        return { ...tx, bucketId: 'loans-mortgage' };
+        return { ...tx, bucketId: resolveBucketIdForVault('loans-mortgage', buckets) };
       }
     }
 
@@ -201,7 +194,7 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
       EARNINGS_SIGNAL_RE.test(hay)
     ) {
       const isSalary = /\b(payroll|salary|paycheck|direct deposit)\b/i.test(hay);
-      return { ...tx, bucketId: isSalary ? 'income-salary' : 'income-other' };
+      return { ...tx, bucketId: resolveBucketIdForVault(isSalary ? 'income-salary' : 'income-other', buckets) };
     }
     return tx;
   });

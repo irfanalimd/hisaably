@@ -46,6 +46,11 @@ import type {
 import { buildImportHash, classifyMerchant, isGenericBankPrefix } from '../parsers/categorizer';
 import type { DetectedAccountHint } from '../parsers/types';
 import { convertCurrency, summarizeNetWorth, toISODate } from './analytics';
+import {
+  createSimplifiedBuckets,
+  resolveBucketIdForVault,
+  simplifyVaultCategories,
+} from './categories';
 import { createEmptyVault } from './defaults';
 import {
   buildCanonicalActivityBaseHash,
@@ -319,6 +324,7 @@ class VaultStore {
     inviteCode: string;
   }) {
     const emptyVault = createEmptyVault();
+    emptyVault.buckets = createSimplifiedBuckets();
     const bundle = await createRegistrationCryptoBundle(input.password, emptyVault);
 
     const { user } = await api.register({
@@ -483,7 +489,9 @@ class VaultStore {
           setTimeout(() => this.scheduleEncryptedSync(), 300);
         }
       } else {
-        this.vault = createEmptyVault();
+        const fresh = createEmptyVault();
+        fresh.buckets = createSimplifiedBuckets();
+        this.vault = fresh;
         this.vaultVersion = rec.version || 1;
       }
       this.syncState = 'synced';
@@ -636,9 +644,10 @@ class VaultStore {
       for (const tx of v.transactions) {
         if (tx.bucketId !== 'other') continue;
         const hit = classifyMerchant(tx.merchant, tx.note ?? '', v.merchantRules, tx.direction);
-        if (hit.bucketId !== 'other') {
-          tx.bucketId = hit.bucketId;
-          tx.isSubscription = hit.isSubscription;
+        const resolvedId = resolveBucketIdForVault(hit.bucketId, v.buckets);
+        if (resolvedId !== 'other') {
+          tx.bucketId = resolvedId;
+          tx.isSubscription = hit.isSubscription || resolvedId === 'subscriptions';
           updated++;
         }
       }
@@ -1242,12 +1251,18 @@ class VaultStore {
           item.direction === 'credit' && item.settlesReimbursementTxId
             ? item.settlesReimbursementTxId
             : undefined;
+        const resolvedBucketId = settlesTargetId
+          ? 'transfers'
+          : resolveBucketIdForVault(txFields.bucketId, v.buckets);
         const nextExtraBuckets = settlesTargetId && txFields.extraBucketIds?.length
           ? txFields.extraBucketIds.filter((eid) => eid !== 'transfers')
           : txFields.extraBucketIds;
+        const resolvedIsSubscription =
+          resolvedBucketId === 'subscriptions' ? true : item.isSubscription;
         v.transactions.unshift({
           ...txFields,
-          bucketId: settlesTargetId ? 'transfers' : txFields.bucketId,
+          bucketId: resolvedBucketId,
+          isSubscription: resolvedIsSubscription,
           extraBucketIds: nextExtraBuckets?.length ? nextExtraBuckets : undefined,
           settlesReimbursementTxId: settlesTargetId,
           status: item.status === 'pending' ? 'pending' : item.status === 'posted' ? 'posted' : undefined,
@@ -1269,7 +1284,7 @@ class VaultStore {
         added++;
 
         // Auto-sync into subscription bucket if marked as subscription
-        if (item.isSubscription || item.bucketId === 'subscriptions') {
+        if (resolvedIsSubscription || resolvedBucketId === 'subscriptions') {
           const norm = item.merchant.trim().toLowerCase();
           const exists = v.subscriptions.some((s) => s.name.trim().toLowerCase() === norm);
           if (!exists && item.direction === 'debit') {
@@ -1691,24 +1706,55 @@ class VaultStore {
     return updated;
   }
 
-  addBucket(bucket: Omit<Bucket, 'id'>): string | null {
-    const slug = bucket.name
+  addBucket(bucket: Omit<Bucket, 'id'> & { preferredId?: string }): string | null {
+    const { preferredId, ...rest } = bucket;
+    const slug = rest.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
     if (!slug) return null;
-    const baseId = bucket.parentId ? `${bucket.parentId}-${slug}` : slug;
-    let finalId = baseId;
+    const baseId = rest.parentId ? `${rest.parentId}-${slug}` : slug;
+    let finalId = preferredId?.trim() || baseId;
 
     this.mutate((v) => {
-      let suffix = 2;
-      while (v.buckets.some((b) => b.id === finalId)) {
-        finalId = `${baseId}-${suffix++}`;
+      if (v.buckets.some((b) => b.id === finalId)) {
+        finalId = baseId;
+        let suffix = 2;
+        while (v.buckets.some((b) => b.id === finalId)) {
+          finalId = `${baseId}-${suffix++}`;
+        }
       }
-      v.buckets.push({ ...bucket, id: finalId });
+      v.buckets.push({ ...rest, id: finalId });
     });
     void this.syncCaptureConfigToServer();
     return finalId;
+  }
+
+  simplifyCategories(): { removedBucketsCount: number; remappedTxCount: number } {
+    let summary = { removedBucketsCount: 0, remappedTxCount: 0 };
+    this.mutate((v) => {
+      const res = simplifyVaultCategories({
+        buckets: v.buckets,
+        transactions: v.transactions,
+        subscriptions: v.subscriptions,
+        merchantRules: v.merchantRules,
+      });
+      v.buckets = res.buckets;
+      v.transactions = res.transactions;
+      v.subscriptions = res.subscriptions;
+      v.merchantRules = res.merchantRules;
+      summary = {
+        removedBucketsCount: res.removedBucketsCount,
+        remappedTxCount: res.remappedTxCount,
+      };
+    });
+    void this.syncCaptureConfigToServer();
+    this.showToast(
+      summary.removedBucketsCount > 0
+        ? `Simplified categories (removed ${summary.removedBucketsCount} unused, updated ${summary.remappedTxCount} entries)`
+        : 'Categories are already simplified',
+    );
+    return summary;
   }
 
   updateBucket(id: string, patch: Partial<Omit<Bucket, 'id'>>) {
@@ -2121,8 +2167,7 @@ class VaultStore {
         v.netWorthAccounts = [];
       }
       if (opts.clearRulesAndCategories) {
-        const fresh = createEmptyVault();
-        v.buckets = fresh.buckets;
+        v.buckets = createSimplifiedBuckets();
         v.merchantRules = [];
       }
     });

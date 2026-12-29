@@ -2,6 +2,11 @@
   import { Check, CornerDownRight, Plus, Search, Tag, X } from 'lucide-svelte';
   import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import type { Bucket } from '../lib/types';
+  import {
+    findMatchingSuggestedSubcategories,
+    isFlowBucketKind,
+    type SuggestedSubcategory,
+  } from '../lib/vault/categories';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const SWATCHES = [
@@ -55,6 +60,8 @@
   });
 
   const roots = $derived(vaultStore.vault.buckets.filter((b) => !b.parentId));
+  const spendingRoots = $derived(roots.filter((b) => !isFlowBucketKind(b.kind)));
+  const flowRoots = $derived(roots.filter((b) => isFlowBucketKind(b.kind)));
   const childrenByParent = $derived.by(() => {
     const map = new Map<string, Bucket[]>();
     for (const b of vaultStore.vault.buckets) {
@@ -66,6 +73,12 @@
     return map;
   });
 
+  const matchingSuggestions = $derived(
+    query.trim().length >= 2
+      ? findMatchingSuggestedSubcategories(query, vaultStore.vault.buckets).slice(0, 3)
+      : [],
+  );
+
   const flattenedMatches = $derived.by(() => {
     const q = query.trim().toLowerCase();
     const out: {
@@ -74,23 +87,33 @@
       isPrimary: boolean;
       isCross: boolean;
       disabled: boolean;
+      sectionLabel?: string;
     }[] = [];
-    const pushItem = (bucket: Bucket, parent?: Bucket) => {
+    const pushItem = (bucket: Bucket, parent?: Bucket, sectionLabel?: string) => {
       const isPrimary = bucket.id === primaryBucketId;
       const isCross = extraBucketIds.includes(bucket.id);
       const disabled = tab === 'cross' && isPrimary;
-      out.push({ bucket, parent, isPrimary, isCross, disabled });
+      out.push({ bucket, parent, isPrimary, isCross, disabled, sectionLabel });
     };
-    for (const root of roots) {
-      const subs = childrenByParent.get(root.id) ?? [];
-      const rootMatches = !q || root.name.toLowerCase().includes(q);
-      const matchingSubs = subs.filter(
-        (s) => !q || s.name.toLowerCase().includes(q) || root.name.toLowerCase().includes(q),
-      );
-      if (rootMatches || matchingSubs.length > 0) {
-        pushItem(root);
-        for (const sub of matchingSubs) {
-          pushItem(sub, root);
+    const orderedGroups = [
+      { label: '', items: spendingRoots },
+      { label: 'Money Flows', items: flowRoots },
+    ];
+    for (const group of orderedGroups) {
+      let emittedDivider = false;
+      for (const root of group.items) {
+        const subs = childrenByParent.get(root.id) ?? [];
+        const rootMatches = !q || root.name.toLowerCase().includes(q);
+        const matchingSubs = subs.filter(
+          (s) => !q || s.name.toLowerCase().includes(q) || root.name.toLowerCase().includes(q),
+        );
+        if (rootMatches || matchingSubs.length > 0) {
+          const divider = !q && group.label && !emittedDivider ? group.label : undefined;
+          if (divider) emittedDivider = true;
+          pushItem(root, undefined, divider);
+          for (const sub of matchingSubs) {
+            pushItem(sub, root);
+          }
         }
       }
     }
@@ -106,8 +129,23 @@
     }
   }
 
+  function createSuggested(parent: Bucket, sug: SuggestedSubcategory) {
+    const createdId = vaultStore.addBucket({
+      name: sug.name,
+      color: sug.color ?? parent.color,
+      icon: sug.icon ?? parent.icon,
+      kind: parent.kind,
+      parentId: parent.id,
+      preferredId: sug.preferredId,
+    });
+    if (createdId) {
+      pick(createdId);
+    }
+  }
+
   function handleSearchKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
+      e.stopPropagation();
       open = false;
       return;
     }
@@ -145,7 +183,7 @@
 
 {#if open}
   <div
-    class="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-backdrop"
+    class="fixed inset-0 z-[60] bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-backdrop"
     role="dialog"
     aria-modal="true"
   >
@@ -220,6 +258,11 @@
       <!-- Hierarchical List -->
       <div class="flex-1 overflow-y-auto overscroll-contain py-1.5 px-2 space-y-0.5">
         {#each flattenedMatches as item (item.bucket.id)}
+          {#if item.sectionLabel}
+            <div class="px-2.5 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+              {item.sectionLabel}
+            </div>
+          {/if}
           <button
             type="button"
             disabled={item.disabled}
@@ -258,7 +301,28 @@
           </button>
         {/each}
 
-        {#if flattenedMatches.length === 0}
+        {#if matchingSuggestions.length > 0}
+          <div class="pt-2 mt-1 hairline-t space-y-1 px-1">
+            <div class="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-faint)]">
+              Suggested Subcategories
+            </div>
+            {#each matchingSuggestions as match (`${match.parent.id}-${match.suggestion.name}`)}
+              <button
+                type="button"
+                class="w-full px-2.5 py-2 rounded-xl border border-dashed border-[var(--border-strong)] flex items-center justify-between gap-2 text-left text-xs hover:bg-[var(--bg-subtle)] transition-colors"
+                onclick={() => createSuggested(match.parent, match.suggestion)}
+              >
+                <span class="inline-flex items-center gap-1.5 min-w-0">
+                  <Plus class="w-3 h-3 text-[var(--accent)] shrink-0" />
+                  <span class="truncate">Add <strong>"{match.suggestion.name}"</strong> under {match.parent.name}</span>
+                </span>
+                <span class="text-[10px] text-[var(--text-faint)] shrink-0">Create</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        {#if flattenedMatches.length === 0 && matchingSuggestions.length === 0}
           <div class="py-6 text-center text-xs text-[var(--text-muted)]">
             No category matching "{query}".
           </div>

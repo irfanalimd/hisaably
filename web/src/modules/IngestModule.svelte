@@ -33,6 +33,7 @@
     getBucketDisplayPath,
     isTransferBucket,
   } from '../lib/vault/analytics';
+  import { resolveBucketIdForVault } from '../lib/vault/categories';
   import {
     classifyIncomingInvestmentActivities,
     classifyIncomingTransactions,
@@ -629,6 +630,7 @@
             matchedAccount?.name || rowHint?.suggestedName || res.kindLabel || f.name;
           return {
             ...t,
+            bucketId: resolveBucketIdForVault(t.bucketId, vaultStore.vault.buckets),
             accountId: matchedAccount?.id,
             account: rowFp,
             alreadyImported: false,
@@ -887,6 +889,7 @@
           if (alreadyImported) aiDupes++;
           nextAiDrafts.push({
             ...t,
+            bucketId: resolveBucketIdForVault(t.bucketId, vaultStore.vault.buckets),
             accountId: matched?.id,
             account: t.account ?? fallbackHint?.fingerprint,
             alreadyImported,
