@@ -5,6 +5,7 @@
     Calendar,
     Download,
     FolderTree,
+    HandCoins,
     ListChecks,
     Plus,
     Search,
@@ -17,6 +18,7 @@
   import CategoryManagerDrawer from '../components/CategoryManagerDrawer.svelte';
   import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
   import MerchantRulesDrawer from '../components/MerchantRulesDrawer.svelte';
+  import OwedToMeDrawer from '../components/OwedToMeDrawer.svelte';
   import TransactionDrawer from '../components/TransactionDrawer.svelte';
   import TriageDrawer from '../components/TriageDrawer.svelte';
   import type { Transaction } from '../lib/types';
@@ -37,6 +39,11 @@
   } from '../lib/vault/analytics';
   import { formatMonthLabel, getAvailableMonths } from '../lib/vault/audit';
   import { exportTransactionsToCsv } from '../lib/vault/ledger';
+  import {
+    getEffectiveSpendAmount,
+    getRemainingOwedAmount,
+    summarizeReimbursements,
+  } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
@@ -50,6 +57,7 @@
   let managerOpen = $state(false);
   let rulesOpen = $state(false);
   let triageOpen = $state(false);
+  let owedDrawerOpen = $state(false);
 
   // Slide-over transaction detail & split inspector
   let drawerOpen = $state(false);
@@ -92,6 +100,7 @@
   const accountMap = $derived(new Map(vaultStore.vault.accounts.map((a) => [a.id, a])));
   const rootBuckets = $derived(vaultStore.vault.buckets.filter((b) => !b.parentId));
   const selectedIdSet = $derived(new Set(selectedIds));
+  const reimbursementSummary = $derived(summarizeReimbursements(vaultStore.vault.transactions, prefs));
 
   const scopeLabel = $derived.by(() => {
     const sel = vaultStore.selectedAccountId;
@@ -163,6 +172,7 @@
           tx.merchant.toLowerCase().includes(q) ||
           tx.source.toLowerCase().includes(q) ||
           (tx.note ?? '').toLowerCase().includes(q) ||
+          (tx.reimbursement?.counterparty ?? '').toLowerCase().includes(q) ||
           (linkedAcc?.name.toLowerCase().includes(q) ?? false) ||
           (linkedAcc?.institution.toLowerCase().includes(q) ?? false) ||
           primaryPath.includes(q) ||
@@ -193,7 +203,8 @@
   );
 
   // Reconciled hero total: uses exact same cashflow accounting rules as Overview (nets refunds,
-  // excludes transfers/investments/income when viewing spending, avoids double-counting cross-tags)
+  // excludes transfers/investments/income when viewing spending, avoids double-counting cross-tags,
+  // and applies Option A reimbursement exclusions)
   const filteredHeroTotal = $derived.by(() => {
     const viewingTransfers = selectedBucket !== 'all' && isTransferBucket(selectedBucket, bucketMap);
     const viewingIncome = selectedBucket !== 'all' && isIncomeBucket(selectedBucket, bucketMap);
@@ -219,8 +230,12 @@
       }
 
       const role = classifyCashflowRole(r.tx, bucketMap, accountMap);
-      if (role === 'spend') total += r.displayAmount;
-      else if (role === 'refund') total -= r.displayAmount;
+      if (role === 'spend') {
+        const eff = getEffectiveSpendAmount(r.tx);
+        if (eff > 0) {
+          total += convertCurrency(eff, r.tx.currency, currency, prefs.usdToInrRate);
+        }
+      } else if (role === 'refund') total -= r.displayAmount;
     }
     return Math.max(0, total);
   });
@@ -501,6 +516,19 @@
 
       <!-- Subtle Inline Hygiene Triggers -->
       <div class="flex flex-wrap items-center gap-1.5">
+        {#if reimbursementSummary.pendingCount > 0}
+          <button
+            type="button"
+            class="surface-subtle hover:border-[var(--border-strong)] rounded-full px-3 py-1 text-xs font-medium inline-flex items-center gap-1.5 transition-[border-color,color] duration-[120ms] ease-[var(--ease-out)]"
+            onclick={() => (owedDrawerOpen = true)}
+          >
+            <HandCoins class="w-3.5 h-3.5 text-[var(--warning)]" />
+            <span class="tabular">Owed to me · {formatMoney(reimbursementSummary.totalPendingDisplay, currency)}</span>
+            <span class="text-[10px] font-semibold tabular px-1.5 py-0.2 rounded-full bg-[var(--bg-elevated)] text-[var(--text)]">
+              {reimbursementSummary.pendingCount}
+            </span>
+          </button>
+        {/if}
         {#if uncategorizedIds.length > 0}
           <button
             type="button"
@@ -679,6 +707,25 @@
                         Split
                       </span>
                     {/if}
+                    {#if row.tx.reimbursement}
+                      {#if row.tx.reimbursement.status === 'pending'}
+                        <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] shrink-0 tabular">
+                          Owed {formatMoney(getRemainingOwedAmount(row.tx), row.tx.currency)} · {row.tx.reimbursement.counterparty}
+                        </span>
+                      {:else if row.tx.reimbursement.status === 'settled'}
+                        <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                          Paid back · {row.tx.reimbursement.counterparty}
+                        </span>
+                      {:else}
+                        <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                          My spend
+                        </span>
+                      {/if}
+                    {:else if row.tx.settlesReimbursementTxId}
+                      <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
+                        Payback
+                      </span>
+                    {/if}
                   </div>
                 </button>
                 <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] text-[var(--text-muted)] mt-1 tabular">
@@ -730,6 +777,13 @@
                 <div class="text-sm font-semibold {row.tx.direction === 'credit' ? 'text-[var(--accent)]' : ''}">
                   {row.tx.direction === 'credit' ? '+' : '-'}{formatMoney(row.tx.amount, row.tx.currency)}
                 </div>
+                {#if row.tx.reimbursement && row.tx.reimbursement.status !== 'written_off'}
+                  <div class="text-[10px] text-[var(--text-muted)] tabular">
+                    {getEffectiveSpendAmount(row.tx) > 0
+                      ? `Yours ${formatMoney(getEffectiveSpendAmount(row.tx), row.tx.currency)}`
+                      : 'Excluded'}
+                  </div>
+                {/if}
               </button>
 
               <button
@@ -832,6 +886,14 @@
   onToggleExtra={handleToggleExtra}
 />
 
+<OwedToMeDrawer
+  bind:open={owedDrawerOpen}
+  onInspectTransaction={(id) => {
+    owedDrawerOpen = false;
+    drawerTxId = id;
+    drawerOpen = true;
+  }}
+/>
 <TriageDrawer bind:open={triageOpen} transactionIds={uncategorizedIds} />
 <TransactionDrawer bind:open={drawerOpen} transactionId={drawerTxId} />
 <MerchantRulesDrawer bind:open={rulesOpen} />

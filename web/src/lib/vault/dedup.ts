@@ -1,4 +1,4 @@
-import type { InvestmentActivity, InvestmentHolding, Transaction } from '../types';
+import type { InvestmentActivity, InvestmentHolding, ReimbursementInfo, Transaction } from '../types';
 import { cleanMerchantName } from '../parsers/categorizer';
 
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -247,6 +247,8 @@ function survivorQualityScore(tx: TransactionLike): number {
   if (tx.bucketId && tx.bucketId !== 'other') score += 40;
   if (tx.accountId) score += 20;
   if (tx.extraBucketIds?.length) score += 15;
+  if (tx.reimbursement) score += 25;
+  if (tx.settlesReimbursementTxId) score += 15;
   if (!isPendingTransaction(tx)) score += 16;
   if (tx.importedHash) score += 10;
   if (tx.note && !isPendingTransaction(tx)) score += 8;
@@ -365,6 +367,8 @@ export type TransactionLike = Pick<
   status?: 'posted' | 'pending';
   upiRef?: string;
   vpa?: string;
+  reimbursement?: ReimbursementInfo;
+  settlesReimbursementTxId?: string;
   createdAt?: string;
 };
 
@@ -468,6 +472,12 @@ export function reconcileUpiTransaction(
   if (!next.note && incoming.note) {
     next.note = incoming.note;
   }
+  if (!next.reimbursement && incoming.reimbursement) {
+    next.reimbursement = { ...incoming.reimbursement };
+  }
+  if (!next.settlesReimbursementTxId && incoming.settlesReimbursementTxId) {
+    next.settlesReimbursementTxId = incoming.settlesReimbursementTxId;
+  }
   if (inIsBank && !exIsBank && incoming.source) {
     next.source = incoming.source;
     next.date = incoming.date;
@@ -548,6 +558,12 @@ function mergeSurvivorWithAbsorbed(survivor: Transaction, cand: Transaction): Tr
   if (!next.vpa && cand.vpa) {
     clone().vpa = cand.vpa;
   }
+  if (!next.reimbursement && cand.reimbursement) {
+    clone().reimbursement = { ...cand.reimbursement };
+  }
+  if (!next.settlesReimbursementTxId && cand.settlesReimbursementTxId) {
+    clone().settlesReimbursementTxId = cand.settlesReimbursementTxId;
+  }
 
   if ((!next.bucketId || next.bucketId === 'other') && cand.bucketId && cand.bucketId !== 'other') {
     const updated = clone();
@@ -583,6 +599,12 @@ export function promotePendingTransactionWithPosted(
   if (!next.account && posted.account) next.account = posted.account;
   if (!next.upiRef && posted.upiRef) next.upiRef = posted.upiRef;
   if (!next.vpa && posted.vpa) next.vpa = posted.vpa;
+  if (!next.reimbursement && posted.reimbursement) {
+    next.reimbursement = { ...posted.reimbursement };
+  }
+  if (!next.settlesReimbursementTxId && posted.settlesReimbursementTxId) {
+    next.settlesReimbursementTxId = posted.settlesReimbursementTxId;
+  }
   if ((!next.bucketId || next.bucketId === 'other') && posted.bucketId && posted.bucketId !== 'other') {
     next.bucketId = posted.bucketId;
     next.isSubscription = Boolean(posted.isSubscription || posted.bucketId === 'subscriptions');

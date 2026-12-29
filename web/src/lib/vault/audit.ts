@@ -1,5 +1,6 @@
 import type { Bucket, Currency, Transaction, UserPreferences } from '../types';
 import { classifyCashflowRole, convertCurrency } from './analytics';
+import { getEffectiveSpendAmount } from './reimbursements';
 
 export interface MonthlyCashflowRow {
   monthKey: string; // YYYY-MM
@@ -110,14 +111,25 @@ export function buildMonthlyCashflowTable(
 
     if (role === 'investment') {
       agg.invested += tx.direction === 'debit' ? val : -val;
+      agg.txCount += 1;
     } else if (role === 'income') {
       agg.earned += val;
+      agg.txCount += 1;
     } else if (role === 'refund') {
       agg.spent -= val;
+      agg.txCount += 1;
     } else {
-      agg.spent += val;
+      const eff = getEffectiveSpendAmount(tx);
+      if (eff > 0) {
+        agg.spent += convertCurrency(
+          eff,
+          tx.currency,
+          prefs.displayCurrency,
+          prefs.usdToInrRate,
+        );
+        agg.txCount += 1;
+      }
     }
-    agg.txCount += 1;
   }
 
   const limit = Math.max(0, Math.floor(monthsBack));

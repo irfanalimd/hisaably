@@ -5,6 +5,7 @@
   import CashflowChart from '../components/CashflowChart.svelte';
   import CategoryPickerModal from '../components/CategoryPickerModal.svelte';
   import NotificationBell from '../components/NotificationBell.svelte';
+  import OwedToMeDrawer from '../components/OwedToMeDrawer.svelte';
   import type { Transaction, WindowMode } from '../lib/types';
   import {
     buildBucketBreakdown,
@@ -27,6 +28,7 @@
     type CashflowBucketPoint,
   } from '../lib/vault/analytics';
   import { buildMonthlyCashflowTable } from '../lib/vault/audit';
+  import { summarizeReimbursements } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
@@ -42,6 +44,8 @@
   let budgetModalOpen = $state(false);
   let quickPickerOpen = $state(false);
   let quickPickerTxId = $state<string | null>(null);
+  let owedDrawerOpen = $state(false);
+  const owedSummary = $derived(summarizeReimbursements(vaultStore.vault.transactions, prefs));
 
   const range = $derived(resolveDateRange(vaultStore.windowMode, prefs));
   const accountFilteredTxs = $derived(
@@ -246,6 +250,15 @@
             <span class="px-2 py-0.5 rounded-full surface-subtle text-[11px] tabular">
               Balance {formatMoney(activeAccount.currentBalance, activeAccount.currency)} / {formatMoney(activeAccount.creditLimit, activeAccount.currency)} ({activeCardUtil.toFixed(0)}%)
             </span>
+          {/if}
+          {#if owedSummary.pendingCount > 0}
+            <button
+              type="button"
+              class="px-2 py-0.5 rounded-full bg-[var(--warning-soft)] text-[var(--warning)] text-[11px] font-medium tabular hover:opacity-85 transition-opacity cursor-pointer"
+              onclick={() => (owedDrawerOpen = true)}
+            >
+              Owed to you · {formatMoney(owedSummary.totalPendingDisplay, currency)}
+            </button>
           {/if}
         </div>
 
@@ -1138,6 +1151,7 @@
 </div>
 
 <BudgetPacingModal bind:open={budgetModalOpen} />
+<OwedToMeDrawer bind:open={owedDrawerOpen} />
 
 <CategoryPickerModal
   bind:open={quickPickerOpen}

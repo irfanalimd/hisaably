@@ -908,4 +908,50 @@ describe('Automatic Deduplication, Chase Income Healing & Investments Accuracy',
       status: 'posted',
     });
   });
+
+  it('preserves reimbursement metadata when reconciling a captured UPI debit with a bank row', () => {
+    const captureWithIou: Transaction = {
+      id: 'cap-iou-1',
+      date: '2026-12-28',
+      merchant: 'City Diner',
+      amount: 1200,
+      currency: 'INR',
+      direction: 'debit',
+      bucketId: 'food-dining',
+      source: 'Meta Muse',
+      upiRef: '555666777888',
+      reimbursement: {
+        owedAmount: 800,
+        counterparty: 'Alex',
+        status: 'pending',
+      },
+      importedHash: '2026-12-28|debit|1200.00|INR|citydiner',
+      createdAt: '2026-12-28T19:00:00Z',
+    };
+    const bankRow: Transaction = {
+      id: 'bank-iou-1',
+      date: '2026-12-29',
+      merchant: 'UPI/CITY DINER/555666777888',
+      amount: 1200,
+      currency: 'INR',
+      direction: 'debit',
+      bucketId: 'other',
+      source: 'ICICI Checking PDF',
+      accountId: 'acc-icici-1',
+      upiRef: '555666777888',
+      status: 'posted',
+      importedHash: '2026-12-29|debit|1200.00|INR|upicitydiner',
+      createdAt: '2026-12-30T09:00:00Z',
+    };
+
+    const deduped = deduplicateTransactions([bankRow, captureWithIou]);
+    expect(deduped.removedCount).toBe(1);
+    expect(deduped.transactions).toHaveLength(1);
+    expect(deduped.transactions[0].reimbursement).toEqual({
+      owedAmount: 800,
+      counterparty: 'Alex',
+      status: 'pending',
+    });
+    expect(deduped.transactions[0].accountId).toBe('acc-icici-1');
+  });
 });

@@ -4,6 +4,7 @@ import type {
   CaptureCategorySummary,
   Currency,
   MerchantRule,
+  ReimbursementInfo,
 } from '../types';
 
 export interface DecryptedCapturePayload {
@@ -19,6 +20,8 @@ export interface DecryptedCapturePayload {
   vpa?: string;
   source?: string;
   note?: string;
+  owedAmount?: number;
+  owedBy?: string;
   capturedAt?: string;
 }
 
@@ -298,6 +301,33 @@ export function resolveCapturedCategory(
 }
 
 /**
+ * Converts optional reimbursement fields from a decrypted Quick Capture payload
+ * into a pending ReimbursementInfo object (debit-only, clamped to amount).
+ */
+export function buildCaptureReimbursement(
+  payload: Pick<DecryptedCapturePayload, 'owedAmount' | 'owedBy'>,
+  amount: number,
+  direction: 'debit' | 'credit',
+): ReimbursementInfo | undefined {
+  if (direction !== 'debit' || !Number.isFinite(amount) || amount <= 0) return undefined;
+  const rawBy = payload.owedBy?.trim() ?? '';
+  const hasRawAmt = typeof payload.owedAmount === 'number' && Number.isFinite(payload.owedAmount);
+  const rawAmt = hasRawAmt ? Math.round((payload.owedAmount as number) * 100) / 100 : 0;
+
+  if (!rawBy && rawAmt <= 0) return undefined;
+
+  const owedAmount =
+    rawAmt > 0 ? Math.min(amount, rawAmt) : amount;
+  if (owedAmount <= 0) return undefined;
+
+  return {
+    owedAmount,
+    counterparty: rawBy || 'Someone',
+    status: 'pending',
+  };
+}
+
+/**
  * Generates a concise copy-paste setup prompt for Meta Muse (WhatsApp / app),
  * ChatGPT, Claude, or any custom AI assistant supporting HTTP calls.
  */
@@ -334,6 +364,8 @@ export function buildAiSetupPrompt(opts: {
     `  vpa (optional, payee UPI ID if visible)`,
     `  source (optional, e.g. "Meta Muse" or "GPay")`,
     `  note (optional, short memo)`,
+    `  owedBy (optional, name of friend/group/office if someone owes you back for this payment)`,
+    `  owedAmount (optional, positive number <= amount if only part of the bill is owed back; omit when they owe the full amount)`,
     '',
     'Available categories:',
     catLines,
@@ -341,7 +373,8 @@ export function buildAiSetupPrompt(opts: {
     'Workflow:',
     '1. Whenever I send a GPay/PhonePe/Paytm/UPI screenshot or tell you about a payment (e.g. "40 chai"), extract all visible details — especially the full shop name and the 12-digit UPI reference number.',
     '2. If I wrote a caption or clearly named what it was for (like "groceries", "snacks", or "medical"), pick the matching category and POST it right away.',
-    '3. If the category is unclear, suggest the best guess and ask me once before calling POST.',
-    '4. Reply concisely with the logged amount, merchant, category, and whether the UPI ref was attached.',
+    '3. If I mention paying for someone or splitting a bill (e.g. "food, Alex owes me" or "split 1200 dinner, Alex owes 800"), include owedBy and optional owedAmount.',
+    '4. If the category is unclear, suggest the best guess and ask me once before calling POST.',
+    '5. Reply concisely with the logged amount, merchant, category, and whether the UPI ref was attached.',
   ].join('\n');
 }

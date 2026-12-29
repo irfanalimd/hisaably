@@ -4,6 +4,7 @@
     Check,
     ClipboardPaste,
     FileText,
+    HandCoins,
     Image as ImageIcon,
     Search,
     ShieldCheck,
@@ -22,7 +23,7 @@
     ParsedInvestmentActivityDraft,
     ParsedTransactionDraft,
   } from '../lib/parsers/types';
-  import type { MerchantRule } from '../lib/types';
+  import type { Currency, MerchantRule } from '../lib/types';
   import {
     convertCurrency,
     formatMoney,
@@ -35,11 +36,24 @@
   } from '../lib/vault/dedup';
   import { suggestMerchantPattern } from '../lib/vault/ledger';
   import { deriveHoldingsFromActivities } from '../lib/vault/portfolioAnalytics';
+  import {
+    findReimbursementMatchesForCredit,
+    summarizeReimbursements,
+  } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   vaultStore.registerHoldingsDeriver(deriveHoldingsFromActivities);
 
   const PAGE_SIZE = 60;
+
+  interface DraftReimbursementSuggestion {
+    txId: string;
+    counterparty: string;
+    merchant: string;
+    remainingOwed: number;
+    date: string;
+    currency: Currency;
+  }
 
   interface DraftTx extends ParsedTransactionDraft {
     _uid: string;
@@ -49,6 +63,11 @@
     _accountLabel: string;
     _replacesPendingId?: string;
     _reconcilesTxId?: string;
+    _settlesReimbursementTxId?: string;
+    _suggestedReimbursement?: DraftReimbursementSuggestion;
+    _owedEditorOpen?: boolean;
+    _owedByInput?: string;
+    _owedAmountInput?: string;
   }
 
   interface DraftActivity extends ParsedInvestmentActivityDraft {
@@ -118,6 +137,9 @@
 
   const prefs = $derived(vaultStore.vault.preferences);
   const displayCurrency = $derived(prefs.displayCurrency);
+  const knownCounterparties = $derived(
+    summarizeReimbursements(vaultStore.vault.transactions, prefs).knownCounterparties.slice(0, 5),
+  );
   const hasOpenAIKey = $derived(Boolean(prefs.openaiApiKey?.trim()));
   const serverAvailable = $derived(vaultStore.serverOcr.pdf || vaultStore.serverOcr.image);
   const bucketMap = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
@@ -691,6 +713,7 @@
         }
         finalDrafts.push(d);
       }
+      annotateReimbursementMatches(finalDrafts);
       nextDrafts.length = 0;
       nextDrafts.push(...finalDrafts);
 
@@ -831,6 +854,7 @@
             _replacesPendingId: upgradeId,
           });
         }
+        annotateReimbursementMatches(nextAiDrafts);
         drafts = nextAiDrafts;
         if (fileBadges.length > 0) {
           fileBadges[0] = {
@@ -854,6 +878,67 @@
     } finally {
       aiBusy = false;
     }
+  }
+
+  function annotateReimbursementMatches(list: DraftTx[]) {
+    for (const d of list) {
+      if (d.direction !== 'credit' || d.alreadyImported || d._reconcilesTxId || d._replacesPendingId) {
+        d._suggestedReimbursement = undefined;
+        continue;
+      }
+      const top = findReimbursementMatchesForCredit(d, vaultStore.vault.transactions)[0];
+      d._suggestedReimbursement = top
+        ? {
+            txId: top.tx.id,
+            counterparty: top.counterparty,
+            merchant: top.tx.merchant,
+            remainingOwed: top.remainingOwed,
+            date: top.tx.date,
+            currency: top.tx.currency,
+          }
+        : undefined;
+    }
+  }
+
+  function linkDraftAsPayback(tx: DraftTx) {
+    if (!tx._suggestedReimbursement) return;
+    tx._settlesReimbursementTxId = tx._suggestedReimbursement.txId;
+    tx.bucketId = 'transfers';
+    tx.needsCategoryReview = false;
+  }
+
+  function unlinkDraftPayback(tx: DraftTx) {
+    tx._settlesReimbursementTxId = undefined;
+  }
+
+  function toggleDraftOwedEditor(tx: DraftTx) {
+    if (tx._owedEditorOpen) {
+      tx._owedEditorOpen = false;
+      return;
+    }
+    tx._owedByInput = tx.reimbursement?.counterparty ?? '';
+    tx._owedAmountInput = (tx.reimbursement?.owedAmount ?? tx.amount).toFixed(2);
+    tx._owedEditorOpen = true;
+  }
+
+  function saveDraftReimbursement(tx: DraftTx) {
+    const raw = Number(tx._owedAmountInput);
+    const owed =
+      Number.isFinite(raw) && raw > 0
+        ? Math.min(tx.amount, Math.round(raw * 100) / 100)
+        : Math.round(tx.amount * 100) / 100;
+    if (owed <= 0) return;
+    tx.reimbursement = {
+      owedAmount: owed,
+      counterparty: tx._owedByInput?.trim() || 'Someone',
+      status: 'pending',
+    };
+    tx._owedEditorOpen = false;
+  }
+
+  function clearDraftReimbursement(tx: DraftTx) {
+    tx.reimbursement = undefined;
+    tx._owedEditorOpen = false;
   }
 
   function commitImported() {
@@ -899,6 +984,7 @@
           note: t.note,
           upiRef: t.upiRef,
           vpa: t.vpa,
+          reimbursement: t.reimbursement,
           importedHash: t.importedHash,
           status: 'posted' as const,
         },
@@ -924,6 +1010,7 @@
           note: t.note,
           upiRef: t.upiRef,
           vpa: t.vpa,
+          reimbursement: t.reimbursement,
           importedHash: t.importedHash,
           status: t.status ?? 'posted',
         },
@@ -939,6 +1026,7 @@
         !t._reconcilesTxId &&
         t.amount > 0,
     );
+    const settledCount = selectedTxs.filter((t) => Boolean(t._settlesReimbursementTxId)).length;
     if (selectedTxs.length > 0) {
       const { added, skipped, upgraded, reconciled } = vaultStore.addTransactions(
         selectedTxs.map((t) => ({
@@ -947,7 +1035,7 @@
           amount: t.amount,
           currency: t.currency,
           direction: t.direction,
-          bucketId: t.bucketId,
+          bucketId: t._settlesReimbursementTxId ? 'transfers' : t.bucketId,
           isSubscription: t.isSubscription || t.bucketId === 'subscriptions',
           source: t.source,
           accountId: t.accountId ?? (t.account ? fpToAccountId.get(t.account) : undefined),
@@ -955,6 +1043,8 @@
           note: t.note,
           upiRef: t.upiRef,
           vpa: t.vpa,
+          reimbursement: t.reimbursement,
+          settlesReimbursementTxId: t._settlesReimbursementTxId,
           importedHash: t.importedHash,
           status: t.status,
           _fileIdx: t._fileIdx,
@@ -969,6 +1059,9 @@
             : '') +
           (totalReconciled > 0
             ? ` (${totalReconciled} UPI payment${totalReconciled === 1 ? '' : 's'} matched by UTR)`
+            : '') +
+          (settledCount > 0
+            ? ` (${settledCount} payback${settledCount === 1 ? '' : 's'} settled)`
             : '') +
           (skipped > 0 ? ` (${skipped} duplicate${skipped === 1 ? '' : 's'} skipped)` : ''),
       );
@@ -1764,6 +1857,121 @@
                       </button>
                     {/each}
                   </div>
+                {/if}
+
+                {#if !tx.alreadyImported && tx.direction === 'credit' && tx._suggestedReimbursement}
+                  <div class="mt-2 sm:mt-1.5 sm:pl-6 flex flex-wrap items-center gap-2 text-[11px]">
+                    {#if tx._settlesReimbursementTxId}
+                      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-medium tabular">
+                        <Check class="w-3 h-3 shrink-0" />
+                        Will settle {tx._suggestedReimbursement.counterparty}'s {formatMoney(tx._suggestedReimbursement.remainingOwed, tx._suggestedReimbursement.currency)}
+                      </span>
+                      <button
+                        type="button"
+                        class="btn-ghost px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                        onclick={() => unlinkDraftPayback(tx)}
+                      >
+                        Undo
+                      </button>
+                    {:else}
+                      <span class="inline-flex items-center gap-1.5 text-[var(--text-muted)] tabular">
+                        <HandCoins class="w-3.5 h-3.5 text-[var(--warning)] shrink-0" />
+                        <span>
+                          Looks like payback from <strong class="text-[var(--text)] font-medium">{tx._suggestedReimbursement.counterparty}</strong>
+                          ({tx._suggestedReimbursement.merchant}, {formatMoney(tx._suggestedReimbursement.remainingOwed, tx._suggestedReimbursement.currency)})
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        class="min-h-[28px] px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-semibold hover:opacity-90 transition-opacity"
+                        onclick={() => linkDraftAsPayback(tx)}
+                      >
+                        Settle {tx._suggestedReimbursement.counterparty}
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
+
+                {#if !tx.alreadyImported && tx.direction === 'debit'}
+                  <div class="mt-1.5 sm:pl-6 flex flex-wrap items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium transition-colors tabular {tx.reimbursement
+                        ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
+                        : 'text-[var(--text-faint)] hover:text-[var(--text-muted)] hover:bg-[var(--bg-subtle)]'}"
+                      onclick={() => toggleDraftOwedEditor(tx)}
+                    >
+                      <HandCoins class="w-3 h-3 shrink-0" />
+                      {#if tx.reimbursement}
+                        Owed {formatMoney(tx.reimbursement.owedAmount, tx.currency)} · {tx.reimbursement.counterparty}
+                      {:else}
+                        Owed?
+                      {/if}
+                    </button>
+                  </div>
+
+                  {#if tx._owedEditorOpen}
+                    <div class="mt-2 sm:ml-6 surface-subtle rounded-xl p-2.5 space-y-2 text-[11px]">
+                      {#if knownCounterparties.length > 0}
+                        <div class="flex flex-wrap items-center gap-1">
+                          {#each knownCounterparties as person (person)}
+                            <button
+                              type="button"
+                              class="px-2 py-0.5 rounded-full font-medium transition-colors {(tx._owedByInput ?? '').trim().toLowerCase() === person.toLowerCase()
+                                ? 'bg-[var(--text)] text-[var(--bg)]'
+                                : 'surface text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                              onclick={() => (tx._owedByInput = person)}
+                            >
+                              {person}
+                            </button>
+                          {/each}
+                        </div>
+                      {/if}
+                      <div class="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          class="input-clean py-1 px-2 text-xs flex-1 min-w-[120px]"
+                          placeholder="Who owes you?"
+                          aria-label="Who owes you"
+                          bind:value={tx._owedByInput}
+                        />
+                        <input
+                          type="number"
+                          inputmode="decimal"
+                          step="0.01"
+                          min="0.01"
+                          max={tx.amount}
+                          class="input-clean py-1 px-2 text-xs w-[96px] text-right tabular font-semibold"
+                          aria-label="Owed amount"
+                          bind:value={tx._owedAmountInput}
+                        />
+                        <button
+                          type="button"
+                          class="btn-accent px-2.5 py-1 text-[11px]"
+                          onclick={() => saveDraftReimbursement(tx)}
+                        >
+                          Save
+                        </button>
+                        {#if tx.reimbursement}
+                          <button
+                            type="button"
+                            class="btn-ghost px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--danger)]"
+                            onclick={() => clearDraftReimbursement(tx)}
+                          >
+                            Remove
+                          </button>
+                        {:else}
+                          <button
+                            type="button"
+                            class="btn-ghost px-2 py-1 text-[11px] text-[var(--text-muted)]"
+                            onclick={() => (tx._owedEditorOpen = false)}
+                          >
+                            Cancel
+                          </button>
+                        {/if}
+                      </div>
+                    </div>
+                  {/if}
                 {/if}
               </div>
             {/each}

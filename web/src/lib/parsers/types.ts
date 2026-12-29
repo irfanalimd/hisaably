@@ -1,4 +1,4 @@
-import type { AccountType, AssetClass, Currency, InvestmentActivityKind } from '../types';
+import type { AccountType, AssetClass, Currency, InvestmentActivityKind, ReimbursementInfo } from '../types';
 
 export type DetectedDocumentKind =
   | 'sbi_statement'
@@ -55,6 +55,7 @@ export interface ParsedTransactionDraft {
   upiRef?: string;
   vpa?: string;
   accountLast4?: string;
+  reimbursement?: ReimbursementInfo;
   importedHash: string;
   selected: boolean;
   alreadyImported?: boolean;

@@ -2,6 +2,7 @@
   import { Search, Sparkles, X } from 'lucide-svelte';
   import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import { answerVaultQueryLocal, type QueryAnswer } from '../lib/vault/queryEngine';
+  import { summarizeReimbursements } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   let { open = $bindable(false) }: { open: boolean } = $props();
@@ -14,6 +15,9 @@
     if (insts.some((i) => /robinhood/i.test(i))) base.push('Robinhood spending YTD');
     if (insts.some((i) => /chase/i.test(i))) base.push('Chase spending YTD');
     if (insts.some((i) => /america/i.test(i))) base.push('BofA spending');
+    if (summarizeReimbursements(vaultStore.vault.transactions, vaultStore.vault.preferences).pendingCount > 0) {
+      base.push('Who owes me money?');
+    }
     base.push('Subscriptions', 'Net worth snapshot');
     return base;
   });

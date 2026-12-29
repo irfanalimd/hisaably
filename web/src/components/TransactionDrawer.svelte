@@ -1,8 +1,10 @@
 <script lang="ts">
   import {
     Check,
+    HandCoins,
     Plus,
     Repeat,
+    RotateCcw,
     Scissors,
     Sparkles,
     Tag,
@@ -10,9 +12,14 @@
     X,
   } from 'lucide-svelte';
   import { swipeToDismiss } from '../lib/ui/sheetSwipe';
-  import type { Bucket, Currency } from '../lib/types';
+  import type { Bucket, Currency, ReimbursementInfo } from '../lib/types';
   import { formatMoney, getBucketDisplayPath } from '../lib/vault/analytics';
   import { suggestMerchantPattern } from '../lib/vault/ledger';
+  import {
+    findReimbursementMatchesForCredit,
+    getRemainingOwedAmount,
+    summarizeReimbursements,
+  } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   let {
@@ -45,6 +52,15 @@
   let note = $state('');
   let tagToAdd = $state('');
 
+  // Reimbursement editor state
+  let reimbEnabled = $state(false);
+  let reimbCounterparty = $state('');
+  let reimbMode = $state<'full' | 'partial'>('full');
+  let reimbOwedAmount = $state('');
+  let partialSettleOpen = $state(false);
+  let partialSettleInput = $state('');
+  let linkDebitTargetId = $state('');
+
   // Rule & status feedback
   let ruleNotice = $state('');
   let saveError = $state('');
@@ -62,6 +78,44 @@
   );
 
   const bucketMap = $derived(new Map(vaultStore.vault.buckets.map((b) => [b.id, b])));
+  const knownCounterparties = $derived(
+    summarizeReimbursements(vaultStore.vault.transactions, vaultStore.vault.preferences)
+      .knownCounterparties.slice(0, 5),
+  );
+  const linkedDebitTx = $derived(
+    tx?.settlesReimbursementTxId
+      ? vaultStore.vault.transactions.find((t) => t.id === tx.settlesReimbursementTxId) ?? null
+      : null,
+  );
+  const linkedPaybackCredits = $derived(
+    tx?.reimbursement?.settledByTxIds?.length
+      ? tx.reimbursement.settledByTxIds
+          .map((id) => vaultStore.vault.transactions.find((t) => t.id === id))
+          .filter((item): item is NonNullable<typeof item> => Boolean(item))
+      : [],
+  );
+  const openDebitsSameCurrency = $derived(
+    tx && direction === 'credit'
+      ? vaultStore.vault.transactions.filter(
+          (t) =>
+            t.direction === 'debit' &&
+            t.reimbursement?.status === 'pending' &&
+            getRemainingOwedAmount(t) > 0 &&
+            t.currency === currency,
+        )
+      : [],
+  );
+  const parsedAmountNum = $derived(Number(amount));
+  const parsedOwedNum = $derived(Number(reimbOwedAmount));
+  const previewYourShare = $derived.by(() => {
+    if (!Number.isFinite(parsedAmountNum) || parsedAmountNum <= 0) return null;
+    if (reimbMode === 'full') return 0;
+    if (!Number.isFinite(parsedOwedNum) || parsedOwedNum <= 0) return parsedAmountNum;
+    return Math.max(
+      0,
+      Math.round((parsedAmountNum - Math.min(parsedAmountNum, parsedOwedNum)) * 100) / 100,
+    );
+  });
 
   // Flat hierarchical bucket options for clean dropdowns without {@const}
   const bucketOptions = $derived.by(() => {
@@ -143,6 +197,19 @@
       ruleNotice = '';
       saveError = '';
       confirmDelete = false;
+      reimbEnabled = Boolean(tx.reimbursement);
+      reimbCounterparty = tx.reimbursement?.counterparty ?? '';
+      reimbMode =
+        tx.reimbursement && tx.reimbursement.owedAmount < tx.amount - 0.005 ? 'partial' : 'full';
+      reimbOwedAmount = tx.reimbursement ? tx.reimbursement.owedAmount.toFixed(2) : '';
+      partialSettleOpen = false;
+      partialSettleInput = tx.reimbursement ? getRemainingOwedAmount(tx).toFixed(2) : '';
+      if (tx.direction === 'credit' && !tx.settlesReimbursementTxId) {
+        const topMatch = findReimbursementMatchesForCredit(tx, vaultStore.vault.transactions)[0];
+        linkDebitTargetId = topMatch?.tx.id ?? '';
+      } else {
+        linkDebitTargetId = '';
+      }
       initSplitLegs(tx.amount, tx.bucketId);
     }
   });
@@ -163,6 +230,29 @@
       saveError = 'Enter a valid positive amount.';
       return;
     }
+
+    let reimbursement: ReimbursementInfo | undefined;
+    if (direction === 'debit' && reimbEnabled) {
+      const rawOwed = reimbMode === 'full' ? parsedAmount : Number(reimbOwedAmount);
+      const owedAmt =
+        Number.isFinite(rawOwed) && rawOwed > 0
+          ? Math.min(parsedAmount, Math.round(rawOwed * 100) / 100)
+          : parsedAmount;
+      if (tx.reimbursement) {
+        reimbursement = {
+          ...tx.reimbursement,
+          owedAmount: owedAmt,
+          counterparty: reimbCounterparty.trim() || 'Someone',
+        };
+      } else {
+        reimbursement = {
+          owedAmount: owedAmt,
+          counterparty: reimbCounterparty.trim() || 'Someone',
+          status: 'pending',
+        };
+      }
+    }
+
     vaultStore.updateTransaction(tx.id, {
       merchant: merchant.trim(),
       date,
@@ -174,8 +264,27 @@
       extraBucketIds,
       isSubscription,
       note,
+      reimbursement,
     });
     open = false;
+  }
+
+  function applyPartialSettle() {
+    if (!tx) return;
+    const val = Number(partialSettleInput);
+    if (!Number.isFinite(val) || val <= 0) return;
+    const rem = getRemainingOwedAmount(tx);
+    vaultStore.settleReimbursement(tx.id, Math.min(rem, val));
+    partialSettleOpen = false;
+  }
+
+  function linkCreditAsPayback() {
+    if (!tx || !linkDebitTargetId) return;
+    const debit = vaultStore.vault.transactions.find((t) => t.id === linkDebitTargetId);
+    if (!debit) return;
+    const rem = getRemainingOwedAmount(debit);
+    vaultStore.settleReimbursement(debit.id, Math.min(tx.amount, rem), tx.id);
+    bucketId = 'transfers';
   }
 
   function addCrossTag() {
@@ -556,6 +665,251 @@
                 aria-label="Mark as recurring"
               />
             </div>
+
+            <!-- Reimbursement / Owed to Me -->
+            {#if direction === 'debit'}
+              <div class="surface-subtle rounded-xl p-3.5 space-y-3">
+                <div class="flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-2">
+                    <HandCoins class="w-3.5 h-3.5 text-[var(--warning)]" />
+                    <div>
+                      <div class="text-xs font-medium">Someone owes me for this</div>
+                      <div class="text-[10px] text-[var(--text-faint)]">
+                        Excludes the owed share from your spending right away
+                      </div>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    class="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                    bind:checked={reimbEnabled}
+                    aria-label="Mark as reimbursable"
+                  />
+                </div>
+
+                {#if reimbEnabled}
+                  {#if knownCounterparties.length > 0}
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      {#each knownCounterparties as person (person)}
+                        <button
+                          type="button"
+                          class="px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors {reimbCounterparty.trim().toLowerCase() === person.toLowerCase()
+                            ? 'bg-[var(--text)] text-[var(--bg)]'
+                            : 'surface text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                          onclick={() => (reimbCounterparty = person)}
+                        >
+                          {person}
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
+
+                  <input
+                    type="text"
+                    class="input-clean w-full text-xs"
+                    placeholder="Who owes you? (e.g. Alex, Office, Parents)"
+                    aria-label="Who owes you"
+                    bind:value={reimbCounterparty}
+                  />
+
+                  <div class="grid grid-cols-2 rounded-full bg-[var(--bg-elevated)] p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      class="py-1 rounded-full transition-colors {reimbMode === 'full'
+                        ? 'bg-[var(--text)] text-[var(--bg)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                      onclick={() => (reimbMode = 'full')}
+                    >
+                      Full bill
+                    </button>
+                    <button
+                      type="button"
+                      class="py-1 rounded-full transition-colors {reimbMode === 'partial'
+                        ? 'bg-[var(--text)] text-[var(--bg)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                      onclick={() => {
+                        reimbMode = 'partial';
+                        if (!reimbOwedAmount && Number.isFinite(parsedAmountNum) && parsedAmountNum > 0) {
+                          reimbOwedAmount = (Math.round((parsedAmountNum / 2) * 100) / 100).toFixed(2);
+                        }
+                      }}
+                    >
+                      Part of bill
+                    </button>
+                  </div>
+
+                  {#if reimbMode === 'partial'}
+                    <div class="flex items-center gap-2">
+                      <label class="text-[11px] text-[var(--text-muted)] shrink-0" for="td-owed-amount">
+                        Owed back
+                      </label>
+                      <input
+                        id="td-owed-amount"
+                        type="number"
+                        inputmode="decimal"
+                        step="0.01"
+                        min="0.01"
+                        max={Number.isFinite(parsedAmountNum) && parsedAmountNum > 0 ? parsedAmountNum : undefined}
+                        class="input-clean flex-1 min-w-0 py-1.5 text-right text-xs font-semibold tabular"
+                        bind:value={reimbOwedAmount}
+                      />
+                    </div>
+                  {/if}
+
+                  {#if previewYourShare !== null}
+                    <div class="flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular">
+                      <span>Your spend</span>
+                      <strong class="text-[var(--text)]">{formatMoney(previewYourShare, currency)}</strong>
+                    </div>
+                  {/if}
+
+                  {#if tx.reimbursement}
+                    <div class="pt-2 hairline-t space-y-2">
+                      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <span
+                          class="px-2 py-0.5 rounded-full font-semibold {tx.reimbursement.status === 'settled'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : tx.reimbursement.status === 'written_off'
+                              ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)]'
+                              : 'bg-[var(--warning-soft)] text-[var(--warning)]'}"
+                        >
+                          {#if tx.reimbursement.status === 'pending'}
+                            Pending · {formatMoney(getRemainingOwedAmount(tx), tx.currency)} left
+                          {:else if tx.reimbursement.status === 'settled'}
+                            Paid back{tx.reimbursement.settledAt ? ` · ${tx.reimbursement.settledAt}` : ''}
+                          {:else}
+                            Counted as spend
+                          {/if}
+                        </span>
+                      </div>
+
+                      {#if linkedPaybackCredits.length > 0}
+                        <div class="space-y-1">
+                          {#each linkedPaybackCredits as cred (cred.id)}
+                            <div class="flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular">
+                              <span class="truncate">{cred.date} · {cred.merchant}</span>
+                              <span class="font-medium text-[var(--accent)] shrink-0">
+                                +{formatMoney(cred.amount, cred.currency)}
+                              </span>
+                            </div>
+                          {/each}
+                        </div>
+                      {/if}
+
+                      {#if tx.reimbursement.status === 'pending'}
+                        {#if partialSettleOpen}
+                          <div class="flex items-center gap-2">
+                            <input
+                              type="number"
+                              inputmode="decimal"
+                              step="0.01"
+                              min="0.01"
+                              max={getRemainingOwedAmount(tx)}
+                              class="input-clean py-1 px-2 text-xs flex-1 min-w-0 text-right tabular"
+                              placeholder="Amount received"
+                              aria-label="Partial payback amount"
+                              bind:value={partialSettleInput}
+                            />
+                            <button
+                              type="button"
+                              class="btn-accent px-3 py-1 text-[11px]"
+                              onclick={applyPartialSettle}
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              class="btn-ghost px-2 py-1 text-[11px]"
+                              onclick={() => (partialSettleOpen = false)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        {:else}
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              class="px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold inline-flex items-center gap-1"
+                              onclick={() => vaultStore.settleReimbursement(tx.id)}
+                            >
+                              <Check class="w-3 h-3" />
+                              Mark Paid
+                            </button>
+                            <button
+                              type="button"
+                              class="px-2.5 py-1 rounded-full surface text-[var(--text-muted)] hover:text-[var(--text)] text-[11px] font-medium"
+                              onclick={() => {
+                                partialSettleInput = getRemainingOwedAmount(tx).toFixed(2);
+                                partialSettleOpen = true;
+                              }}
+                            >
+                              Partial Payback
+                            </button>
+                            <button
+                              type="button"
+                              class="px-2.5 py-1 rounded-full btn-ghost text-[var(--text-muted)] hover:text-[var(--text)] text-[11px] font-medium"
+                              onclick={() => vaultStore.writeOffReimbursement(tx.id)}
+                            >
+                              Count as my spend
+                            </button>
+                          </div>
+                        {/if}
+                      {:else}
+                        <button
+                          type="button"
+                          class="px-2.5 py-1 rounded-full surface text-[var(--text-muted)] hover:text-[var(--text)] text-[11px] font-medium inline-flex items-center gap-1"
+                          onclick={() => vaultStore.reopenReimbursement(tx.id)}
+                        >
+                          <RotateCcw class="w-3 h-3" />
+                          Reopen as Pending
+                        </button>
+                      {/if}
+                    </div>
+                  {/if}
+                {/if}
+              </div>
+            {:else if linkedDebitTx}
+              <div class="surface-subtle rounded-xl p-3.5 flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="text-xs font-medium text-[var(--accent)]">Linked payback</div>
+                  <div class="text-[11px] text-[var(--text-muted)] truncate mt-0.5 tabular">
+                    {linkedDebitTx.reimbursement?.counterparty ?? 'Someone'} · {linkedDebitTx.merchant} ({linkedDebitTx.date})
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="px-2.5 py-1 rounded-full surface text-[11px] font-medium hover:border-[var(--text)] shrink-0"
+                  onclick={() => vaultStore.unlinkReimbursementCredit(tx.id)}
+                >
+                  Unlink
+                </button>
+              </div>
+            {:else if openDebitsSameCurrency.length > 0}
+              <div class="surface-subtle rounded-xl p-3.5 space-y-2">
+                <div class="flex items-center gap-1.5 text-xs font-medium">
+                  <HandCoins class="w-3.5 h-3.5 text-[var(--warning)]" />
+                  Received payback?
+                </div>
+                <div class="flex items-center gap-2">
+                  <select class="input-clean flex-1 py-1.5 text-xs min-w-0" bind:value={linkDebitTargetId}>
+                    <option value="">Select open expense...</option>
+                    {#each openDebitsSameCurrency as openTx (openTx.id)}
+                      <option value={openTx.id}>
+                        {openTx.reimbursement?.counterparty ?? 'Someone'} · {openTx.merchant} ({formatMoney(getRemainingOwedAmount(openTx), openTx.currency)})
+                      </option>
+                    {/each}
+                  </select>
+                  <button
+                    type="button"
+                    class="btn-accent px-3 py-1.5 text-[11px] shrink-0 disabled:opacity-40"
+                    disabled={!linkDebitTargetId}
+                    onclick={linkCreditAsPayback}
+                  >
+                    Link as Payback
+                  </button>
+                </div>
+              </div>
+            {/if}
 
             <!-- Notes -->
             <label class="block space-y-1">

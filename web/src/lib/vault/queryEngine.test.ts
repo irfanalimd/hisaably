@@ -228,4 +228,82 @@ describe('Local-First Ask Hisaably Query Engine', () => {
     expect(nw.metric).toBe('$1,450.00');
     expect(nw.rows.some((r) => r.label === 'BofA Checking')).toBe(true);
   });
+
+  it('answers Owed to Me queries and excludes owed share from category/top spend queries', () => {
+    const base = createEmptyVault();
+    base.preferences.displayCurrency = 'INR';
+    base.transactions = [
+      {
+        id: 'r1',
+        date: '2026-10-12',
+        merchant: 'City Diner',
+        amount: 1200,
+        currency: 'INR',
+        direction: 'debit',
+        bucketId: 'food-dining',
+        source: 'ICICI Checking',
+        reimbursement: { owedAmount: 800, counterparty: 'Alex', status: 'pending' },
+        createdAt: '2026-10-12T12:00:00Z',
+      },
+      {
+        id: 'r2',
+        date: '2026-10-15',
+        merchant: 'Corner Cafe',
+        amount: 500,
+        currency: 'INR',
+        direction: 'debit',
+        bucketId: 'food-dining',
+        source: 'GPay',
+        reimbursement: { owedAmount: 500, counterparty: 'Sam', status: 'pending' },
+        createdAt: '2026-10-15T12:00:00Z',
+      },
+      {
+        id: 'r3',
+        date: '2026-10-16',
+        merchant: 'Alex Payback',
+        amount: 300,
+        currency: 'INR',
+        direction: 'credit',
+        bucketId: 'transfers',
+        source: 'UPI',
+        settlesReimbursementTxId: 'r1',
+        createdAt: '2026-10-16T12:00:00Z',
+      },
+    ];
+    // Simulate partial payback already recorded on r1 -> Alex owes 500, Sam owes 500
+    base.transactions[0].reimbursement = {
+      owedAmount: 800,
+      counterparty: 'Alex',
+      status: 'pending',
+      settledAmount: 300,
+      settledByTxIds: ['r3'],
+    };
+
+    const oct20 = new Date(2026, 9, 20);
+    const who = answerVaultQueryLocal('Who owes me money?', base, '30d', oct20);
+    expect(who.headline).toBe('Owed to Me');
+    expect(who.metric).toContain('1,000');
+    expect(who.rows).toHaveLength(2);
+
+    const alex = answerVaultQueryLocal('How much does Alex owe me?', base, '30d', oct20);
+    expect(alex.headline).toBe('Alex owes you');
+    expect(alex.metric).toContain('500');
+    expect(alex.rows[0].label).toBe('City Diner');
+
+    // Category spend should count only your ₹400 share of City Diner (Corner Cafe fully excluded)
+    const dining = answerVaultQueryLocal('Dining Out spend this month', base, '30d', oct20);
+    expect(dining.metric).toContain('400');
+    expect(dining.rows).toHaveLength(1);
+
+    const top = answerVaultQueryLocal('Top expenses this month', base, '30d', oct20);
+    expect(top.metric).toContain('400');
+    expect(top.rows).toHaveLength(1);
+
+    // Settled empty state
+    const settledVault = createEmptyVault();
+    settledVault.preferences.displayCurrency = 'USD';
+    const empty = answerVaultQueryLocal('Who owes me money?', settledVault, '30d', oct20);
+    expect(empty.metric).toBe('$0.00');
+    expect(empty.detail).toContain('All settled up');
+  });
 });

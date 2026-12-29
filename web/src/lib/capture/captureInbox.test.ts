@@ -3,6 +3,7 @@ import { createEmptyVault } from '../vault/defaults';
 import {
   buildAiSetupPrompt,
   buildCaptureCategoryCatalog,
+  buildCaptureReimbursement,
   matchesOwnUpiHandle,
   normalizeUpiRef,
   resolveCapturedCategory,
@@ -95,7 +96,29 @@ describe('Quick Capture inbox helpers', () => {
     expect(prompt).toContain('https://finance.example.com/api/v1/capture');
     expect(prompt).toContain('Authorization Header: Bearer hsb_cap_synthetic_token');
     expect(prompt).toContain('upiRef');
+    expect(prompt).toContain('owedBy');
+    expect(prompt).toContain('owedAmount');
     expect(prompt).toContain('groceries');
     expect(prompt).toContain('health');
+  });
+
+  it('builds ReimbursementInfo from decrypted capture payloads safely', () => {
+    expect(buildCaptureReimbursement({ owedBy: 'Alex' }, 600, 'debit')).toEqual({
+      owedAmount: 600,
+      counterparty: 'Alex',
+      status: 'pending',
+    });
+    expect(buildCaptureReimbursement({ owedBy: ' Sam ', owedAmount: 800.456 }, 1200, 'debit')).toEqual({
+      owedAmount: 800.46,
+      counterparty: 'Sam',
+      status: 'pending',
+    });
+    expect(buildCaptureReimbursement({ owedAmount: 900 }, 500, 'debit')).toEqual({
+      owedAmount: 500,
+      counterparty: 'Someone',
+      status: 'pending',
+    });
+    expect(buildCaptureReimbursement({ owedBy: 'Alex', owedAmount: 500 }, 500, 'credit')).toBeUndefined();
+    expect(buildCaptureReimbursement({}, 500, 'debit')).toBeUndefined();
   });
 });
