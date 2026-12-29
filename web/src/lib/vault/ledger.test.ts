@@ -270,4 +270,34 @@ describe('Recurring Calendar & Segregated Burn Summary', () => {
     expect(summary.fixedBillsMonthly).toBeCloseTo(2400 + 100, 2); // Rent + Quarterly 300/3
     expect(summary.totalMonthlyFixed).toBeCloseTo(2520, 2);
   });
+
+  it('reopens a settled reimbursement to pending and clears settledAt when owedAmount is raised', () => {
+    const settledDebit = makeTx({
+      id: 'd-reimb',
+      amount: 1000,
+      currency: 'INR',
+      direction: 'debit',
+      reimbursement: {
+        owedAmount: 500,
+        settledAmount: 500,
+        counterparty: 'Alex',
+        status: 'settled',
+        settledAt: '2026-03-16',
+        settledByTxIds: ['c-1'],
+      },
+    });
+
+    const patched = applyTransactionPatch(settledDebit, {
+      reimbursement: {
+        ...settledDebit.reimbursement!,
+        owedAmount: 800,
+      },
+    });
+
+    expect(patched.reimbursement?.owedAmount).toBe(800);
+    expect(patched.reimbursement?.settledAmount).toBe(500);
+    expect(patched.reimbursement?.status).toBe('pending');
+    expect(patched.reimbursement?.settledAt).toBeUndefined();
+    expect(patched.reimbursement?.settledByTxIds).toEqual(['c-1']);
+  });
 });

@@ -6,6 +6,7 @@ import {
   inferPortfolioAssetClass,
   isLikelyPortfolioLotTable,
   parsePortfolioLotDate,
+  parsePortfolioLotText,
 } from './portfolioSheetParser';
 
 const DETAILED_PORTFOLIO_OCR = [
@@ -391,5 +392,20 @@ describe('Personal Portfolio Lot Sheet Parser', () => {
         '2  MSFT  $300.00',
       ].join('\n'),
     );
+  });
+
+  it('parses longer NSE/BSE ticker symbols such as BAJFINANCE.NS and TATAMOTORS.NS', () => {
+    const text = [
+      'Date  Symbol  Name  Price (Avg)  Price Paid  Shares',
+      '05 Mar 2026  BAJFINANCE.NS  Bajaj Finance  ₹6,800.00  ₹13,600.00  2',
+      '06 Mar 2026  TATAMOTORS.NS  Tata Motors  ₹950.00  ₹9,500.00  10',
+    ].join('\n');
+
+    const res = parsePortfolioLotText('india-lots.png', text);
+    expect(res.activities).toHaveLength(2);
+    expect(res.activities.map((a) => a.ticker)).toEqual(['BAJFINANCE.NS', 'TATAMOTORS.NS']);
+    expect(res.activities[0].currency).toBe('INR');
+    expect(res.activities[0].amount).toBe(-13600);
+    expect(res.activities[1].quantity).toBe(10);
   });
 });

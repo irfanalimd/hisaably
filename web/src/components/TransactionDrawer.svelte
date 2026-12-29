@@ -95,7 +95,7 @@
       : [],
   );
   const openDebitsSameCurrency = $derived(
-    tx && direction === 'credit'
+    tx && tx.direction === 'credit' && direction === 'credit'
       ? vaultStore.vault.transactions.filter(
           (t) =>
             t.direction === 'debit' &&

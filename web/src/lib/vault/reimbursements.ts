@@ -187,6 +187,129 @@ export function applyReimbursementReopen(tx: Transaction): Transaction {
   return { ...tx, reimbursement: nextReimb };
 }
 
+export function unlinkCreditFromDebit(
+  debit: Transaction,
+  creditId: string,
+  removedCreditAmount: number,
+  remainingTransactions: Transaction[],
+): Transaction {
+  if (!debit.reimbursement) return debit;
+  const nextIds = (debit.reimbursement.settledByTxIds ?? []).filter((id) => id !== creditId);
+  const nextIdSet = new Set(nextIds);
+  let remainingLinkedSum = 0;
+  if (nextIdSet.size > 0) {
+    for (const tx of remainingTransactions) {
+      if (nextIdSet.has(tx.id) && tx.direction === 'credit') {
+        remainingLinkedSum += tx.amount;
+      }
+    }
+  }
+  const prevSettled = getSettledOwedAmount(debit);
+  const owed = clampedOwed(debit);
+  const nextSettled = Math.min(
+    owed,
+    Math.max(remainingLinkedSum, Math.max(0, roundMoney(prevSettled - Math.max(0, removedCreditAmount)))),
+  );
+  const shouldReopen =
+    debit.reimbursement.status === 'settled' && nextSettled < owed - 0.005;
+  return {
+    ...debit,
+    reimbursement: {
+      ...debit.reimbursement,
+      settledAmount: nextSettled > 0 ? nextSettled : undefined,
+      settledByTxIds: nextIds.length > 0 ? nextIds : undefined,
+      status: shouldReopen ? 'pending' : debit.reimbursement.status,
+      settledAt: shouldReopen ? undefined : debit.reimbursement.settledAt,
+    },
+  };
+}
+
+export function cleanupReimbursementLinksOnRemoval(
+  remaining: Transaction[],
+  removed: Transaction[],
+): Transaction[] {
+  if (removed.length === 0) return remaining;
+  const removedDebitIds = new Set<string>();
+  const unlinkedCreditIds = new Set<string>();
+  const removedCreditsByDebit = new Map<string, { ids: Set<string>; amount: number }>();
+
+  for (const tx of removed) {
+    if (tx.reimbursement) {
+      removedDebitIds.add(tx.id);
+      if (tx.reimbursement.settledByTxIds?.length) {
+        for (const cid of tx.reimbursement.settledByTxIds) {
+          unlinkedCreditIds.add(cid);
+        }
+      }
+    }
+    if (tx.settlesReimbursementTxId) {
+      const entry = removedCreditsByDebit.get(tx.settlesReimbursementTxId) ?? {
+        ids: new Set<string>(),
+        amount: 0,
+      };
+      entry.ids.add(tx.id);
+      entry.amount += tx.amount;
+      removedCreditsByDebit.set(tx.settlesReimbursementTxId, entry);
+    }
+  }
+
+  if (removedDebitIds.size === 0 && unlinkedCreditIds.size === 0 && removedCreditsByDebit.size === 0) {
+    return remaining;
+  }
+
+  // First pass: unlink any remaining credits whose target debit was removed
+  const out = remaining.map((tx) => {
+    if (
+      tx.settlesReimbursementTxId &&
+      (unlinkedCreditIds.has(tx.id) || removedDebitIds.has(tx.settlesReimbursementTxId))
+    ) {
+      return { ...tx, settlesReimbursementTxId: undefined };
+    }
+    return tx;
+  });
+
+  // Second pass: recompute settled amounts on remaining debits that lost linked credit(s)
+  if (removedCreditsByDebit.size > 0) {
+    for (let i = 0; i < out.length; i++) {
+      const tx = out[i];
+      const credRemoval = removedCreditsByDebit.get(tx.id);
+      if (!credRemoval || !tx.reimbursement) continue;
+      const nextIds = (tx.reimbursement.settledByTxIds ?? []).filter(
+        (id) => !credRemoval.ids.has(id),
+      );
+      const nextIdSet = new Set(nextIds);
+      let remainingLinkedSum = 0;
+      if (nextIdSet.size > 0) {
+        for (const cand of out) {
+          if (nextIdSet.has(cand.id) && cand.direction === 'credit') {
+            remainingLinkedSum += cand.amount;
+          }
+        }
+      }
+      const prevSettled = getSettledOwedAmount(tx);
+      const owed = clampedOwed(tx);
+      const nextSettled = Math.min(
+        owed,
+        Math.max(remainingLinkedSum, Math.max(0, roundMoney(prevSettled - Math.max(0, credRemoval.amount)))),
+      );
+      const shouldReopen =
+        tx.reimbursement.status === 'settled' && nextSettled < owed - 0.005;
+      out[i] = {
+        ...tx,
+        reimbursement: {
+          ...tx.reimbursement,
+          settledAmount: nextSettled > 0 ? nextSettled : undefined,
+          settledByTxIds: nextIds.length > 0 ? nextIds : undefined,
+          status: shouldReopen ? 'pending' : tx.reimbursement.status,
+          settledAt: shouldReopen ? undefined : tx.reimbursement.settledAt,
+        },
+      };
+    }
+  }
+
+  return out;
+}
+
 export function summarizeReimbursements(
   transactions: Transaction[],
   prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,

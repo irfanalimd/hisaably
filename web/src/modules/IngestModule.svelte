@@ -15,7 +15,6 @@
     X,
   } from 'lucide-svelte';
   import { onMount } from 'svelte';
-  import { buildInvestmentActivityHash } from '../lib/parsers/brokerageCsvParser';
   import { isLikelyCsvText } from '../lib/parsers/csvParser';
   import { parseWithOpenAI } from '../lib/parsers/openaiFallback';
   import { ingestFile } from '../lib/parsers/pipeline';
@@ -631,6 +630,18 @@
           return {
             ...t,
             bucketId: resolveBucketIdForVault(t.bucketId, vaultStore.vault.buckets),
+            suggestedBucketId: t.suggestedBucketId
+              ? resolveBucketIdForVault(t.suggestedBucketId, vaultStore.vault.buckets)
+              : undefined,
+            suggestedAlternatives: t.suggestedAlternatives
+              ? Array.from(
+                  new Set(
+                    t.suggestedAlternatives.map((id) =>
+                      resolveBucketIdForVault(id, vaultStore.vault.buckets),
+                    ),
+                  ),
+                )
+              : undefined,
             accountId: matchedAccount?.id,
             account: rowFp,
             alreadyImported: false,
@@ -759,6 +770,21 @@
           a.broker = preferredPortfolio;
           a._accountFp = fp;
           a.importedHash = '';
+        }
+        const customFileIndices = new Set(customActs.map((a) => a._fileIdx));
+        for (const fb of badges) {
+          if (
+            customFileIndices.has(fb.index) &&
+            fb.accountHint?.type === 'brokerage' &&
+            fb.accountHint.institution.toLowerCase() !== 'robinhood'
+          ) {
+            fb.accountHint = {
+              ...fb.accountHint,
+              institution: preferredPortfolio,
+              suggestedName: preferredPortfolio,
+              fingerprint: fp,
+            };
+          }
         }
       }
 
@@ -890,6 +916,18 @@
           nextAiDrafts.push({
             ...t,
             bucketId: resolveBucketIdForVault(t.bucketId, vaultStore.vault.buckets),
+            suggestedBucketId: t.suggestedBucketId
+              ? resolveBucketIdForVault(t.suggestedBucketId, vaultStore.vault.buckets)
+              : undefined,
+            suggestedAlternatives: t.suggestedAlternatives
+              ? Array.from(
+                  new Set(
+                    t.suggestedAlternatives.map((id) =>
+                      resolveBucketIdForVault(id, vaultStore.vault.buckets),
+                    ),
+                  ),
+                )
+              : undefined,
             accountId: matched?.id,
             account: t.account ?? fallbackHint?.fingerprint,
             alreadyImported,
@@ -1037,11 +1075,27 @@
     const clean = rawName.trim() || 'Personal Portfolio';
     activityPortfolioName = clean;
     const fp = `${clean.toLowerCase().replace(/[^a-z0-9]/g, '') || 'personalportfolio'}:brokerage:default`;
+    const customFileIndices = new Set<number>();
     for (const a of activityDrafts) {
       if ((a.broker || '').trim().toLowerCase() === 'robinhood') continue;
       a.broker = clean;
       a._accountFp = fp;
       a.importedHash = '';
+      customFileIndices.add(a._fileIdx);
+    }
+    for (const fb of fileBadges) {
+      if (
+        customFileIndices.has(fb.index) &&
+        fb.accountHint?.type === 'brokerage' &&
+        fb.accountHint.institution.toLowerCase() !== 'robinhood'
+      ) {
+        fb.accountHint = {
+          ...fb.accountHint,
+          institution: clean,
+          suggestedName: clean,
+          fingerprint: fp,
+        };
+      }
     }
     reclassifyStagedActivities();
   }
@@ -1124,7 +1178,8 @@
   }
 
   function finishActivityEdit(act: DraftActivity) {
-    act.ticker = (act.ticker || '').trim().replace(/\s+/g, '').toUpperCase();
+    const cleanedTicker = (act.ticker || '').trim().replace(/\s+/g, '').toUpperCase();
+    if (cleanedTicker) act.ticker = cleanedTicker;
     act.transCode = act.kind.toUpperCase();
     const paid = Number(act._editPaid);
     const price = Number(act._editPrice);
@@ -1147,16 +1202,7 @@
     act.costInr = Number.isFinite(inr) && inr > 0 ? Math.round(inr * 100) / 100 : undefined;
     act.assetClass = inferPortfolioAssetClass(act.ticker, act.name);
     act.needsReviewNote = undefined;
-    act.importedHash = buildInvestmentActivityHash(
-      act.date,
-      act.kind,
-      act.ticker,
-      act.quantity,
-      act.amount,
-      act.transCode,
-      act.broker,
-      1,
-    );
+    act.importedHash = '';
     act._editing = false;
     reclassifyStagedActivities();
   }
@@ -1224,6 +1270,9 @@
 
   function commitImported() {
     if (!result) return;
+    for (const act of activityDrafts) {
+      if (act._editing) finishActivityEdit(act);
+    }
     const msgParts: string[] = [];
 
     // Auto-create or update ALL detected accounts (including combined Chase Checking + Savings PDFs)
@@ -2108,6 +2157,14 @@
                     />
                     <select
                       bind:value={tx.direction}
+                      onchange={() => {
+                        if (tx.direction === 'credit') {
+                          tx.reimbursement = undefined;
+                          tx._owedEditorOpen = false;
+                        } else {
+                          tx._settlesReimbursementTxId = undefined;
+                        }
+                      }}
                       class="input-clean py-1.5 px-2 text-xs col-span-3 sm:w-[72px] sm:shrink-0 sm:order-7"
                     >
                       <option value="debit">Out</option>

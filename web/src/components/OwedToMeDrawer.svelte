@@ -16,19 +16,21 @@
   let tab = $state<'open' | 'history'>('open');
   let partialTxId = $state<string | null>(null);
   let partialAmount = $state('');
+  let wasOpen = false;
 
   const prefs = $derived(vaultStore.vault.preferences);
   const currency = $derived(prefs.displayCurrency);
   const summary = $derived(summarizeReimbursements(vaultStore.vault.transactions, prefs));
 
   $effect(() => {
-    if (open) {
+    if (open && !wasOpen) {
       partialTxId = null;
       partialAmount = '';
       if (summary.pendingCount === 0 && summary.historyItems.length > 0 && tab === 'open') {
         tab = 'history';
       }
     }
+    wasOpen = open;
   });
 
   function closeDrawer() {

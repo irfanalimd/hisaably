@@ -243,6 +243,16 @@ func TestNormalizeCaptureItemsReimbursement(t *testing.T) {
 		t.Fatalf("expected credit item to ignore owed fields, got %+v", items[3])
 	}
 
+	roundedItems, err := NormalizeCaptureItems([]CaptureItemInput{
+		{Amount: 100, Merchant: "Rounding Test Cafe", OwedBy: "Alex", OwedAmount: 100.004},
+	}, "INR", "Meta Muse", now)
+	if err != nil {
+		t.Fatalf("expected rounded equal owedAmount to succeed, got %v", err)
+	}
+	if roundedItems[0].OwedAmount != 100 || roundedItems[0].Amount != 100 {
+		t.Fatalf("expected rounded equal amount/owedAmount of 100, got %+v", roundedItems[0])
+	}
+
 	badReimb := []struct {
 		name string
 		item CaptureItemInput

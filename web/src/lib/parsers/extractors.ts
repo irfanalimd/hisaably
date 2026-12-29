@@ -156,6 +156,7 @@ async function preprocessImageForOcr(
   let width = 0;
   let height = 0;
   let cleanup: (() => void) | null = null;
+  let canvas: HTMLCanvasElement | null = null;
 
   try {
     if (typeof createImageBitmap === 'function') {
@@ -186,7 +187,7 @@ async function preprocessImageForOcr(
     const maxDim = Math.max(width, height);
     const minDim = Math.min(width, height);
     // Keep tall phone payment screenshots (GPay/PhonePe/Apple Pay) untouched & fast
-    const isTallPhoneScreenshot = height > width * 1.35 && maxDim >= 1800;
+    const isTallPhoneScreenshot = height > width * 1.35;
     if (isTallPhoneScreenshot) return { input: file, isTableLike: false };
 
     const isTableLike = true;
@@ -198,7 +199,7 @@ async function preprocessImageForOcr(
 
     const targetW = Math.round(width * scale);
     const targetH = Math.round(height * scale);
-    const canvas = document.createElement('canvas');
+    canvas = document.createElement('canvas');
     canvas.width = targetW;
     canvas.height = targetH;
     const ctx = canvas.getContext('2d');
@@ -254,12 +255,16 @@ async function preprocessImageForOcr(
     ctx.putImageData(imgData, 0, 0);
 
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), 'image/png'),
+      canvas!.toBlob((b) => resolve(b), 'image/png'),
     );
     return { input: blob ?? file, isTableLike };
   } catch {
     return { input: file, isTableLike: false };
   } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     cleanup?.();
   }
 }
@@ -308,7 +313,11 @@ export async function extractImageLocal(
       engine: 'local:tesseract.js',
     };
   } finally {
-    await worker.terminate();
+    try {
+      await worker.terminate();
+    } catch {
+      // ignore termination errors
+    }
   }
 }
 

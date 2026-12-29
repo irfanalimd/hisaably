@@ -903,8 +903,8 @@ function parseLotRowLine(
   if (!date) return null;
 
   const afterDate = line.slice(dateMatch.index + dateMatch[0].length).replace(/^[\s|\t,]+/, '');
-  // Extract ticker token (must be uppercase letters/digits/dot/dash, 1-12 chars)
-  const tickerMatch = afterDate.match(/^([A-Z][A-Z0-9.\-]{0,11})(?=[\s|\t,]|$)/);
+  // Extract ticker token (must be uppercase letters/digits/dot/dash, 1-16 chars)
+  const tickerMatch = afterDate.match(/^([A-Z][A-Z0-9.\-]{0,15})(?=[\s|\t,]|$)/);
   if (!tickerMatch) return null;
 
   const ticker = tickerMatch[1].toUpperCase();

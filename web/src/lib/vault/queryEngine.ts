@@ -301,7 +301,7 @@ export function answerVaultQueryLocal(
       const eff = getEffectiveSpendAmount(tx);
       if (eff <= 0) continue;
       const val = convertCurrency(eff, tx.currency, cur, prefs.usdToInrRate);
-      if (mCoffee.matched && !mFood.matched) coffeeTotal += val;
+      if (mCoffee.matched) coffeeTotal += val;
       else foodTotal += val;
       hits.push({ tx, val, eff });
     }
@@ -331,7 +331,24 @@ export function answerVaultQueryLocal(
 
   const matchedBucket = sortedBuckets.find((b) => {
     const name = b.name.toLowerCase();
-    return lower.includes(name) || (name === 'beverages' && /\bbev\b/.test(lower));
+    if (lower.includes(name) || (name === 'beverages' && /\bbev\b/.test(lower))) {
+      return true;
+    }
+    if (name.includes('&') || name.includes('/')) {
+      const parts = name
+        .split(/[&/]/)
+        .map((p) => p.trim())
+        .filter((p) => p.length >= 3);
+      for (const part of parts) {
+        const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (new RegExp(`\\b${escaped}\\b`, 'i').test(lower)) {
+          return true;
+        }
+      }
+    }
+    if (b.id === 'housing' && /\b(housing|rent|home)\b/.test(lower)) return true;
+    if (b.id === 'food' && /\b(food|dining|drinks?)\b/.test(lower)) return true;
+    return false;
   });
 
   if (matchedBucket) {

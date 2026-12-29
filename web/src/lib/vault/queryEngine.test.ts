@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createSimplifiedBuckets } from './categories';
 import { createEmptyVault } from './defaults';
 import { answerVaultQueryLocal } from './queryEngine';
 
@@ -305,5 +306,76 @@ describe('Local-First Ask Hisaably Query Engine', () => {
     const empty = answerVaultQueryLocal('Who owes me money?', settledVault, '30d', oct20);
     expect(empty.metric).toBe('$0.00');
     expect(empty.detail).toContain('All settled up');
+  });
+
+  it('matches compound simplified category names, synonyms, and nested coffee without double-counting', () => {
+    const simpleVault = createEmptyVault();
+    simpleVault.preferences.displayCurrency = 'INR';
+    simpleVault.buckets = [
+      ...createSimplifiedBuckets(),
+      {
+        id: 'beverages-coffee',
+        name: 'Coffee & Tea',
+        color: '#38BDF8',
+        icon: 'coffee',
+        kind: 'expense',
+        parentId: 'food',
+      },
+    ];
+    simpleVault.transactions = [
+      {
+        id: 's1',
+        date: '2026-10-10',
+        merchant: 'Corner Cafe',
+        amount: 250,
+        currency: 'INR',
+        direction: 'debit',
+        bucketId: 'beverages-coffee',
+        source: 'UPI',
+        createdAt: '2026-10-10T10:00:00Z',
+      },
+      {
+        id: 's2',
+        date: '2026-10-11',
+        merchant: 'Spice Kitchen',
+        amount: 600,
+        currency: 'INR',
+        direction: 'debit',
+        bucketId: 'food',
+        source: 'UPI',
+        createdAt: '2026-10-11T10:00:00Z',
+      },
+      {
+        id: 's3',
+        date: '2026-10-05',
+        merchant: 'Apartment Rent',
+        amount: 15000,
+        currency: 'INR',
+        direction: 'debit',
+        bucketId: 'housing',
+        source: 'ICICI Checking',
+        createdAt: '2026-10-05T10:00:00Z',
+      },
+    ];
+
+    const oct20 = new Date(2026, 9, 20);
+
+    const food = answerVaultQueryLocal('How much did I spend on food?', simpleVault, '30d', oct20);
+    expect(food.headline).toContain('Food & Drinks');
+    expect(food.metric).toContain('850');
+
+    const home = answerVaultQueryLocal('home spending', simpleVault, '30d', oct20);
+    expect(home.headline).toContain('Bills & Home');
+    expect(home.metric).toContain('15,000');
+
+    const rent = answerVaultQueryLocal('rent this month', simpleVault, '30d', oct20);
+    expect(rent.headline).toContain('Bills & Home');
+    expect(rent.metric).toContain('15,000');
+
+    const combo = answerVaultQueryLocal('Food & Coffee this month', simpleVault, '30d', oct20);
+    expect(combo.metric).toContain('850');
+    expect(combo.detail).toContain('600');
+    expect(combo.detail).toContain('250');
+    expect(combo.detail).toContain('2 expenses');
   });
 });

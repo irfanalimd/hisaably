@@ -196,6 +196,8 @@ export function applyTransactionPatch(
         clampedSettled = clampedOwed;
       } else if (status === 'settled' && next.reimbursement.settledAmount === undefined) {
         clampedSettled = clampedOwed;
+      } else if (status === 'settled' && clampedSettled < clampedOwed - 0.005) {
+        status = 'pending';
       }
       const nextReimb: ReimbursementInfo = {
         ...next.reimbursement,
@@ -203,6 +205,7 @@ export function applyTransactionPatch(
         counterparty,
         status,
         settledAmount: clampedSettled > 0 ? clampedSettled : next.reimbursement.settledAmount !== undefined ? 0 : undefined,
+        settledAt: status === 'settled' ? next.reimbursement.settledAt : undefined,
       };
       if (next.reimbursement.settledByTxIds) {
         nextReimb.settledByTxIds = Array.from(new Set(next.reimbursement.settledByTxIds.filter(Boolean)));

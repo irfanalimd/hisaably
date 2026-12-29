@@ -231,7 +231,7 @@ func NormalizeCaptureItems(
 		}
 		note := truncateRunes(strings.TrimSpace(it.Note), 240)
 
-		if math.IsNaN(it.OwedAmount) || math.IsInf(it.OwedAmount, 0) || it.OwedAmount < 0 || it.OwedAmount > amount {
+		if math.IsNaN(it.OwedAmount) || math.IsInf(it.OwedAmount, 0) || it.OwedAmount < 0 || math.Round(it.OwedAmount*100)/100 > amount {
 			return nil, fmt.Errorf("%w: item %d owedAmount must be between 0 and amount", ErrInvalidPayload, idx+1)
 		}
 

@@ -4,7 +4,7 @@
   import { swipeToDismiss } from '../lib/ui/sheetSwipe';
   import type { Currency, ReimbursementInfo } from '../lib/types';
   import { classifyMerchant } from '../lib/parsers/categorizer';
-  import { formatMoney, getBucketDisplayPath, isTransferBucket, toISODate } from '../lib/vault/analytics';
+  import { formatMoney, getBucketDisplayPath, isIncomeBucket, isTransferBucket, toISODate } from '../lib/vault/analytics';
   import { resolveBucketIdForVault } from '../lib/vault/categories';
   import { summarizeReimbursements } from '../lib/vault/reimbursements';
   import { vaultStore } from '../lib/vault/store.svelte';
@@ -148,6 +148,8 @@
       bucketId = resolveBucketIdForVault(bucketId, vaultStore.vault.buckets);
       categoryPickerOpen = false;
       noteExpanded = Boolean(note.trim());
+    } else if (!open) {
+      categoryPickerOpen = false;
     }
     wasOpen = open;
   });
@@ -182,7 +184,8 @@
   function onMerchantInput() {
     if (!manualBucketTouched && merchant.trim().length >= 3) {
       const hit = classifyMerchant(merchant, note, vaultStore.vault.merchantRules, direction);
-      bucketId = resolveBucketIdForVault(hit.bucketId, vaultStore.vault.buckets);
+      const targetId = direction === 'credit' && hit.bucketId === 'other' ? 'income' : hit.bucketId;
+      bucketId = resolveBucketIdForVault(targetId, vaultStore.vault.buckets);
     }
   }
 
@@ -317,6 +320,9 @@
             aria-pressed={direction === 'debit'}
             onclick={() => {
               direction = 'debit';
+              if (!manualBucketTouched && isIncomeBucket(bucketId, bucketMap)) {
+                bucketId = resolveBucketIdForVault('food', vaultStore.vault.buckets);
+              }
               onMerchantInput();
             }}
           >
@@ -334,6 +340,9 @@
               owedBy = '';
               owedMode = 'full';
               owedAmountInput = '';
+              if (!manualBucketTouched) {
+                bucketId = resolveBucketIdForVault('income', vaultStore.vault.buckets);
+              }
               onMerchantInput();
             }}
           >

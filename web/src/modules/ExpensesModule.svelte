@@ -74,6 +74,13 @@
   let drawerTxId = $state<string | null>(null);
 
   $effect(() => {
+    if (selectedBucket !== 'all' && !bucketMap.has(selectedBucket)) {
+      selectedBucket = 'all';
+      showSubCreator = false;
+    }
+  });
+
+  $effect(() => {
     vaultStore.expenseSearchQuery = query;
     vaultStore.expenseFilterBucket = selectedBucket;
   });

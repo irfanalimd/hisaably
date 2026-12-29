@@ -469,16 +469,28 @@
   let tradeFxExpanded = $state(false);
   let tradeFxRate = $state('');
   let tradeCostInr = $state('');
+  let tradeFormError = $state('');
   let wasFormOpen = false;
 
   $effect(() => {
+    if (brokerFilter !== 'all' && !activityBrokers.includes(brokerFilter)) {
+      brokerFilter = 'all';
+    }
+  });
+
+  $effect(() => {
     if (showForm && !wasFormOpen) {
-      tradePortfolio = defaultCustomPortfolio;
+      tradePortfolio =
+        brokerFilter !== 'all' && brokerFilter.toLowerCase() !== 'robinhood'
+          ? brokerFilter
+          : defaultCustomPortfolio;
+      tradeFormError = '';
     }
     wasFormOpen = showForm;
   });
 
   function onTradeSymbolInput() {
+    tradeFormError = '';
     const sym = tradeSymbol.trim().toUpperCase();
     if (!tradeName.trim() && existingTickerMeta.has(sym)) {
       tradeName = existingTickerMeta.get(sym) ?? '';
@@ -486,6 +498,7 @@
   }
 
   function onTradePaidInput(val: string) {
+    tradeFormError = '';
     tradePaid = val;
     const paid = Number(val);
     const price = Number(tradePrice);
@@ -504,6 +517,7 @@
   }
 
   function onTradePriceInput(val: string) {
+    tradeFormError = '';
     tradePrice = val;
     const paid = Number(tradePaid);
     const price = Number(val);
@@ -522,6 +536,7 @@
   }
 
   function onTradeSharesInput(val: string) {
+    tradeFormError = '';
     tradeShares = val;
     const paid = Number(tradePaid);
     const price = Number(tradePrice);
@@ -559,6 +574,7 @@
 
   function addTradeLot(e: SubmitEvent) {
     e.preventDefault();
+    tradeFormError = '';
     const sym = tradeSymbol.trim().replace(/\s+/g, '').toUpperCase();
     if (!sym || !/^\d{4}-\d{2}-\d{2}$/.test(tradeDate)) return;
 
@@ -572,7 +588,10 @@
     } else if ((!Number.isFinite(price) || price <= 0) && paid > 0 && shares > 0) {
       price = paid / shares;
     }
-    if (!Number.isFinite(paid) || paid <= 0 || !Number.isFinite(shares) || shares <= 0) return;
+    if (!Number.isFinite(paid) || paid <= 0 || !Number.isFinite(shares) || shares <= 0) {
+      tradeFormError = 'Enter at least 2 of Total Paid, Price, and Shares.';
+      return;
+    }
     if (!Number.isFinite(price) || price <= 0) price = paid / shares;
 
     const cleanName = tradeName.trim() || existingTickerMeta.get(sym) || sym;
@@ -624,6 +643,7 @@
     tradeFxRate = '';
     tradeCostInr = '';
     tradeFxExpanded = false;
+    tradeFormError = '';
     showForm = false;
   }
 
@@ -962,6 +982,10 @@
               </button>
             {/if}
           </div>
+
+          {#if tradeFormError}
+            <p class="text-xs text-[var(--danger)]">{tradeFormError}</p>
+          {/if}
 
           {#if tradeCurrency === 'USD' && tradeFxExpanded}
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
@@ -1603,6 +1627,7 @@
               class="px-2.5 py-1 rounded-full bg-[var(--danger)] text-white text-[11px] font-semibold"
               onclick={() => {
                 vaultStore.clearInvestmentActivities(brokerFilter);
+                brokerFilter = 'all';
                 confirmClearBroker = false;
                 activeTab = 'dashboard';
               }}

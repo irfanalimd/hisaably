@@ -85,6 +85,8 @@ import {
   applyReimbursementReopen,
   applyReimbursementSettlement,
   applyReimbursementWriteOff,
+  cleanupReimbursementLinksOnRemoval,
+  unlinkCreditFromDebit,
 } from './reimbursements';
 
 const IDB_NAME = 'hisaably_vault_cache';
@@ -1247,10 +1249,33 @@ class VaultStore {
         const { _fileIdx: _unusedFileIdx, ...txFields } = item;
         void _unusedFileIdx;
         const id = crypto.randomUUID();
-        const settlesTargetId =
+        const debitTargetIdx =
           item.direction === 'credit' && item.settlesReimbursementTxId
-            ? item.settlesReimbursementTxId
-            : undefined;
+            ? v.transactions.findIndex(
+                (t) =>
+                  t.id === item.settlesReimbursementTxId &&
+                  t.direction === 'debit' &&
+                  Boolean(t.reimbursement),
+              )
+            : -1;
+        const settlesTargetId = debitTargetIdx >= 0 ? item.settlesReimbursementTxId : undefined;
+        let sanitizedReimbursement: ReimbursementInfo | undefined;
+        if (item.direction === 'debit' && item.reimbursement) {
+          const rawOwed = Number.isFinite(item.reimbursement.owedAmount)
+            ? item.reimbursement.owedAmount
+            : 0;
+          const clampedOwed = Math.min(
+            item.amount,
+            Math.max(0, Math.round(rawOwed * 100) / 100),
+          );
+          if (clampedOwed > 0) {
+            sanitizedReimbursement = {
+              ...item.reimbursement,
+              owedAmount: clampedOwed,
+              counterparty: item.reimbursement.counterparty.trim() || 'Someone',
+            };
+          }
+        }
         const resolvedBucketId = settlesTargetId
           ? 'transfers'
           : resolveBucketIdForVault(txFields.bucketId, v.buckets);
@@ -1264,6 +1289,7 @@ class VaultStore {
           bucketId: resolvedBucketId,
           isSubscription: resolvedIsSubscription,
           extraBucketIds: nextExtraBuckets?.length ? nextExtraBuckets : undefined,
+          reimbursement: sanitizedReimbursement,
           settlesReimbursementTxId: settlesTargetId,
           status: item.status === 'pending' ? 'pending' : item.status === 'posted' ? 'posted' : undefined,
           importedHash: item.importedHash,
@@ -1440,72 +1466,21 @@ class VaultStore {
     const idSet = new Set(txIds);
     this.mutate((v) => {
       const removed = v.transactions.filter((t) => idSet.has(t.id));
-      v.transactions = v.transactions.filter((t) => !idSet.has(t.id));
-      this.cleanupDeletedReimbursementLinks(v.transactions, removed);
+      v.transactions = cleanupReimbursementLinksOnRemoval(
+        v.transactions.filter((t) => !idSet.has(t.id)),
+        removed,
+      );
     });
   }
 
   deleteTransaction(txId: string) {
     this.mutate((v) => {
       const removed = v.transactions.filter((t) => t.id === txId);
-      v.transactions = v.transactions.filter((t) => t.id !== txId);
-      this.cleanupDeletedReimbursementLinks(v.transactions, removed);
+      v.transactions = cleanupReimbursementLinksOnRemoval(
+        v.transactions.filter((t) => t.id !== txId),
+        removed,
+      );
     });
-  }
-
-  private cleanupDeletedReimbursementLinks(remaining: Transaction[], removed: Transaction[]) {
-    if (removed.length === 0) return;
-    const removedCreditIdsByDebit = new Map<string, { ids: Set<string>; amount: number }>();
-    const unlinkedCreditIds = new Set<string>();
-
-    for (const tx of removed) {
-      if (tx.settlesReimbursementTxId) {
-        const entry = removedCreditIdsByDebit.get(tx.settlesReimbursementTxId) ?? {
-          ids: new Set<string>(),
-          amount: 0,
-        };
-        entry.ids.add(tx.id);
-        entry.amount += tx.amount;
-        removedCreditIdsByDebit.set(tx.settlesReimbursementTxId, entry);
-      }
-      if (tx.reimbursement?.settledByTxIds?.length) {
-        for (const cid of tx.reimbursement.settledByTxIds) {
-          unlinkedCreditIds.add(cid);
-        }
-      }
-    }
-
-    if (removedCreditIdsByDebit.size === 0 && unlinkedCreditIds.size === 0) return;
-
-    for (let i = 0; i < remaining.length; i++) {
-      const tx = remaining[i];
-      if (unlinkedCreditIds.has(tx.id) && tx.settlesReimbursementTxId) {
-        remaining[i] = { ...tx, settlesReimbursementTxId: undefined };
-        continue;
-      }
-      const credRemoval = removedCreditIdsByDebit.get(tx.id);
-      if (credRemoval && tx.reimbursement) {
-        const nextIds = (tx.reimbursement.settledByTxIds ?? []).filter(
-          (id) => !credRemoval.ids.has(id),
-        );
-        const prevSettled =
-          tx.reimbursement.settledAmount ??
-          (tx.reimbursement.status === 'settled' ? tx.reimbursement.owedAmount : 0);
-        const nextSettled = Math.max(0, Math.round((prevSettled - credRemoval.amount) * 100) / 100);
-        const shouldReopen =
-          tx.reimbursement.status === 'settled' && nextSettled < tx.reimbursement.owedAmount - 0.005;
-        remaining[i] = {
-          ...tx,
-          reimbursement: {
-            ...tx.reimbursement,
-            settledAmount: nextSettled > 0 ? nextSettled : undefined,
-            settledByTxIds: nextIds.length > 0 ? nextIds : undefined,
-            status: shouldReopen ? 'pending' : tx.reimbursement.status,
-            settledAt: shouldReopen ? undefined : tx.reimbursement.settledAt,
-          },
-        };
-      }
-    }
   }
 
   updateTransaction(txId: string, patch: TransactionPatch) {
@@ -1513,11 +1488,12 @@ class VaultStore {
       const idx = v.transactions.findIndex((t) => t.id === txId);
       if (idx < 0) return;
       const prev = v.transactions[idx];
-      const updated = applyTransactionPatch(prev, patch);
+      let updated = applyTransactionPatch(prev, patch);
       const dateChanged = updated.date !== prev.date;
       v.transactions[idx] = updated;
-      if (prev.reimbursement?.settledByTxIds?.length && !updated.reimbursement) {
-        const linkedIds = new Set(prev.reimbursement.settledByTxIds);
+
+      if (prev.reimbursement && !updated.reimbursement) {
+        const linkedIds = new Set(prev.reimbursement.settledByTxIds ?? []);
         for (let i = 0; i < v.transactions.length; i++) {
           const cand = v.transactions[i];
           if (linkedIds.has(cand.id) || cand.settlesReimbursementTxId === txId) {
@@ -1525,6 +1501,51 @@ class VaultStore {
           }
         }
       }
+
+      if (prev.settlesReimbursementTxId) {
+        const debitIdx = v.transactions.findIndex(
+          (t) => t.id === prev.settlesReimbursementTxId,
+        );
+        const currencyChanged =
+          debitIdx >= 0 && updated.currency !== v.transactions[debitIdx].currency;
+        const unlinkedOrChanged =
+          updated.direction !== 'credit' ||
+          !updated.settlesReimbursementTxId ||
+          updated.settlesReimbursementTxId !== prev.settlesReimbursementTxId ||
+          currencyChanged;
+        if (unlinkedOrChanged) {
+          if (currencyChanged) {
+            updated = { ...updated, settlesReimbursementTxId: undefined };
+            v.transactions[idx] = updated;
+          }
+          if (debitIdx >= 0 && v.transactions[debitIdx].reimbursement) {
+            v.transactions[debitIdx] = unlinkCreditFromDebit(
+              v.transactions[debitIdx],
+              txId,
+              prev.amount,
+              v.transactions,
+            );
+          }
+        } else if (
+          updated.amount !== prev.amount &&
+          debitIdx >= 0 &&
+          v.transactions[debitIdx].reimbursement
+        ) {
+          const unlinked = unlinkCreditFromDebit(
+            v.transactions[debitIdx],
+            txId,
+            prev.amount,
+            v.transactions,
+          );
+          v.transactions[debitIdx] = applyReimbursementSettlement(
+            unlinked,
+            updated.amount,
+            txId,
+            updated.date,
+          );
+        }
+      }
+
       if (dateChanged) {
         v.transactions.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
       }
@@ -1543,10 +1564,28 @@ class VaultStore {
       const debit = v.transactions[debitIdx];
       if (debit.direction !== 'debit' || !debit.reimbursement) return;
 
-      const settledDate =
-        linkedCreditTxId
-          ? v.transactions.find((t) => t.id === linkedCreditTxId)?.date
-          : undefined;
+      let settledDate: string | undefined;
+      if (linkedCreditTxId) {
+        const creditIdx = v.transactions.findIndex((t) => t.id === linkedCreditTxId);
+        if (creditIdx < 0 || v.transactions[creditIdx].direction !== 'credit') return;
+        const cred = v.transactions[creditIdx];
+        if (debit.reimbursement.settledByTxIds?.includes(linkedCreditTxId)) return;
+        if (cred.settlesReimbursementTxId && cred.settlesReimbursementTxId !== debitTxId) {
+          const prevDebitIdx = v.transactions.findIndex(
+            (t) => t.id === cred.settlesReimbursementTxId,
+          );
+          if (prevDebitIdx >= 0 && v.transactions[prevDebitIdx].reimbursement) {
+            v.transactions[prevDebitIdx] = unlinkCreditFromDebit(
+              v.transactions[prevDebitIdx],
+              linkedCreditTxId,
+              cred.amount,
+              v.transactions,
+            );
+          }
+        }
+        settledDate = cred.date;
+      }
+
       const nextDebit = applyReimbursementSettlement(
         debit,
         payAmount,
@@ -1601,12 +1640,10 @@ class VaultStore {
       const linkedIds = new Set(tx.reimbursement.settledByTxIds ?? []);
       v.transactions[idx] = applyReimbursementReopen(tx);
       name = v.transactions[idx].reimbursement?.counterparty ?? '';
-      if (linkedIds.size > 0) {
-        for (let i = 0; i < v.transactions.length; i++) {
-          const cand = v.transactions[i];
-          if (linkedIds.has(cand.id) || cand.settlesReimbursementTxId === debitTxId) {
-            v.transactions[i] = { ...cand, settlesReimbursementTxId: undefined };
-          }
+      for (let i = 0; i < v.transactions.length; i++) {
+        const cand = v.transactions[i];
+        if (linkedIds.has(cand.id) || cand.settlesReimbursementTxId === debitTxId) {
+          v.transactions[i] = { ...cand, settlesReimbursementTxId: undefined };
         }
       }
     });
@@ -1624,28 +1661,13 @@ class VaultStore {
 
       v.transactions[credIdx] = { ...cred, settlesReimbursementTxId: undefined };
       const debitIdx = v.transactions.findIndex((t) => t.id === debitId);
-      if (debitIdx >= 0) {
-        const debit = v.transactions[debitIdx];
-        if (debit.reimbursement) {
-          const nextIds = (debit.reimbursement.settledByTxIds ?? []).filter((id) => id !== creditTxId);
-          const prevSettled =
-            debit.reimbursement.settledAmount ??
-            (debit.reimbursement.status === 'settled' ? debit.reimbursement.owedAmount : 0);
-          const nextSettled = Math.max(0, Math.round((prevSettled - cred.amount) * 100) / 100);
-          const shouldReopen =
-            debit.reimbursement.status === 'settled' &&
-            nextSettled < debit.reimbursement.owedAmount - 0.005;
-          v.transactions[debitIdx] = {
-            ...debit,
-            reimbursement: {
-              ...debit.reimbursement,
-              settledAmount: nextSettled > 0 ? nextSettled : undefined,
-              settledByTxIds: nextIds.length > 0 ? nextIds : undefined,
-              status: shouldReopen ? 'pending' : debit.reimbursement.status,
-              settledAt: shouldReopen ? undefined : debit.reimbursement.settledAt,
-            },
-          };
-        }
+      if (debitIdx >= 0 && v.transactions[debitIdx].reimbursement) {
+        v.transactions[debitIdx] = unlinkCreditFromDebit(
+          v.transactions[debitIdx],
+          creditTxId,
+          cred.amount,
+          v.transactions,
+        );
       }
       unlinked = true;
     });
@@ -1662,6 +1684,7 @@ class VaultStore {
       const idx = v.transactions.findIndex((t) => t.id === txId);
       if (idx < 0) return;
       v.transactions.splice(idx, 1, ...splitItems);
+      v.transactions = cleanupReimbursementLinksOnRemoval(v.transactions, [original]);
     });
     return splitItems;
   }
@@ -1748,6 +1771,15 @@ class VaultStore {
         remappedTxCount: res.remappedTxCount,
       };
     });
+    if (
+      this.expenseFilterBucket !== 'all' &&
+      !this.vault.buckets.some((b) => b.id === this.expenseFilterBucket)
+    ) {
+      this.expenseFilterBucket = resolveBucketIdForVault(
+        this.expenseFilterBucket,
+        this.vault.buckets,
+      );
+    }
     void this.syncCaptureConfigToServer();
     this.showToast(
       summary.removedBucketsCount > 0
@@ -1790,11 +1822,15 @@ class VaultStore {
   }
 
   deleteBucket(id: string, fallbackBucketId = 'other') {
-    if (id === 'other') return;
+    const protectedRootIds = new Set(['income', 'investments', 'transfers', 'other']);
+    if (protectedRootIds.has(id)) return;
     const target = fallbackBucketId === id ? 'other' : fallbackBucketId;
+    const childIds = new Set<string>();
     this.mutate((v) => {
-      // Reassign any direct transactions or child subcategory transactions safely
-      const childIds = new Set(v.buckets.filter((b) => b.parentId === id).map((b) => b.id));
+      // Reassign any direct or child subcategory transactions, subscriptions, and rules safely
+      for (const b of v.buckets) {
+        if (b.parentId === id) childIds.add(b.id);
+      }
       for (const tx of v.transactions) {
         if (tx.bucketId === id || childIds.has(tx.bucketId)) {
           tx.bucketId = target;
@@ -1804,8 +1840,21 @@ class VaultStore {
           if (tx.extraBucketIds.length === 0) tx.extraBucketIds = undefined;
         }
       }
+      for (const sub of v.subscriptions) {
+        if (sub.bucketId === id || childIds.has(sub.bucketId)) {
+          sub.bucketId = target;
+        }
+      }
+      for (const rule of v.merchantRules) {
+        if (rule.bucketId === id || childIds.has(rule.bucketId)) {
+          rule.bucketId = target;
+        }
+      }
       v.buckets = v.buckets.filter((b) => b.id !== id && b.parentId !== id);
     });
+    if (this.expenseFilterBucket === id || childIds.has(this.expenseFilterBucket)) {
+      this.expenseFilterBucket = 'all';
+    }
     void this.syncCaptureConfigToServer();
   }
 
@@ -1908,6 +1957,7 @@ class VaultStore {
               this.syncBrokerHoldingsFromActivities(draft, pending);
             });
             this.recordNetWorthSnapshot();
+            void this.refreshLiveMarketPrices({ force: false });
           }
           return m.deriveHoldingsFromActivities;
         });

@@ -56,6 +56,16 @@
       showCreate = false;
       tab = 'primary';
       setTimeout(() => searchEl?.focus(), 20);
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          open = false;
+        }
+      };
+      window.addEventListener('keydown', onKey, true);
+      return () => window.removeEventListener('keydown', onKey, true);
     }
   });
 

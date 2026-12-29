@@ -4,12 +4,14 @@ import {
   applyReimbursementReopen,
   applyReimbursementSettlement,
   applyReimbursementWriteOff,
+  cleanupReimbursementLinksOnRemoval,
   findReimbursementMatchesForCredit,
   getEffectiveSpendAmount,
   getReimbursableExcludedAmount,
   getRemainingOwedAmount,
   getSettledOwedAmount,
   summarizeReimbursements,
+  unlinkCreditFromDebit,
 } from './reimbursements';
 
 function makeTx(overrides: Partial<Transaction>): Transaction {
@@ -240,5 +242,117 @@ describe('reimbursements Option A accounting', () => {
       txs,
     );
     expect(debitIgnored).toEqual([]);
+  });
+
+  it('handles oversized credits, multi-credit partial paybacks, and manual partial paybacks cleanly on unlink', () => {
+    const debitOversized = makeTx({
+      id: 'd-over',
+      amount: 1000,
+      reimbursement: {
+        owedAmount: 500,
+        settledAmount: 500,
+        counterparty: 'Alex',
+        status: 'settled',
+        settledAt: '2026-10-12',
+        settledByTxIds: ['c-big'],
+      },
+    });
+    const unlinkedOversized = unlinkCreditFromDebit(debitOversized, 'c-big', 600, [debitOversized]);
+    expect(unlinkedOversized.reimbursement?.settledAmount).toBeUndefined();
+    expect(unlinkedOversized.reimbursement?.settledByTxIds).toBeUndefined();
+    expect(unlinkedOversized.reimbursement?.status).toBe('pending');
+    expect(unlinkedOversized.reimbursement?.settledAt).toBeUndefined();
+
+    // Multi-credit: ₹200 + ₹400 settling ₹500 owed -> unlinking ₹400 leaves ₹200 settled & pending
+    const debitMulti = makeTx({
+      id: 'd-multi',
+      amount: 1000,
+      reimbursement: {
+        owedAmount: 500,
+        settledAmount: 500,
+        counterparty: 'Sam',
+        status: 'settled',
+        settledAt: '2026-10-15',
+        settledByTxIds: ['c-1', 'c-2'],
+      },
+    });
+    const c1 = makeTx({
+      id: 'c-1',
+      direction: 'credit',
+      amount: 200,
+      bucketId: 'transfers',
+      settlesReimbursementTxId: 'd-multi',
+    });
+    const afterUnlinkMulti = unlinkCreditFromDebit(debitMulti, 'c-2', 400, [debitMulti, c1]);
+    expect(afterUnlinkMulti.reimbursement?.settledAmount).toBe(200);
+    expect(afterUnlinkMulti.reimbursement?.settledByTxIds).toEqual(['c-1']);
+    expect(afterUnlinkMulti.reimbursement?.status).toBe('pending');
+    expect(afterUnlinkMulti.reimbursement?.settledAt).toBeUndefined();
+
+    // Manual partial (₹300) + linked credit (₹200) -> unlinking credit preserves manual ₹300
+    const debitMixed = makeTx({
+      id: 'd-mixed',
+      amount: 1000,
+      reimbursement: {
+        owedAmount: 500,
+        settledAmount: 500,
+        counterparty: 'Priya',
+        status: 'settled',
+        settledAt: '2026-10-16',
+        settledByTxIds: ['c-linked'],
+      },
+    });
+    const afterUnlinkMixed = unlinkCreditFromDebit(debitMixed, 'c-linked', 200, [debitMixed]);
+    expect(afterUnlinkMixed.reimbursement?.settledAmount).toBe(300);
+    expect(afterUnlinkMixed.reimbursement?.settledByTxIds).toBeUndefined();
+    expect(afterUnlinkMixed.reimbursement?.status).toBe('pending');
+  });
+
+  it('cleans up dangling reimbursement links when a debit or credit is removed or split', () => {
+    // Removing a reimbursable debit clears settlesReimbursementTxId even if settledByTxIds was empty
+    const debitNoIds = makeTx({
+      id: 'd-orphan',
+      amount: 500,
+      reimbursement: {
+        owedAmount: 500,
+        counterparty: 'Alex',
+        status: 'pending',
+      },
+    });
+    const creditPointing = makeTx({
+      id: 'c-orphan',
+      direction: 'credit',
+      amount: 500,
+      bucketId: 'transfers',
+      settlesReimbursementTxId: 'd-orphan',
+    });
+    const afterDebitRemoved = cleanupReimbursementLinksOnRemoval([creditPointing], [debitNoIds]);
+    expect(afterDebitRemoved[0].settlesReimbursementTxId).toBeUndefined();
+
+    // Removing a payback credit reopens the linked settled debit cleanly
+    const settledDebit = makeTx({
+      id: 'd-set',
+      amount: 800,
+      reimbursement: {
+        owedAmount: 800,
+        settledAmount: 800,
+        counterparty: 'Sam',
+        status: 'settled',
+        settledAt: '2026-10-14',
+        settledByTxIds: ['c-set'],
+      },
+    });
+    const paybackCredit = makeTx({
+      id: 'c-set',
+      direction: 'credit',
+      amount: 800,
+      bucketId: 'transfers',
+      settlesReimbursementTxId: 'd-set',
+    });
+    const afterCreditRemoved = cleanupReimbursementLinksOnRemoval([settledDebit], [paybackCredit]);
+    expect(afterCreditRemoved[0].reimbursement?.status).toBe('pending');
+    expect(afterCreditRemoved[0].reimbursement?.settledAmount).toBeUndefined();
+    expect(afterCreditRemoved[0].reimbursement?.settledByTxIds).toBeUndefined();
+    expect(afterCreditRemoved[0].reimbursement?.settledAt).toBeUndefined();
   });
 });

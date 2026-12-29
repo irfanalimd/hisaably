@@ -215,7 +215,10 @@
       if (tx.direction !== 'debit' || tx.amount <= 0) continue;
       const rootId = resolveRootBucketId(tx.bucketId, bucketMap);
       const isRecurringSignal =
-        Boolean(tx.isSubscription) || rootId === 'subscriptions' || rootId === 'loans';
+        Boolean(tx.isSubscription) ||
+        tx.bucketId === 'loans' ||
+        rootId === 'subscriptions' ||
+        rootId === 'loans';
       if (!isRecurringSignal) continue;
 
       const key = tx.merchant.trim().toLowerCase();
