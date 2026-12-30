@@ -155,7 +155,7 @@ export function answerVaultQueryLocal(
       });
     const manualRows = vault.netWorthAccounts.slice(0, 6).map((a) => ({
       label: a.name,
-      meta: a.kind === 'liability' ? 'Liability' : a.category,
+      meta: a.kind === 'liability' ? 'Liability' : a.category.replace(/_/g, ' '),
       value: `${a.kind === 'liability' ? '-' : ''}${formatMoney(a.balance, a.currency)}`,
     }));
     return {

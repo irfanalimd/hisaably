@@ -115,15 +115,84 @@
     });
   }
 
+  const CATEGORY_LABELS: Record<NetWorthAccount['category'], string> = {
+    bank: 'Bank',
+    cash: 'Cash',
+    investment: 'Investment',
+    gold: 'Gold',
+    silver: 'Silver',
+    precious_metal: 'Precious Metal',
+    property: 'Property',
+    credit_card: 'Credit Card',
+    loan: 'Loan',
+    other: 'Other',
+  };
+
+  const METAL_COLORS: Partial<Record<NetWorthAccount['category'], string>> = {
+    gold: '#D97706',
+    silver: '#94A3B8',
+    precious_metal: '#B45309',
+  };
+
+  function isMetalCategory(cat: NetWorthAccount['category']): boolean {
+    return cat === 'gold' || cat === 'silver' || cat === 'precious_metal';
+  }
+
   let hovered = $state<ChartPoint | null>(null);
   let showForm = $state(false);
   let showFlowLegend = $state(false);
+  let editingManualId = $state<string | null>(null);
   let name = $state('');
   let kind = $state<'asset' | 'liability'>('asset');
   let category = $state<NetWorthAccount['category']>('bank');
   let balance = $state('');
   let accCurrency = $state<Currency>('INR');
   let institution = $state('');
+  let weightGrams = $state('');
+  let purity = $state('');
+
+  function openNewManualForm() {
+    if (showForm && !editingManualId) {
+      showForm = false;
+      return;
+    }
+    editingManualId = null;
+    name = '';
+    kind = 'asset';
+    category = 'bank';
+    balance = '';
+    accCurrency = currency;
+    institution = '';
+    weightGrams = '';
+    purity = '';
+    showForm = true;
+  }
+
+  function startEditManualAccount(acc: NetWorthAccount) {
+    editingManualId = acc.id;
+    name = acc.name;
+    kind = acc.kind;
+    category = acc.category;
+    balance = String(acc.balance);
+    accCurrency = acc.currency;
+    institution = acc.institution ?? '';
+    weightGrams = typeof acc.weightGrams === 'number' && acc.weightGrams > 0 ? String(acc.weightGrams) : '';
+    purity = acc.purity ?? '';
+    showForm = true;
+  }
+
+  function cancelManualForm() {
+    editingManualId = null;
+    showForm = false;
+  }
+
+  function onCategoryChange() {
+    if (isMetalCategory(category)) {
+      kind = 'asset';
+    } else if (category === 'credit_card' || category === 'loan') {
+      kind = 'liability';
+    }
+  }
 
   // Account editor / creator modal state
   let accountModalOpen = $state(false);
@@ -197,18 +266,31 @@
     const val = Number(balance);
     if (!name.trim() || !Number.isFinite(val) || val < 0) return;
 
+    const rawGrams = Number(weightGrams);
+    const parsedWeight =
+      isMetalCategory(category) && Number.isFinite(rawGrams) && rawGrams > 0
+        ? Math.round(rawGrams * 1000) / 1000
+        : undefined;
+    const parsedPurity = isMetalCategory(category) && purity.trim() ? purity.trim() : undefined;
+
     vaultStore.upsertNetWorthAccount({
+      id: editingManualId ?? undefined,
       name: name.trim(),
       kind,
       category,
       balance: Math.round(val * 100) / 100,
       currency: accCurrency,
       institution: institution.trim() || undefined,
+      weightGrams: parsedWeight,
+      purity: parsedPurity,
     });
 
+    editingManualId = null;
     name = '';
     balance = '';
     institution = '';
+    weightGrams = '';
+    purity = '';
     showForm = false;
   }
   const hasLiveHoldings = $derived(
@@ -268,7 +350,7 @@
         <button
           type="button"
           class="btn-primary px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
-          onclick={() => (showForm = !showForm)}
+          onclick={openNewManualForm}
         >
           <Plus class="w-3.5 h-3.5" />
           Add Account
@@ -339,24 +421,33 @@
       <input
         type="text"
         class="input-clean text-xs col-span-2"
-        placeholder="Account name"
+        placeholder={isMetalCategory(category) ? 'e.g. 24K Gold Coins, Silver Bars' : 'Account name'}
+        aria-label="Account or asset name"
         bind:value={name}
         required
       />
-      <select class="input-clean text-xs" bind:value={kind}>
+      <select class="input-clean text-xs" aria-label="Asset or liability" bind:value={kind}>
         <option value="asset">Asset</option>
         <option value="liability">Liability</option>
       </select>
-      <select class="input-clean text-xs" bind:value={category}>
+      <select
+        class="input-clean text-xs"
+        aria-label="Category"
+        bind:value={category}
+        onchange={onCategoryChange}
+      >
         <option value="bank">Bank</option>
         <option value="cash">Cash</option>
         <option value="investment">Investment</option>
+        <option value="gold">Gold</option>
+        <option value="silver">Silver</option>
+        <option value="precious_metal">Precious Metal</option>
         <option value="property">Property</option>
         <option value="credit_card">Credit Card</option>
         <option value="loan">Loan</option>
         <option value="other">Other</option>
       </select>
-      <select class="input-clean text-xs" bind:value={accCurrency}>
+      <select class="input-clean text-xs" aria-label="Currency" bind:value={accCurrency}>
         <option value="INR">₹ INR</option>
         <option value="USD">$ USD</option>
       </select>
@@ -366,17 +457,51 @@
         step="0.01"
         min="0"
         class="input-clean text-xs tabular text-right"
-        placeholder="Balance"
+        placeholder={isMetalCategory(category) ? 'Current value' : 'Balance'}
+        aria-label="Current value or balance"
         bind:value={balance}
         required
       />
+      {#if isMetalCategory(category)}
+        <input
+          type="number"
+          inputmode="decimal"
+          step="0.001"
+          min="0"
+          class="input-clean text-xs tabular text-right"
+          placeholder="Weight in g (opt)"
+          aria-label="Weight in grams"
+          bind:value={weightGrams}
+        />
+        <input
+          type="text"
+          class="input-clean text-xs"
+          placeholder="Purity / form (e.g. 24K, 999)"
+          aria-label="Purity or form"
+          bind:value={purity}
+        />
+      {/if}
       <input
         type="text"
-        class="input-clean text-xs col-span-2 sm:col-span-4"
-        placeholder="Institution (optional)"
+        class="input-clean text-xs {isMetalCategory(category) ? 'col-span-2 sm:col-span-2' : 'col-span-2 sm:col-span-4'}"
+        placeholder={isMetalCategory(category) ? 'Locker / Vault / Platform (optional)' : 'Institution (optional)'}
+        aria-label="Institution or storage location"
         bind:value={institution}
       />
-      <button type="submit" class="btn-primary text-xs py-2 col-span-2">Save Account</button>
+      <div class="col-span-2 flex items-center gap-2">
+        {#if editingManualId}
+          <button
+            type="button"
+            class="btn-ghost text-xs py-2 px-3 flex-1 border border-[var(--border)]"
+            onclick={cancelManualForm}
+          >
+            Cancel
+          </button>
+        {/if}
+        <button type="submit" class="btn-primary text-xs py-2 flex-1">
+          {editingManualId ? (isMetalCategory(category) ? 'Update Asset' : 'Update Account') : 'Save Account'}
+        </button>
+      </div>
     </form>
   {/if}
 
@@ -670,13 +795,25 @@
         {#each assets as acc (acc.id)}
           <div class="px-4 py-3 flex items-center justify-between gap-3">
             <div class="min-w-0">
-              <div class="text-sm font-medium truncate">{acc.name}</div>
-              <div class="text-[11px] text-[var(--text-muted)] capitalize">
-                {acc.category.replace('_', ' ')}{acc.institution ? ` · ${acc.institution}` : ''}
+              <div class="text-sm font-medium truncate flex items-center gap-2">
+                {#if METAL_COLORS[acc.category]}
+                  <span class="w-2 h-2 rounded-full shrink-0" style={`background:${METAL_COLORS[acc.category]}`}></span>
+                {/if}
+                <span class="truncate">{acc.name}</span>
+              </div>
+              <div class="text-[11px] text-[var(--text-muted)]">
+                {[
+                  CATEGORY_LABELS[acc.category],
+                  typeof acc.weightGrams === 'number' && acc.weightGrams > 0 ? `${acc.weightGrams}g` : '',
+                  acc.purity ?? '',
+                  acc.institution ?? '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </div>
             </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <div class="text-right tabular">
+            <div class="flex items-center gap-1 shrink-0">
+              <div class="text-right tabular mr-1">
                 <div class="text-sm font-semibold">{formatMoney(acc.balance, acc.currency)}</div>
                 {#if acc.currency !== currency}
                   <div class="text-[10px] text-[var(--text-faint)]">
@@ -686,8 +823,19 @@
               </div>
               <button
                 type="button"
+                class="btn-ghost p-1.5 hover:text-[var(--text)]"
+                onclick={() => startEditManualAccount(acc)}
+                aria-label="Edit asset"
+              >
+                <Pencil class="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 class="btn-ghost p-1.5 hover:text-[var(--danger)]"
-                onclick={() => vaultStore.deleteNetWorthAccount(acc.id)}
+                onclick={() => {
+                  if (editingManualId === acc.id) cancelManualForm();
+                  vaultStore.deleteNetWorthAccount(acc.id);
+                }}
                 aria-label="Delete asset"
               >
                 <Trash2 class="w-3.5 h-3.5" />
@@ -735,20 +883,31 @@
             <div class="px-4 py-3 flex items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="text-sm font-medium truncate">{acc.name}</div>
-                <div class="text-[11px] text-[var(--text-muted)] capitalize">
-                  {acc.category.replace('_', ' ')}{acc.institution ? ` · ${acc.institution}` : ''}
+                <div class="text-[11px] text-[var(--text-muted)]">
+                  {[CATEGORY_LABELS[acc.category], acc.institution ?? ''].filter(Boolean).join(' · ')}
                 </div>
               </div>
-              <div class="flex items-center gap-2 shrink-0">
-                <div class="text-right tabular">
+              <div class="flex items-center gap-1 shrink-0">
+                <div class="text-right tabular mr-1">
                   <div class="text-sm font-semibold text-[var(--danger)]">
                     -{formatMoney(acc.balance, acc.currency)}
                   </div>
                 </div>
                 <button
                   type="button"
+                  class="btn-ghost p-1.5 hover:text-[var(--text)]"
+                  onclick={() => startEditManualAccount(acc)}
+                  aria-label="Edit liability"
+                >
+                  <Pencil class="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
                   class="btn-ghost p-1.5 hover:text-[var(--danger)]"
-                  onclick={() => vaultStore.deleteNetWorthAccount(acc.id)}
+                  onclick={() => {
+                    if (editingManualId === acc.id) cancelManualForm();
+                    vaultStore.deleteNetWorthAccount(acc.id);
+                  }}
                   aria-label="Delete liability"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
