@@ -408,4 +408,42 @@ describe('Personal Portfolio Lot Sheet Parser', () => {
     expect(res.activities[0].amount).toBe(-13600);
     expect(res.activities[1].quantity).toBe(10);
   });
+
+  it('recovers fxRate and computes costInr when trailing Price Paid (INR) cell is obscured by OCR', () => {
+    const ocrText = [
+      'Detailed Portfolio',
+      'SNo. Date Symbol Name Price (Avg) Price Paid Shares Current Price % Change Portfolio Price Gain USD-INR Rate Price Paid (INR)',
+      '1 18 Apr 2026 ACME Acme Holdings Corp $ 200.00 $ 400.00 2.0000 $ 210.00 5.00% $ 420.00 $ 20.00 $ 86.50',
+    ].join('\n');
+
+    const res = parseExtractedText('clipped_inr.png', ocrText, true, 'local:tesseract.js');
+    expect(res.kind).toBe('portfolio_lot_sheet');
+    expect(res.investmentActivities).toHaveLength(1);
+    const row = res.investmentActivities![0];
+    expect(row).toMatchObject({
+      date: '2026-04-18',
+      ticker: 'ACME',
+      amount: -400,
+      quantity: 2,
+      price: 200,
+      fxRate: 86.5,
+      costInr: 34600,
+    });
+    expect(row.needsReviewNote).toBeUndefined();
+  });
+
+  it('does not treat a stock price in a non-INR table as an FX rate', () => {
+    const ocrText = [
+      'Detailed Portfolio',
+      'SNo. Date Symbol Name Price (Avg) Price Paid Shares Current Price % Change Portfolio Price',
+      '1 18 Apr 2026 BETA Beta Corp $ 100.00 $ 200.00 2.0000 $ 95.00 -5.00% $ 190.00',
+    ].join('\n');
+
+    const res = parseExtractedText('no_inr_cols.png', ocrText, true, 'local:tesseract.js');
+    expect(res.kind).toBe('portfolio_lot_sheet');
+    expect(res.investmentActivities).toHaveLength(1);
+    const row = res.investmentActivities![0];
+    expect(row.fxRate).toBeUndefined();
+    expect(row.costInr).toBeUndefined();
+  });
 });

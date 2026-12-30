@@ -98,6 +98,18 @@ export interface PortfolioSeries {
   byHolding: Record<string, number[]>;
 }
 
+export interface PortfolioFxSummary {
+  spotRate: number;
+  spotIsLive: boolean;
+  spotAsOf?: string;
+  usedHistoricalCost: boolean;
+  totalUsdNetInvested: number;
+  weightedAvgBuyFx: number | null;
+  explicitInrCount: number;
+  marketFxCount: number;
+  fallbackFxCount: number;
+}
+
 export interface PortfolioAnalysis {
   firstDate: string;
   dataThrough: string;
@@ -108,6 +120,7 @@ export interface PortfolioAnalysis {
   benchmarkTicker: string | null;
   benchmarkLabel: string | null;
   impliedDeposits: boolean;
+  fxSummary?: PortfolioFxSummary;
   summary: PortfolioSummary;
   stats: {
     portfolio: ReturnStats | null;
@@ -452,6 +465,127 @@ export function analyzePortfolio(
   const firstDate = events[0].date;
   const dataThrough = events[events.length - 1].date;
 
+  // Extract optional historical & spot USD->INR FX series when displaying in INR (USD mode untouched)
+  const hasUsdActivities = sorted.some((e) => e.currency === 'USD');
+  const fxQuote = opts.marketPrices?.['INR=X'] ?? opts.marketPrices?.['USDINR=X'];
+  const fxPoints: MarketPoint[] = [];
+  if (displayCurrency === 'INR' && fxQuote && Array.isArray(fxQuote.series)) {
+    for (const [dIso, rate] of fxQuote.series) {
+      if (!dIso || !Number.isFinite(rate) || rate < 30 || rate > 200) continue;
+      fxPoints.push({
+        day: isoToEpochDay(dIso),
+        iso: dIso,
+        price: rate,
+      });
+    }
+    fxPoints.sort((a, b) => a.day - b.day);
+  }
+  const hasLiveSpotPrice =
+    displayCurrency === 'INR' &&
+    Boolean(fxQuote && Number.isFinite(fxQuote.price) && fxQuote.price >= 30 && fxQuote.price <= 200);
+  const spotIsLive = displayCurrency === 'INR' && (hasLiveSpotPrice || fxPoints.length > 0);
+  const spotFx = hasLiveSpotPrice
+    ? fxQuote!.price
+    : displayCurrency === 'INR' && fxPoints.length > 0
+      ? fxPoints[fxPoints.length - 1].price
+      : usdToInrRate;
+  const spotAsOf = spotIsLive
+    ? fxQuote?.asOf || fxPoints[fxPoints.length - 1]?.iso || undefined
+    : undefined;
+
+  const fxOnDay = (dayNum: number): number => {
+    if (displayCurrency !== 'INR' || fxPoints.length === 0) return spotFx;
+    if (dayNum < fxPoints[0].day) return fxPoints[0].price;
+    if (dayNum > fxPoints[fxPoints.length - 1].day) return spotFx;
+    return lookupForwardFilledPrice(fxPoints, dayNum) ?? spotFx;
+  };
+
+  const hasHistoricalFxForDay = (dayNum: number): boolean =>
+    fxPoints.length > 0 && dayNum >= fxPoints[0].day - 10;
+
+  const toDispSpot = (amt: number, from: Currency) =>
+    displayCurrency === 'INR' && from === 'USD' ? amt * spotFx : toDisp(amt, from);
+
+  const tradeFxForEvent = (e: InvestmentActivity): number => {
+    if (
+      typeof e.costInr === 'number' &&
+      Number.isFinite(e.costInr) &&
+      e.costInr > 0 &&
+      Math.abs(e.amount) > 0
+    ) {
+      return e.costInr / Math.abs(e.amount);
+    }
+    if (typeof e.fxRate === 'number' && Number.isFinite(e.fxRate) && e.fxRate > 0) {
+      return e.fxRate;
+    }
+    if (!hasExplicitDeposits) {
+      return fxOnDay(isoToEpochDay(e.date));
+    }
+    return spotFx;
+  };
+
+  const eventAmountInDisp = (e: InvestmentActivity): number => {
+    if (displayCurrency === 'INR' && e.currency === 'USD') {
+      if (typeof e.costInr === 'number' && Number.isFinite(e.costInr) && e.costInr > 0) {
+        return e.amount < 0 ? -e.costInr : e.amount > 0 ? e.costInr : 0;
+      }
+      if (typeof e.fxRate === 'number' && Number.isFinite(e.fxRate) && e.fxRate > 0) {
+        return e.amount * e.fxRate;
+      }
+      if (!hasExplicitDeposits) {
+        return e.amount * fxOnDay(isoToEpochDay(e.date));
+      }
+      return e.amount * spotFx;
+    }
+    return toDisp(e.amount, e.currency);
+  };
+
+  let fxSummary: PortfolioFxSummary | undefined;
+  if (displayCurrency === 'INR' && hasUsdActivities) {
+    let totalUsdNetInvested = 0;
+    let usdBuySum = 0;
+    let inrBuySum = 0;
+    let explicitInrCount = 0;
+    let marketFxCount = 0;
+    let fallbackFxCount = 0;
+
+    for (const e of sorted) {
+      if (e.currency !== 'USD') continue;
+      if (hasExplicitDeposits) {
+        if (e.kind === 'deposit') totalUsdNetInvested += e.amount;
+      } else if (e.kind === 'buy' || e.kind === 'sell') {
+        totalUsdNetInvested += -e.amount;
+      }
+      if (e.kind === 'buy') {
+        const usdAmt = Math.abs(e.amount);
+        usdBuySum += usdAmt;
+        inrBuySum += Math.abs(eventAmountInDisp(e));
+        const hasExplicit =
+          (typeof e.costInr === 'number' && Number.isFinite(e.costInr) && e.costInr > 0) ||
+          (typeof e.fxRate === 'number' && Number.isFinite(e.fxRate) && e.fxRate > 0);
+        if (hasExplicit) {
+          explicitInrCount++;
+        } else if (!hasExplicitDeposits && hasHistoricalFxForDay(isoToEpochDay(e.date))) {
+          marketFxCount++;
+        } else {
+          fallbackFxCount++;
+        }
+      }
+    }
+
+    fxSummary = {
+      spotRate: round4(spotFx),
+      spotIsLive,
+      spotAsOf,
+      usedHistoricalCost: explicitInrCount > 0 || marketFxCount > 0,
+      totalUsdNetInvested: round2(totalUsdNetInvested),
+      weightedAvgBuyFx: usdBuySum > 0 ? round4(inrBuySum / usdBuySum) : null,
+      explicitInrCount,
+      marketFxCount,
+      fallbackFxCount,
+    };
+  }
+
   // Gather ticker metadata & trade-observed price curves
   const tickerMeta = new Map<
     string,
@@ -473,11 +607,17 @@ export function analyzePortfolio(
     const prev = tickerMeta.get(t);
     const isTrade = e.kind === 'buy' || e.kind === 'sell';
     const pxDisp =
-      e.price && e.price > 0
-        ? toDisp(e.price, e.currency)
-        : isTrade && e.quantity > 0
-          ? toDisp(Math.abs(e.amount) / e.quantity, e.currency)
-          : null;
+      displayCurrency === 'INR' && e.currency === 'USD'
+        ? e.price && e.price > 0
+          ? e.price * tradeFxForEvent(e)
+          : isTrade && e.quantity > 0
+            ? Math.abs(eventAmountInDisp(e)) / e.quantity
+            : null
+        : e.price && e.price > 0
+          ? toDisp(e.price, e.currency)
+          : isTrade && e.quantity > 0
+            ? toDisp(Math.abs(e.amount) / e.quantity, e.currency)
+            : null;
 
     if (!prev) {
       tickerMeta.set(t, {
@@ -528,7 +668,7 @@ export function analyzePortfolio(
       if (opts.brokerFilter && opts.brokerFilter !== 'all' && h.broker.toLowerCase() !== opts.brokerFilter.toLowerCase()) {
         continue;
       }
-      const markDisp = toDisp(h.currentPrice, h.currency);
+      const markDisp = toDispSpot(h.currentPrice, h.currency);
       const lastPx = meta.lastTradePrice;
       if (lastPx === null || Math.abs(markDisp - lastPx) > 0.005) {
         const markDate = (h.updatedAt || '').slice(0, 10);
@@ -576,14 +716,20 @@ export function analyzePortfolio(
     for (const [rawSym, quote] of Object.entries(opts.marketPrices)) {
       if (!quote || !Array.isArray(quote.series) || quote.series.length === 0) continue;
       const sym = rawSym.trim().toUpperCase();
+      if (sym === 'INR=X' || sym === 'USDINR=X') continue;
       const qCurr = resolveQuoteCurrency(quote);
       const pts: MarketPoint[] = [];
       for (const [dIso, close] of quote.series) {
         if (!dIso || !Number.isFinite(close) || close <= 0) continue;
+        const dDay = isoToEpochDay(dIso);
+        const convPrice =
+          displayCurrency === 'INR' && qCurr === 'USD'
+            ? close * (spotAsOf && dIso >= spotAsOf ? spotFx : fxOnDay(dDay))
+            : toDisp(close, qCurr);
         pts.push({
-          day: isoToEpochDay(dIso),
+          day: dDay,
           iso: dIso,
-          price: toDisp(close, qCurr),
+          price: convPrice,
         });
       }
       if (pts.length === 0) continue;
@@ -592,11 +738,11 @@ export function analyzePortfolio(
 
       const livePx =
         Number.isFinite(quote.price) && quote.price > 0
-          ? toDisp(quote.price, qCurr)
+          ? toDispSpot(quote.price, qCurr)
           : pts[pts.length - 1].price;
       const livePrev =
         Number.isFinite(quote.previousClose) && quote.previousClose > 0
-          ? toDisp(quote.previousClose, qCurr)
+          ? toDispSpot(quote.previousClose, qCurr)
           : pts.length >= 2
             ? pts[pts.length - 2].price
             : livePx;
@@ -782,7 +928,7 @@ export function analyzePortfolio(
 
     for (const e of byDay.get(i) ?? []) {
       const t = e.ticker;
-      const a = toDisp(e.amount, e.currency);
+      const a = eventAmountInDisp(e);
       const ym = e.date.slice(0, 7);
 
       if (e.kind === 'buy') {
@@ -1019,6 +1165,7 @@ export function analyzePortfolio(
     benchmarkTicker,
     benchmarkLabel,
     impliedDeposits: !hasExplicitDeposits,
+    ...(fxSummary ? { fxSummary } : {}),
     summary: {
       value: round2(totalValue),
       cash: round2(sCash[sCash.length - 1] ?? 0),
@@ -1126,6 +1273,10 @@ export function deriveHoldingsFromActivities(
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+function round4(n: number): number {
+  return Math.round(n * 10000) / 10000;
 }
 
 function round6(n: number): number {

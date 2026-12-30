@@ -146,14 +146,28 @@ export interface InvestmentHolding {
   updatedAt: string;
 }
 
+export type NetWorthCategory =
+  | 'cash'
+  | 'bank'
+  | 'investment'
+  | 'gold'
+  | 'silver'
+  | 'precious_metal'
+  | 'property'
+  | 'credit_card'
+  | 'loan'
+  | 'other';
+
 export interface NetWorthAccount {
   id: string;
   name: string;
   kind: 'asset' | 'liability';
-  category: 'cash' | 'bank' | 'investment' | 'property' | 'credit_card' | 'loan' | 'other';
+  category: NetWorthCategory;
   balance: number;
   currency: Currency;
   institution?: string;
+  weightGrams?: number;
+  purity?: string;
   updatedAt: string;
 }
 

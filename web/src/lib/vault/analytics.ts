@@ -958,7 +958,7 @@ export function summarizeNetWorth(
 }
 
 export interface WealthCompositionSegment {
-  id: 'cash_banking' | 'investments' | 'other_assets' | 'credit_cards' | 'loans';
+  id: 'cash_banking' | 'investments' | 'precious_metals' | 'other_assets' | 'credit_cards' | 'loans';
   label: string;
   side: 'asset' | 'liability';
   amount: number;
@@ -977,7 +977,7 @@ export interface WealthCompositionSummary {
 
 /**
  * Strictly non-overlapping wealth composition across Assets
- * (Cash & Banking, Investments, Other Assets) and Liabilities (Credit Cards, Loans).
+ * (Cash & Banking, Investments, Gold & Metals, Other Assets) and Liabilities (Credit Cards, Loans).
  */
 export function summarizeWealthComposition(
   manualAccounts: NetWorthAccount[],
@@ -988,6 +988,7 @@ export function summarizeWealthComposition(
 ): WealthCompositionSummary {
   let cashBanking = 0;
   let investments = summarizePortfolio(holdings, prefs).marketValue;
+  let preciousMetals = 0;
   let otherAssets = 0;
   let creditCards = 0;
   let loans = 0;
@@ -1014,7 +1015,9 @@ export function summarizeWealthComposition(
     if (a.kind === 'asset') {
       if (a.category === 'cash' || a.category === 'bank') cashBanking += val;
       else if (a.category === 'investment') investments += val;
-      else otherAssets += val;
+      else if (a.category === 'gold' || a.category === 'silver' || a.category === 'precious_metal') {
+        preciousMetals += val;
+      } else otherAssets += val;
     } else {
       if (a.category === 'credit_card') creditCards += val;
       else loans += val;
@@ -1043,13 +1046,14 @@ export function summarizeWealthComposition(
     }
   }
 
-  const totalAssets = cashBanking + investments + otherAssets;
+  const totalAssets = cashBanking + investments + preciousMetals + otherAssets;
   const totalLiabilities = creditCards + loans;
   const grossTotal = totalAssets + totalLiabilities;
 
   const raw: Omit<WealthCompositionSegment, 'share'>[] = [
     { id: 'cash_banking', label: 'Cash & Banking', side: 'asset', amount: cashBanking, color: '#10B981' },
     { id: 'investments', label: 'Investments', side: 'asset', amount: investments, color: '#3B82F6' },
+    { id: 'precious_metals', label: 'Gold & Metals', side: 'asset', amount: preciousMetals, color: '#D97706' },
     { id: 'other_assets', label: 'Other Assets', side: 'asset', amount: otherAssets, color: '#8B5CF6' },
     { id: 'credit_cards', label: 'Credit Cards', side: 'liability', amount: creditCards, color: '#FF5000' },
     { id: 'loans', label: 'Loans', side: 'liability', amount: loans, color: '#F59E0B' },

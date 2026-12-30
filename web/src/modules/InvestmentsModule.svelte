@@ -1,7 +1,9 @@
 <script lang="ts">
   import {
     ArrowUpRight,
+    Check,
     FileUp,
+    Pencil,
     Plus,
     RefreshCw,
     Search,
@@ -30,7 +32,7 @@
     OTHER_COLOR,
     SERIES_PALETTE,
   } from '../components/investments/palette';
-  import type { AssetClass, Currency } from '../lib/types';
+  import type { AssetClass, Currency, InvestmentActivity } from '../lib/types';
   import { inferPortfolioAssetClass } from '../lib/parsers/portfolioSheetParser';
   import {
     convertCurrency,
@@ -40,6 +42,7 @@
     summarizePortfolio,
     toISODate,
   } from '../lib/vault/analytics';
+  import { lookupHistoricalUsdInrRate } from '../lib/vault/marketPrices';
   import {
     analyzePortfolio,
     deriveHoldingsFromActivities,
@@ -421,19 +424,44 @@
     other: 'Other',
   };
 
-  const filteredInrOutlay = $derived.by(() => {
-    let sum = 0;
-    let found = false;
+  const filteredInrMeta = $derived.by(() => {
+    let totalInr = 0;
+    let inrCount = 0;
+    let totalBuys = 0;
     for (const a of activities) {
       if (brokerFilter !== 'all' && a.broker.toLowerCase() !== brokerFilter.toLowerCase()) continue;
       if (a.kind !== 'buy') continue;
+      totalBuys++;
       if (typeof a.costInr === 'number' && a.costInr > 0) {
-        sum += a.costInr;
-        found = true;
+        totalInr += a.costInr;
+        inrCount++;
       }
     }
-    return found ? Math.round(sum * 100) / 100 : 0;
+    return {
+      totalInr: Math.round(totalInr * 100) / 100,
+      inrCount,
+      totalBuys,
+    };
   });
+
+  const autoFxByActivityId = $derived.by(() => {
+    const map = new Map<string, number>();
+    if (currency !== 'INR') return map;
+    for (const a of filteredActivityLog) {
+      if (!a.costInr && a.kind === 'buy' && a.currency === 'USD') {
+        const rate = lookupHistoricalUsdInrRate(vaultStore.marketPrices, a.date);
+        if (rate !== null) map.set(a.id, rate);
+      }
+    }
+    return map;
+  });
+
+  const showInrFxUi = $derived(
+    currency === 'INR' ||
+      filteredInrMeta.inrCount > 0 ||
+      vaultStore.vault.holdings.some((h) => h.currency === 'INR') ||
+      activities.some((a) => a.currency === 'INR'),
+  );
 
   const existingTickerMeta = $derived.by(() => {
     const map = new Map<string, string>();
@@ -469,14 +497,57 @@
   let tradeFxExpanded = $state(false);
   let tradeFxRate = $state('');
   let tradeCostInr = $state('');
+  let tradeFxManual = $state(false);
+  let tradeFxLoading = $state(false);
+  let tradeFxAutoDate = $state('');
+  let tradeFxReqId = 0;
   let tradeFormError = $state('');
   let wasFormOpen = false;
+
+  // Inline Activity-tab editor state
+  let editingActId = $state<string | null>(null);
+  let editKind = $state<InvestmentActivity['kind']>('buy');
+  let editDate = $state('');
+  let editSymbol = $state('');
+  let editName = $state('');
+  let editCurrency = $state<Currency>('USD');
+  let editPaid = $state('');
+  let editPrice = $state('');
+  let editShares = $state('');
+  let editAmount = $state('');
+  let editBroker = $state('');
+  let editFxRate = $state('');
+  let editCostInr = $state('');
+  let editFxLoading = $state(false);
+  let editFxSuggestedRate = $state<number | null>(null);
+  let editError = $state('');
+  let editFxReqId = 0;
+  const isEditTrade = $derived(editKind === 'buy' || editKind === 'sell');
 
   $effect(() => {
     if (brokerFilter !== 'all' && !activityBrokers.includes(brokerFilter)) {
       brokerFilter = 'all';
     }
   });
+
+  async function applyDayFxToNewTrade(dateIso: string, force = false) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return;
+    if (!force && tradeFxManual) return;
+    const req = ++tradeFxReqId;
+    tradeFxLoading = true;
+    const rate = await vaultStore.lookupUsdInrRateForDate(dateIso);
+    if (req !== tradeFxReqId) return;
+    tradeFxLoading = false;
+    if (rate !== null && (force || !tradeFxManual)) {
+      tradeFxRate = rate.toFixed(2);
+      tradeFxAutoDate = dateIso;
+      if (force) tradeFxManual = false;
+      const paid = Number(tradePaid);
+      if (Number.isFinite(paid) && paid > 0) {
+        tradeCostInr = (Math.round(paid * rate * 100) / 100).toFixed(2);
+      }
+    }
+  }
 
   $effect(() => {
     if (showForm && !wasFormOpen) {
@@ -485,6 +556,12 @@
           ? brokerFilter
           : defaultCustomPortfolio;
       tradeFormError = '';
+      tradeFxExpanded = currency === 'INR';
+      tradeFxManual = false;
+      tradeFxAutoDate = '';
+      if (tradeCurrency === 'USD' && currency === 'INR') {
+        void applyDayFxToNewTrade(tradeDate);
+      }
     }
     wasFormOpen = showForm;
   });
@@ -555,6 +632,8 @@
   }
 
   function onTradeFxInput(val: string) {
+    tradeFxManual = true;
+    tradeFxAutoDate = '';
     tradeFxRate = val;
     const fx = Number(val);
     const paid = Number(tradePaid);
@@ -564,6 +643,8 @@
   }
 
   function onTradeCostInrInput(val: string) {
+    tradeFxManual = true;
+    tradeFxAutoDate = '';
     tradeCostInr = val;
     const inr = Number(val);
     const paid = Number(tradePaid);
@@ -642,9 +723,240 @@
     tradeShares = '';
     tradeFxRate = '';
     tradeCostInr = '';
+    tradeFxManual = false;
+    tradeFxAutoDate = '';
+    tradeFxLoading = false;
     tradeFxExpanded = false;
     tradeFormError = '';
     showForm = false;
+  }
+
+  async function refreshEditSuggestedFx(dateIso: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
+      editFxSuggestedRate = null;
+      return;
+    }
+    const req = ++editFxReqId;
+    const rate = await vaultStore.lookupUsdInrRateForDate(dateIso);
+    if (req !== editFxReqId) return;
+    editFxSuggestedRate = rate;
+  }
+
+  async function applyDayFxToEdit() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editDate)) return;
+    const req = ++editFxReqId;
+    editFxLoading = true;
+    editError = '';
+    const rate = await vaultStore.lookupUsdInrRateForDate(editDate);
+    if (req !== editFxReqId) return;
+    editFxLoading = false;
+    if (rate === null) {
+      editError = 'Could not fetch USD/INR rate for that date. Enter it manually.';
+      return;
+    }
+    editFxSuggestedRate = rate;
+    editFxRate = rate.toFixed(2);
+    const paid = Number(editPaid);
+    if (Number.isFinite(paid) && paid > 0) {
+      editCostInr = (Math.round(paid * rate * 100) / 100).toFixed(2);
+    }
+  }
+
+  function startEditActivity(act: InvestmentActivity) {
+    editingActId = act.id;
+    editKind = act.kind;
+    editDate = act.date;
+    editSymbol = act.ticker || '';
+    editName = act.name || '';
+    editCurrency = act.currency;
+    editPaid = Math.abs(act.amount) > 0 ? Math.abs(act.amount).toFixed(2) : '';
+    editPrice = act.price !== undefined && act.price > 0 ? String(act.price) : '';
+    editShares = act.quantity > 0 ? String(act.quantity) : '';
+    editAmount = String(act.amount);
+    editBroker = act.broker || 'Personal Portfolio';
+    editFxRate = act.fxRate !== undefined && act.fxRate > 0 ? String(act.fxRate) : '';
+    editCostInr = act.costInr !== undefined && act.costInr > 0 ? act.costInr.toFixed(2) : '';
+    editFxSuggestedRate = null;
+    editFxLoading = false;
+    editError = '';
+    if (
+      act.currency === 'USD' &&
+      (act.kind === 'buy' || act.kind === 'sell') &&
+      (showInrFxUi || Boolean(act.fxRate) || Boolean(act.costInr))
+    ) {
+      void refreshEditSuggestedFx(act.date);
+    }
+  }
+
+  function cancelEditActivity() {
+    editingActId = null;
+    editError = '';
+    editFxReqId++;
+    editFxLoading = false;
+  }
+
+  function onEditSymbolInput() {
+    editError = '';
+    const sym = editSymbol.trim().toUpperCase();
+    if (!editName.trim() && existingTickerMeta.has(sym)) {
+      editName = existingTickerMeta.get(sym) ?? '';
+    }
+  }
+
+  function onEditPaidInput(val: string) {
+    editError = '';
+    editPaid = val;
+    const paid = Number(val);
+    const price = Number(editPrice);
+    const shares = Number(editShares);
+    const fx = Number(editFxRate);
+    if (Number.isFinite(paid) && paid > 0) {
+      if (Number.isFinite(price) && price > 0) {
+        editShares = (Math.round((paid / price) * 1_000_000) / 1_000_000).toString();
+      } else if (Number.isFinite(shares) && shares > 0) {
+        editPrice = (Math.round((paid / shares) * 10000) / 10000).toString();
+      }
+      if (Number.isFinite(fx) && fx > 0) {
+        editCostInr = (Math.round(paid * fx * 100) / 100).toFixed(2);
+      }
+    }
+  }
+
+  function onEditPriceInput(val: string) {
+    editError = '';
+    editPrice = val;
+    const paid = Number(editPaid);
+    const price = Number(val);
+    const shares = Number(editShares);
+    if (Number.isFinite(price) && price > 0) {
+      if (Number.isFinite(paid) && paid > 0) {
+        editShares = (Math.round((paid / price) * 1_000_000) / 1_000_000).toString();
+      } else if (Number.isFinite(shares) && shares > 0) {
+        editPaid = (Math.round(price * shares * 100) / 100).toFixed(2);
+        const fx = Number(editFxRate);
+        if (Number.isFinite(fx) && fx > 0) {
+          editCostInr = (Math.round(price * shares * fx * 100) / 100).toFixed(2);
+        }
+      }
+    }
+  }
+
+  function onEditSharesInput(val: string) {
+    editError = '';
+    editShares = val;
+    const paid = Number(editPaid);
+    const price = Number(editPrice);
+    const shares = Number(val);
+    if (Number.isFinite(shares) && shares > 0) {
+      if (Number.isFinite(paid) && paid > 0) {
+        editPrice = (Math.round((paid / shares) * 10000) / 10000).toString();
+      } else if (Number.isFinite(price) && price > 0) {
+        editPaid = (Math.round(price * shares * 100) / 100).toFixed(2);
+        const fx = Number(editFxRate);
+        if (Number.isFinite(fx) && fx > 0) {
+          editCostInr = (Math.round(price * shares * fx * 100) / 100).toFixed(2);
+        }
+      }
+    }
+  }
+
+  function onEditFxInput(val: string) {
+    editFxRate = val;
+    const fx = Number(val);
+    const paid = Number(editPaid);
+    if (Number.isFinite(fx) && fx > 0 && Number.isFinite(paid) && paid > 0) {
+      editCostInr = (Math.round(paid * fx * 100) / 100).toFixed(2);
+    }
+  }
+
+  function onEditCostInrInput(val: string) {
+    editCostInr = val;
+    const inr = Number(val);
+    const paid = Number(editPaid);
+    if (Number.isFinite(inr) && inr > 0 && Number.isFinite(paid) && paid > 0) {
+      editFxRate = (Math.round((inr / paid) * 10000) / 10000).toString();
+    }
+  }
+
+  function saveEditActivity(e: SubmitEvent) {
+    e.preventDefault();
+    if (!editingActId) return;
+    editError = '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(editDate)) {
+      editError = 'Enter a valid date.';
+      return;
+    }
+
+    const sym = editSymbol.trim().replace(/\s+/g, '').toUpperCase();
+    const brokerLabel = editBroker.trim() || 'Personal Portfolio';
+
+    if (editKind === 'buy' || editKind === 'sell') {
+      if (!sym) {
+        editError = 'Enter a ticker symbol.';
+        return;
+      }
+      let paid = Number(editPaid);
+      let price = Number(editPrice);
+      let shares = Number(editShares);
+      if ((!Number.isFinite(shares) || shares <= 0) && paid > 0 && price > 0) {
+        shares = paid / price;
+      } else if ((!Number.isFinite(paid) || paid <= 0) && shares > 0 && price > 0) {
+        paid = shares * price;
+      } else if ((!Number.isFinite(price) || price <= 0) && paid > 0 && shares > 0) {
+        price = paid / shares;
+      }
+      if (!Number.isFinite(paid) || paid <= 0 || !Number.isFinite(shares) || shares <= 0) {
+        editError = 'Enter at least 2 of Total Paid, Price, and Shares.';
+        return;
+      }
+      if (!Number.isFinite(price) || price <= 0) price = paid / shares;
+
+      const rawFx = editCurrency === 'USD' ? Number(editFxRate) : NaN;
+      const rawInr = editCurrency === 'USD' ? Number(editCostInr) : NaN;
+      const fxRate = editCurrency === 'USD' && Number.isFinite(rawFx) && rawFx > 0 ? rawFx : undefined;
+      const costInr = editCurrency === 'USD' && Number.isFinite(rawInr) && rawInr > 0 ? rawInr : undefined;
+
+      const ok = vaultStore.updateInvestmentActivity(editingActId, {
+        date: editDate,
+        kind: editKind,
+        ticker: sym,
+        name: editName.trim() || sym,
+        currency: editCurrency,
+        broker: brokerLabel,
+        quantity: shares,
+        price,
+        amount: editKind === 'buy' ? -Math.abs(paid) : Math.abs(paid),
+        fxRate,
+        costInr,
+      });
+      if (ok) {
+        vaultStore.showToast(`Updated ${sym}`);
+      }
+    } else {
+      const amt = Number(editAmount);
+      if (!Number.isFinite(amt)) {
+        editError = 'Enter a valid amount.';
+        return;
+      }
+      const rawShares = Number(editShares);
+      const ok = vaultStore.updateInvestmentActivity(editingActId, {
+        date: editDate,
+        ticker: sym,
+        name: editName.trim() || sym || editKind,
+        currency: editCurrency,
+        broker: brokerLabel,
+        amount: amt,
+        quantity:
+          (editKind === 'split' || editKind === 'shares_in') && Number.isFinite(rawShares)
+            ? rawShares
+            : undefined,
+      });
+      if (ok) {
+        vaultStore.showToast(`Updated ${sym || editKind}`);
+      }
+    }
+
+    cancelEditActivity();
   }
 
   // Holding snapshot form state (preserved intact)
@@ -733,7 +1045,23 @@
             </span>
           {/if}
         {/if}
+        {#if analysis?.fxSummary && currency === 'INR'}
+          <span class="text-[var(--text-faint)]">·</span>
+          <span
+            class="tabular"
+            title={analysis.fxSummary.spotIsLive
+              ? `Current valuation uses live USD/INR (INR=X)${analysis.fxSummary.spotAsOf ? ` as of ${fmtShortDate(analysis.fxSummary.spotAsOf)}` : ''}; purchase cost uses each buy date's actual INR paid or historical USD/INR.`
+              : "Using Settings USD/INR rate (live INR=X unavailable); purchase cost uses each buy date's saved INR paid."}
+          >
+            USD/INR ₹{analysis.fxSummary.spotRate.toFixed(2)}
+          </span>
+        {/if}
       </div>
+      <datalist id="hisaably-trade-tickers">
+        {#each Array.from(existingTickerMeta.keys()) as sym (sym)}
+          <option value={sym}>{existingTickerMeta.get(sym)}</option>
+        {/each}
+      </datalist>
 
       {#if !analysis}
         <h1 class="text-4xl font-semibold hero-num mt-1.5">
@@ -873,12 +1201,6 @@
 
       {#if addFormMode === 'trade'}
         <form onsubmit={addTradeLot} class="space-y-3">
-          <datalist id="hisaably-trade-tickers">
-            {#each Array.from(existingTickerMeta.keys()) as sym (sym)}
-              <option value={sym}>{existingTickerMeta.get(sym)}</option>
-            {/each}
-          </datalist>
-
           <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
             <div class="inline-flex rounded-full surface-subtle p-0.5 text-xs font-semibold h-[36px]">
               <button
@@ -900,7 +1222,18 @@
                 Sell
               </button>
             </div>
-            <input type="date" class="input-clean text-xs tabular" aria-label="Trade date" bind:value={tradeDate} required />
+            <input
+              type="date"
+              class="input-clean text-xs tabular"
+              aria-label="Trade date"
+              bind:value={tradeDate}
+              onchange={() => {
+                if (tradeCurrency === 'USD' && currency === 'INR' && !tradeFxManual) {
+                  void applyDayFxToNewTrade(tradeDate);
+                }
+              }}
+              required
+            />
             <input
               type="text"
               list="hisaably-trade-tickers"
@@ -918,7 +1251,16 @@
               aria-label="Security name"
               bind:value={tradeName}
             />
-            <select class="input-clean text-xs" aria-label="Trade currency" bind:value={tradeCurrency}>
+            <select
+              class="input-clean text-xs"
+              aria-label="Trade currency"
+              bind:value={tradeCurrency}
+              onchange={() => {
+                if (tradeCurrency === 'USD' && currency === 'INR' && !tradeFxManual) {
+                  void applyDayFxToNewTrade(tradeDate);
+                }
+              }}
+            >
               <option value="USD">$ USD</option>
               <option value="INR">₹ INR</option>
             </select>
@@ -972,7 +1314,7 @@
 
           <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
             <span>Enter any 2 of Total Paid, Price, and Shares — the 3rd fills in automatically.</span>
-            {#if tradeCurrency === 'USD'}
+            {#if tradeCurrency === 'USD' && showInrFxUi}
               <button
                 type="button"
                 class="font-medium hover:text-[var(--text)] transition-colors"
@@ -987,14 +1329,14 @@
             <p class="text-xs text-[var(--danger)]">{tradeFormError}</p>
           {/if}
 
-          {#if tradeCurrency === 'USD' && tradeFxExpanded}
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+          {#if tradeCurrency === 'USD' && showInrFxUi && tradeFxExpanded}
+            <div class="flex flex-wrap items-center gap-2.5 pt-1">
               <input
                 type="number"
                 inputmode="decimal"
                 step="0.0001"
                 min="1"
-                class="input-clean text-xs text-right tabular"
+                class="input-clean text-xs text-right tabular w-36"
                 placeholder="USD-INR rate (opt)"
                 aria-label="USD-INR rate"
                 value={tradeFxRate}
@@ -1005,12 +1347,25 @@
                 inputmode="decimal"
                 step="0.01"
                 min="1"
-                class="input-clean text-xs text-right tabular"
+                class="input-clean text-xs text-right tabular w-40"
                 placeholder="Paid in INR (opt)"
                 aria-label="Paid in INR"
                 value={tradeCostInr}
                 oninput={(e) => onTradeCostInrInput(e.currentTarget.value)}
               />
+              <button
+                type="button"
+                class="btn-ghost px-2.5 py-1.5 border border-[var(--border)] text-[11px] font-medium disabled:opacity-60"
+                disabled={tradeFxLoading || !tradeDate}
+                onclick={() => void applyDayFxToNewTrade(tradeDate, true)}
+              >
+                {tradeFxLoading ? 'Fetching rate…' : `Use ${fmtShortDate(tradeDate)} rate`}
+              </button>
+              {#if tradeFxAutoDate === tradeDate && !tradeFxManual && tradeFxRate}
+                <span class="text-[11px] text-[var(--text-faint)]">
+                  Auto-filled from INR=X for {fmtShortDate(tradeDate)}
+                </span>
+              {/if}
             </div>
           {/if}
         </form>
@@ -1097,12 +1452,16 @@
         <div class="bg-[var(--bg-elevated)] p-3.5 sm:p-6 min-w-0">
           <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Net deposits</div>
           <div class="text-[18px] sm:text-[22px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate">{formatMoney(analysis.summary.netInvested, currency, { decimals: 0 })}</div>
-          <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular truncate">
-            {#if filteredInrOutlay > 0}
-              Actual INR paid: {formatMoney(filteredInrOutlay, 'INR', { decimals: 0 })}
-              {#if analysis.summary.cash > 0.01}
-                · {formatMoney(analysis.summary.cash, currency)} cash
-              {/if}
+          <div
+            class="text-[11px] text-[var(--text-faint)] mt-1 tabular truncate"
+            title={currency === 'INR' && analysis.fxSummary?.usedHistoricalCost
+              ? `Cost basis uses purchase-day INR (${analysis.fxSummary.explicitInrCount} saved${analysis.fxSummary.marketFxCount > 0 ? `, ${analysis.fxSummary.marketFxCount} historical market FX` : ''}${analysis.fxSummary.fallbackFxCount > 0 ? `, ${analysis.fxSummary.fallbackFxCount} Settings rate` : ''}). Current value uses ₹${analysis.fxSummary.spotRate.toFixed(2)}/$.`
+              : undefined}
+          >
+            {#if currency === 'INR' && analysis.fxSummary?.usedHistoricalCost}
+              {formatMoney(analysis.fxSummary.totalUsdNetInvested, 'USD', { decimals: 0 })}{#if analysis.fxSummary.weightedAvgBuyFx} · avg ₹{analysis.fxSummary.weightedAvgBuyFx.toFixed(2)}/${/if}{#if analysis.summary.cash > 0.01} · {formatMoney(analysis.summary.cash, currency)} cash{/if}
+            {:else if filteredInrMeta.totalInr > 0}
+              Actual INR paid: {formatMoney(filteredInrMeta.totalInr, 'INR', { decimals: 0 })}{#if filteredInrMeta.inrCount < filteredInrMeta.totalBuys} ({filteredInrMeta.inrCount}/{filteredInrMeta.totalBuys} buys){/if}{#if analysis.summary.cash > 0.01} · {formatMoney(analysis.summary.cash, currency)} cash{/if}
             {:else}
               {formatMoney(analysis.summary.cash, currency)} cash
             {/if}
@@ -1655,52 +2014,312 @@
 
       <div class="divide-y divide-[var(--border)]">
         {#each filteredActivityLog.slice(0, actLimit) as act (act.id)}
-          <div class="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 text-xs hover:bg-[var(--bg-subtle)]/45 transition-colors duration-120">
-            <div class="flex items-center justify-between gap-2 sm:flex-1 sm:min-w-0">
-              <div class="flex items-center gap-2 sm:gap-2.5 min-w-0">
-                <span class="hidden sm:inline tabular text-[var(--text-muted)] w-[82px] shrink-0">{act.date}</span>
-                <span class="font-semibold sm:w-[56px] shrink-0">{act.ticker || '—'}</span>
-                <span class="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
-                  {act.transCode}
-                </span>
-                <span class="text-[var(--text-muted)] truncate">{act.name}</span>
-              </div>
-              <span class="sm:hidden font-semibold tabular shrink-0 {act.amount >= 0 ? 'text-[var(--accent)]' : ''}">
-                {fmtSignedMoney(act.amount, act.currency)}
-              </span>
-            </div>
+          {#if editingActId === act.id}
+            <form
+              onsubmit={saveEditActivity}
+              class="px-4 py-3 bg-[var(--bg-subtle)]/55 space-y-2.5 text-xs"
+            >
+              {#if isEditTrade}
+                <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                  <div class="inline-flex rounded-full bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-xs font-semibold h-[34px]">
+                    <button
+                      type="button"
+                      class="flex-1 rounded-full transition-colors {editKind === 'buy'
+                        ? 'bg-[var(--bg-elevated)] text-[var(--info)] shadow-xs'
+                        : 'text-[var(--text-muted)]'}"
+                      onclick={() => (editKind = 'buy')}
+                    >
+                      Buy
+                    </button>
+                    <button
+                      type="button"
+                      class="flex-1 rounded-full transition-colors {editKind === 'sell'
+                        ? 'bg-[var(--bg-elevated)] text-[var(--warning)] shadow-xs'
+                        : 'text-[var(--text-muted)]'}"
+                      onclick={() => (editKind = 'sell')}
+                    >
+                      Sell
+                    </button>
+                  </div>
+                  <input
+                    type="date"
+                    class="input-clean text-xs tabular"
+                    aria-label="Edit trade date"
+                    bind:value={editDate}
+                    onchange={() => {
+                      if (editCurrency === 'USD' && (showInrFxUi || Boolean(editFxRate) || Boolean(editCostInr))) {
+                        void refreshEditSuggestedFx(editDate);
+                      }
+                    }}
+                    required
+                  />
+                  <input
+                    type="text"
+                    list="hisaably-trade-tickers"
+                    class="input-clean text-xs uppercase"
+                    placeholder="Symbol"
+                    aria-label="Edit ticker symbol"
+                    bind:value={editSymbol}
+                    oninput={onEditSymbolInput}
+                    required
+                  />
+                  <input
+                    type="text"
+                    class="input-clean text-xs sm:col-span-2"
+                    placeholder="Name"
+                    aria-label="Edit security name"
+                    bind:value={editName}
+                  />
+                  <select
+                    class="input-clean text-xs"
+                    aria-label="Edit trade currency"
+                    bind:value={editCurrency}
+                    onchange={() => {
+                      if (editCurrency === 'USD' && (showInrFxUi || Boolean(editFxRate) || Boolean(editCostInr))) {
+                        void refreshEditSuggestedFx(editDate);
+                      }
+                    }}
+                  >
+                    <option value="USD">$ USD</option>
+                    <option value="INR">₹ INR</option>
+                  </select>
+                </div>
 
-            <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0 tabular">
-              <div class="flex items-center gap-1.5 text-[11px] sm:text-xs text-[var(--text-faint)] sm:text-[var(--text-muted)] min-w-0 truncate">
-                <span class="sm:hidden">{act.date}</span>
-                {#if act.quantity > 0}
-                  <span class="sm:hidden">·</span>
-                  <span>
-                    {act.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 })}
-                    {#if act.price}
-                      @ {formatMoney(act.price, act.currency)}
-                    {/if}
-                  </span>
+                <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 items-center">
+                  <input
+                    type="number"
+                    inputmode="decimal"
+                    step="0.01"
+                    min="0.01"
+                    class="input-clean text-xs text-right tabular font-semibold"
+                    placeholder={editKind === 'buy' ? 'Total Paid' : 'Total Received'}
+                    aria-label="Edit total paid"
+                    value={editPaid}
+                    oninput={(e) => onEditPaidInput(e.currentTarget.value)}
+                  />
+                  <input
+                    type="number"
+                    inputmode="decimal"
+                    step="0.0001"
+                    min="0.0001"
+                    class="input-clean text-xs text-right tabular"
+                    placeholder={editKind === 'buy' ? 'Buy Price' : 'Sell Price'}
+                    aria-label="Edit unit price"
+                    value={editPrice}
+                    oninput={(e) => onEditPriceInput(e.currentTarget.value)}
+                  />
+                  <input
+                    type="number"
+                    inputmode="decimal"
+                    step="0.000001"
+                    min="0.000001"
+                    class="input-clean text-xs text-right tabular"
+                    placeholder="Shares"
+                    aria-label="Edit shares"
+                    value={editShares}
+                    oninput={(e) => onEditSharesInput(e.currentTarget.value)}
+                  />
+                  <input
+                    type="text"
+                    class="input-clean text-xs sm:col-span-3"
+                    placeholder="Portfolio / Broker"
+                    aria-label="Edit portfolio name"
+                    bind:value={editBroker}
+                  />
+                </div>
+
+                {#if editCurrency === 'USD' && (showInrFxUi || Boolean(editFxRate) || Boolean(editCostInr))}
+                  <div class="flex flex-wrap items-center gap-2">
+                    <input
+                      type="number"
+                      inputmode="decimal"
+                      step="0.0001"
+                      min="1"
+                      class="input-clean text-xs text-right tabular w-32"
+                      placeholder="USD-INR rate"
+                      aria-label="Edit USD-INR rate"
+                      value={editFxRate}
+                      oninput={(e) => onEditFxInput(e.currentTarget.value)}
+                    />
+                    <input
+                      type="number"
+                      inputmode="decimal"
+                      step="0.01"
+                      min="1"
+                      class="input-clean text-xs text-right tabular w-36"
+                      placeholder="Actual INR paid"
+                      aria-label="Edit actual INR paid"
+                      value={editCostInr}
+                      oninput={(e) => onEditCostInrInput(e.currentTarget.value)}
+                    />
+                    <button
+                      type="button"
+                      class="btn-ghost px-2.5 py-1.5 border border-[var(--border)] bg-[var(--bg-elevated)] text-[11px] font-medium disabled:opacity-60"
+                      disabled={editFxLoading || !editDate}
+                      onclick={() => void applyDayFxToEdit()}
+                    >
+                      {#if editFxLoading}
+                        Fetching rate…
+                      {:else}
+                        Use {fmtShortDate(editDate)} rate{editFxSuggestedRate ? ` (₹${editFxSuggestedRate.toFixed(2)})` : ''}
+                      {/if}
+                    </button>
+                  </div>
                 {/if}
-                {#if act.costInr}
-                  <span>
-                    · {formatMoney(act.costInr, 'INR', { decimals: 0 })}{act.fxRate ? ` @ ${act.fxRate.toFixed(2)}` : ''}
-                  </span>
-                {/if}
+              {:else}
+                <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                  <input
+                    type="date"
+                    class="input-clean text-xs tabular"
+                    aria-label="Edit activity date"
+                    bind:value={editDate}
+                    required
+                  />
+                  <input
+                    type="text"
+                    list="hisaably-trade-tickers"
+                    class="input-clean text-xs uppercase"
+                    placeholder="Symbol (opt)"
+                    aria-label="Edit activity symbol"
+                    bind:value={editSymbol}
+                    oninput={onEditSymbolInput}
+                  />
+                  <input
+                    type="text"
+                    class="input-clean text-xs sm:col-span-2"
+                    placeholder="Description / Name"
+                    aria-label="Edit activity description"
+                    bind:value={editName}
+                  />
+                  <input
+                    type="number"
+                    inputmode="decimal"
+                    step="0.01"
+                    class="input-clean text-xs text-right tabular font-semibold"
+                    placeholder="Amount (+/-)"
+                    aria-label="Edit activity amount"
+                    bind:value={editAmount}
+                    required
+                  />
+                  <select
+                    class="input-clean text-xs"
+                    aria-label="Edit activity currency"
+                    bind:value={editCurrency}
+                  >
+                    <option value="USD">$ USD</option>
+                    <option value="INR">₹ INR</option>
+                  </select>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                  <input
+                    type="text"
+                    class="input-clean text-xs sm:col-span-3"
+                    placeholder="Portfolio / Broker"
+                    aria-label="Edit activity broker"
+                    bind:value={editBroker}
+                  />
+                  {#if editKind === 'split' || editKind === 'shares_in'}
+                    <input
+                      type="number"
+                      inputmode="decimal"
+                      step="0.000001"
+                      class="input-clean text-xs text-right tabular"
+                      placeholder="Shares delta"
+                      aria-label="Edit activity shares"
+                      bind:value={editShares}
+                    />
+                  {/if}
+                </div>
+              {/if}
+
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <span class="text-[11px] text-[var(--danger)]">{editError}</span>
+                <div class="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    class="btn-ghost px-3 py-1.5 text-xs"
+                    onclick={cancelEditActivity}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    class="btn-primary px-3 py-1.5 text-xs inline-flex items-center gap-1"
+                  >
+                    <Check class="w-3.5 h-3.5" />
+                    Save
+                  </button>
+                </div>
               </div>
-              <span class="hidden sm:inline font-semibold w-24 text-right {act.amount >= 0 ? 'text-[var(--accent)]' : ''}">
-                {fmtSignedMoney(act.amount, act.currency)}
-              </span>
-              <button
-                type="button"
-                class="btn-ghost p-1.5 sm:p-1 hover:text-[var(--danger)] shrink-0"
-                aria-label="Delete activity row"
-                onclick={() => vaultStore.deleteInvestmentActivity(act.id)}
-              >
-                <Trash2 class="w-3.5 h-3.5" />
-              </button>
+            </form>
+          {:else}
+            <div class="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 text-xs hover:bg-[var(--bg-subtle)]/45 transition-colors duration-120">
+              <div class="flex items-center justify-between gap-2 sm:flex-1 sm:min-w-0">
+                <div class="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                  <span class="hidden sm:inline tabular text-[var(--text-muted)] w-[82px] shrink-0">{act.date}</span>
+                  <span class="font-semibold sm:w-[56px] shrink-0">{act.ticker || '—'}</span>
+                  <span class="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)] shrink-0">
+                    {act.transCode}
+                  </span>
+                  <span class="text-[var(--text-muted)] truncate">{act.name}</span>
+                </div>
+                <span class="sm:hidden font-semibold tabular shrink-0 {act.amount >= 0 ? 'text-[var(--accent)]' : ''}">
+                  {fmtSignedMoney(act.amount, act.currency)}
+                </span>
+              </div>
+
+              <div class="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 tabular">
+                <div class="flex items-center gap-1.5 text-[11px] sm:text-xs text-[var(--text-faint)] sm:text-[var(--text-muted)] min-w-0 truncate">
+                  <span class="sm:hidden">{act.date}</span>
+                  {#if act.quantity > 0}
+                    <span class="sm:hidden">·</span>
+                    <span>
+                      {act.quantity.toLocaleString('en-US', { maximumFractionDigits: 4 })}
+                      {#if act.price}
+                        @ {formatMoney(act.price, act.currency)}
+                      {/if}
+                    </span>
+                  {/if}
+                  {#if act.costInr}
+                    <span>
+                      · {formatMoney(act.costInr, 'INR', { decimals: 0 })}{act.fxRate ? ` @ ${act.fxRate.toFixed(2)}` : ''}
+                    </span>
+                  {:else if autoFxByActivityId.has(act.id)}
+                    <span
+                      class="text-[var(--text-faint)]"
+                      title="Using purchase-day USD/INR market rate — click Edit to enter exact INR paid"
+                    >
+                      · ~{formatMoney(Math.abs(act.amount) * (autoFxByActivityId.get(act.id) ?? 0), 'INR', { decimals: 0 })} @ {(autoFxByActivityId.get(act.id) ?? 0).toFixed(2)} (auto)
+                    </span>
+                  {/if}
+                </div>
+                <span class="hidden sm:inline font-semibold w-24 text-right {act.amount >= 0 ? 'text-[var(--accent)]' : ''}">
+                  {fmtSignedMoney(act.amount, act.currency)}
+                </span>
+                <div class="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    class="btn-ghost p-1.5 sm:p-1 hover:text-[var(--text)] shrink-0"
+                    aria-label="Edit activity row"
+                    onclick={() => startEditActivity(act)}
+                  >
+                    <Pencil class="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-ghost p-1.5 sm:p-1 hover:text-[var(--danger)] shrink-0"
+                    aria-label="Delete activity row"
+                    onclick={() => {
+                      if (editingActId === act.id) cancelEditActivity();
+                      vaultStore.deleteInvestmentActivity(act.id);
+                    }}
+                  >
+                    <Trash2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
+          {/if}
         {:else}
           <div class="p-8 text-center text-xs text-[var(--text-muted)]">
             No brokerage activity matches this filter.

@@ -10,6 +10,9 @@ import { convertCurrency } from './analytics';
 const MARKET_CACHE_STORAGE_KEY = 'hisaably_market_cache_v1';
 const VALID_TICKER_RE = /^[A-Z0-9][A-Z0-9.\-^=]{0,19}$/;
 
+/** Yahoo Finance symbol for daily & spot USD→INR FX rates. */
+export const USD_INR_FX_SYMBOL = 'INR=X';
+
 const KNOWN_CRYPTO_TICKERS = new Set([
   'BTC',
   'ETH',
@@ -82,12 +85,14 @@ export interface MarketSymbolPlan {
 
 /**
  * Builds the list of public ticker symbols to fetch (open holdings + SPY benchmark +
- * historical traded tickers so charts remain accurate across closed positions).
+ * historical traded tickers so charts remain accurate across closed positions, plus
+ * INR=X only when cross-currency USD/INR conversion is active).
  * Never includes share counts, balances, or account identifiers.
  */
 export function collectMarketRequestSymbols(
   holdings: InvestmentHolding[],
   activities: InvestmentActivity[],
+  displayCurrency?: Currency,
 ): MarketSymbolPlan {
   const yahooToCanonical = new Map<string, string[]>();
   const querySymbols: string[] = [];
@@ -133,6 +138,25 @@ export function collectMarketRequestSymbols(
   // 3. Always include S&P 500 benchmark (SPY) whenever the user has any holdings or activities
   if (querySymbols.length > 0) {
     register('SPY', 'etf');
+
+    // 4. Include historical & spot USD->INR FX (INR=X) only when cross-currency INR/USD is needed
+    if (displayCurrency !== undefined) {
+      const needsFx =
+        (displayCurrency === 'INR' &&
+          (holdings.some((h) => h.currency === 'USD') ||
+            activities.some((a) => a.currency === 'USD'))) ||
+        (displayCurrency === 'USD' &&
+          (holdings.some((h) => h.currency === 'INR') ||
+            activities.some((a) => a.currency === 'INR'))) ||
+        activities.some(
+          (a) =>
+            (typeof a.fxRate === 'number' && a.fxRate > 0) ||
+            (typeof a.costInr === 'number' && a.costInr > 0),
+        );
+      if (needsFx) {
+        register(USD_INR_FX_SYMBOL);
+      }
+    }
   }
 
   return {
@@ -163,6 +187,108 @@ export function computeMarketStartDate(
 
 export function resolveQuoteCurrency(quote: MarketPriceSeries): Currency {
   return quote.currency?.toUpperCase() === 'INR' ? 'INR' : 'USD';
+}
+
+function round4Fx(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+function isValidUsdInrRate(v: number | undefined): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 30 && v <= 200;
+}
+
+function isoToDayNumber(iso: string): number {
+  const [y, m, d] = iso.split('-').map(Number);
+  return Math.floor(Date.UTC(y, (m || 1) - 1, d || 1) / 86_400_000);
+}
+
+/**
+ * Looks up the historical USD→INR FX rate for a given YYYY-MM-DD date from cached
+ * Yahoo Finance INR=X series (falling back to the prior trading day on weekends/holidays).
+ * Returns null if no FX series covers that date range (more than 10 days before series start).
+ */
+export function lookupHistoricalUsdInrRate(
+  marketPrices: Record<string, MarketPriceSeries> | undefined,
+  dateIso: string,
+): number | null {
+  if (!marketPrices || !/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return null;
+  const quote = marketPrices[USD_INR_FX_SYMBOL] ?? marketPrices['USDINR=X'];
+  if (!quote) return null;
+
+  const valid: [string, number][] = [];
+  if (Array.isArray(quote.series)) {
+    for (const [d, rate] of quote.series) {
+      if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && isValidUsdInrRate(rate)) {
+        valid.push([d, rate]);
+      }
+    }
+  }
+  valid.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+
+  if (valid.length === 0) {
+    if (isValidUsdInrRate(quote.price) && quote.asOf && dateIso >= quote.asOf) {
+      return round4Fx(quote.price);
+    }
+    return null;
+  }
+
+  const first = valid[0];
+  const last = valid[valid.length - 1];
+
+  if (dateIso < first[0]) {
+    const gapDays = isoToDayNumber(first[0]) - isoToDayNumber(dateIso);
+    return gapDays <= 10 ? round4Fx(first[1]) : null;
+  }
+
+  if (dateIso > last[0]) {
+    if (isValidUsdInrRate(quote.price) && quote.asOf && dateIso >= quote.asOf) {
+      return round4Fx(quote.price);
+    }
+    return round4Fx(last[1]);
+  }
+
+  // Binary search for latest point with d <= dateIso
+  let lo = 0;
+  let hi = valid.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (valid[mid][0] <= dateIso) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return hi >= 0 ? round4Fx(valid[hi][1]) : round4Fx(first[1]);
+}
+
+/**
+ * Returns the live spot USD→INR FX rate from marketPrices when available,
+ * otherwise falling back cleanly to the user's configured Settings rate.
+ */
+export function getLiveUsdInrRate(
+  marketPrices: Record<string, MarketPriceSeries> | undefined,
+  fallbackRate: number,
+): { rate: number; isLive: boolean; asOf?: string } {
+  const quote = marketPrices?.[USD_INR_FX_SYMBOL] ?? marketPrices?.['USDINR=X'];
+  if (quote) {
+    if (isValidUsdInrRate(quote.price)) {
+      return {
+        rate: round4Fx(quote.price),
+        isLive: true,
+        asOf: quote.asOf || undefined,
+      };
+    }
+    if (Array.isArray(quote.series) && quote.series.length > 0) {
+      for (let i = quote.series.length - 1; i >= 0; i--) {
+        const [d, rate] = quote.series[i];
+        if (isValidUsdInrRate(rate)) {
+          return {
+            rate: round4Fx(rate),
+            isLive: true,
+            asOf: d || quote.asOf || undefined,
+          };
+        }
+      }
+    }
+  }
+  return { rate: fallbackRate, isLive: false };
 }
 
 /**

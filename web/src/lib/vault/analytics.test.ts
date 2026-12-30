@@ -511,6 +511,55 @@ describe('Loan Amortization & Wealth Composition', () => {
     expect(comp.liabilitySegments.map((s) => s.id)).toEqual(['credit_cards', 'loans']);
   });
 
+  it('aggregates gold, silver, and precious_metal manual assets into a dedicated Gold & Metals segment', () => {
+    const manual: NetWorthAccount[] = [
+      {
+        id: 'gold-1',
+        name: '24K Gold Coins',
+        kind: 'asset',
+        category: 'gold',
+        balance: 80000,
+        currency: 'INR',
+        weightGrams: 10,
+        purity: '24K',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'silver-1',
+        name: 'Silver Bars',
+        kind: 'asset',
+        category: 'silver',
+        balance: 20000,
+        currency: 'INR',
+        weightGrams: 200,
+        purity: '999',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'bank-1',
+        name: 'Savings Account',
+        kind: 'asset',
+        category: 'bank',
+        balance: 100000,
+        currency: 'INR',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const prefs = { displayCurrency: 'INR' as const, usdToInrRate: 85.5 };
+    const nw = summarizeNetWorth(manual, [], prefs);
+    const comp = summarizeWealthComposition(manual, [], prefs);
+
+    expect(nw.assets).toBe(200000);
+    expect(nw.netWorth).toBe(200000);
+    expect(comp.totalAssets).toBe(200000);
+    expect(comp.grossTotal).toBe(200000);
+    expect(comp.assetSegments.map((s) => s.id)).toEqual(['cash_banking', 'precious_metals']);
+    const metals = comp.assetSegments.find((s) => s.id === 'precious_metals')!;
+    expect(metals.label).toBe('Gold & Metals');
+    expect(metals.amount).toBe(100000);
+    expect(metals.share).toBeCloseTo(50, 4);
+  });
+
   it('includes holdings and uninvested brokerage cash in Total Net Worth, Wealth Composition, and Robinhood Ecosystem without double-counting', () => {
     const linked: Account[] = [
       {
