@@ -44,6 +44,7 @@ import type {
   WindowMode,
 } from '../types';
 import { buildImportHash, classifyMerchant, isGenericBankPrefix } from '../parsers/categorizer';
+import { inferPortfolioAssetClass } from '../parsers/portfolioSheetParser';
 import type { DetectedAccountHint } from '../parsers/types';
 import { convertCurrency, summarizeNetWorth, toISODate } from './analytics';
 import {
@@ -66,9 +67,11 @@ import {
   applyLiveMarketPricesToHoldings,
   collectMarketRequestSymbols,
   computeMarketStartDate,
+  lookupHistoricalUsdInrRate,
   mapQuotesToCanonical,
   readLocalMarketCache,
   resolveQuoteCurrency,
+  USD_INR_FX_SYMBOL,
   writeLocalMarketCache,
 } from './marketPrices';
 import {
@@ -549,6 +552,7 @@ class VaultStore {
     const plan = collectMarketRequestSymbols(
       this.vault.holdings,
       this.vault.investmentActivities,
+      this.vault.preferences.displayCurrency,
     );
     if (plan.querySymbols.length === 0) return;
 
@@ -633,6 +637,41 @@ class VaultStore {
         v.holdings = updated;
       });
       this.recordNetWorthSnapshot();
+    }
+  }
+
+  /**
+   * Looks up the historical USD→INR FX rate (Yahoo Finance INR=X) for a given YYYY-MM-DD
+   * trade date, fetching and caching the FX series on demand when not already cached.
+   */
+  async lookupUsdInrRateForDate(dateIso: string): Promise<number | null> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return null;
+    this.hydrateLocalMarketCache();
+    const cached = lookupHistoricalUsdInrRate(this.marketPrices, dateIso);
+    if (cached !== null) return cached;
+
+    try {
+      const existingStart = this.marketPrices[USD_INR_FX_SYMBOL]?.series?.[0]?.[0];
+      const start = existingStart && existingStart < dateIso ? existingStart : dateIso;
+      const resp = await api.fetchMarketPrices([USD_INR_FX_SYMBOL], start, false);
+      const quote = resp.quotes?.[USD_INR_FX_SYMBOL];
+      if (!quote || !Array.isArray(quote.series) || quote.series.length === 0) {
+        return null;
+      }
+      const merged: Record<string, MarketPriceSeries> = {
+        ...this.marketPrices,
+        [USD_INR_FX_SYMBOL]: { ...quote, symbol: USD_INR_FX_SYMBOL },
+      };
+      this.marketPrices = merged;
+      writeLocalMarketCache({
+        lastMarketRefreshDate: this.lastMarketRefreshDate,
+        lastMarketRefreshAt: this.lastMarketRefreshAt || resp.fetchedAt || new Date().toISOString(),
+        startDate: this.cachedMarketStartDate,
+        quotes: merged,
+      });
+      return lookupHistoricalUsdInrRate(merged, dateIso);
+    } catch {
+      return null;
     }
   }
 
@@ -2099,6 +2138,182 @@ class VaultStore {
     this.recordNetWorthSnapshot();
   }
 
+  updateInvestmentActivity(
+    id: string,
+    patch: Partial<
+      Pick<
+        InvestmentActivity,
+        | 'date'
+        | 'kind'
+        | 'ticker'
+        | 'name'
+        | 'transCode'
+        | 'quantity'
+        | 'price'
+        | 'amount'
+        | 'currency'
+        | 'broker'
+        | 'assetClass'
+        | 'fxRate'
+        | 'costInr'
+      >
+    >,
+  ): boolean {
+    let updated = false;
+    let tickerChanged = false;
+    let dateEarlier = false;
+    let needsFxRefresh = false;
+
+    this.mutate((v) => {
+      const idx = v.investmentActivities.findIndex((a) => a.id === id);
+      if (idx < 0) return;
+      const prev = v.investmentActivities[idx];
+
+      const nextDate =
+        typeof patch.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(patch.date.trim())
+          ? patch.date.trim()
+          : prev.date;
+      const nextKind = patch.kind ?? prev.kind;
+      const nextTicker =
+        'ticker' in patch
+          ? (patch.ticker ?? '').trim().replace(/\s+/g, '').toUpperCase()
+          : prev.ticker;
+      const nextName =
+        'name' in patch
+          ? (patch.name ?? '').trim() || nextTicker || prev.name
+          : prev.name;
+      const nextBroker =
+        'broker' in patch ? (patch.broker ?? '').trim() || 'Robinhood' : prev.broker || 'Robinhood';
+      const nextCurrency = patch.currency ?? prev.currency;
+      const nextQuantity =
+        'quantity' in patch && typeof patch.quantity === 'number' && Number.isFinite(patch.quantity)
+          ? Math.max(0, Math.round(patch.quantity * 1_000_000) / 1_000_000)
+          : prev.quantity;
+
+      let nextAmount = prev.amount;
+      if ('amount' in patch && typeof patch.amount === 'number' && Number.isFinite(patch.amount)) {
+        const roundedAmt = Math.round(patch.amount * 100) / 100;
+        if (nextKind === 'buy') nextAmount = -Math.abs(roundedAmt);
+        else if (nextKind === 'sell') nextAmount = Math.abs(roundedAmt);
+        else nextAmount = roundedAmt;
+      } else if (nextKind !== prev.kind && (nextKind === 'buy' || nextKind === 'sell')) {
+        nextAmount = nextKind === 'buy' ? -Math.abs(prev.amount) : Math.abs(prev.amount);
+      }
+
+      let nextPrice: number | undefined = prev.price;
+      if ('price' in patch) {
+        nextPrice =
+          typeof patch.price === 'number' && Number.isFinite(patch.price) && patch.price > 0
+            ? Math.round(patch.price * 10000) / 10000
+            : undefined;
+      }
+      if (
+        (nextKind === 'buy' || nextKind === 'sell') &&
+        !nextPrice &&
+        nextQuantity > 0 &&
+        Math.abs(nextAmount) > 0
+      ) {
+        nextPrice = Math.round((Math.abs(nextAmount) / nextQuantity) * 10000) / 10000;
+      }
+
+      let nextTransCode = prev.transCode;
+      if ('transCode' in patch && patch.transCode?.trim()) {
+        nextTransCode = patch.transCode.trim().toUpperCase();
+      } else if (nextKind !== prev.kind && prev.transCode.toUpperCase() === prev.kind.toUpperCase()) {
+        nextTransCode = nextKind.toUpperCase();
+      }
+
+      const nextAssetClass =
+        'assetClass' in patch
+          ? patch.assetClass
+          : nextTicker && nextTicker !== prev.ticker
+            ? inferPortfolioAssetClass(nextTicker, nextName)
+            : prev.assetClass;
+
+      let nextFxRate: number | undefined;
+      let nextCostInr: number | undefined;
+      if (nextCurrency === 'USD') {
+        const rawFx = 'fxRate' in patch ? patch.fxRate : prev.fxRate;
+        const rawInr = 'costInr' in patch ? patch.costInr : prev.costInr;
+        nextFxRate =
+          typeof rawFx === 'number' && Number.isFinite(rawFx) && rawFx > 0
+            ? Math.round(rawFx * 10000) / 10000
+            : undefined;
+        nextCostInr =
+          typeof rawInr === 'number' && Number.isFinite(rawInr) && rawInr > 0
+            ? Math.round(rawInr * 100) / 100
+            : undefined;
+
+        const absAmt = Math.abs(nextAmount);
+        if (absAmt > 0) {
+          if (nextFxRate && !nextCostInr) {
+            nextCostInr = Math.round(absAmt * nextFxRate * 100) / 100;
+          } else if (nextCostInr && !nextFxRate) {
+            nextFxRate = Math.round((nextCostInr / absAmt) * 10000) / 10000;
+          }
+        }
+      }
+
+      const nextBase: InvestmentActivity = {
+        ...prev,
+        date: nextDate,
+        kind: nextKind,
+        ticker: nextTicker,
+        name: nextName,
+        transCode: nextTransCode,
+        quantity: nextQuantity,
+        price: nextPrice,
+        amount: nextAmount,
+        currency: nextCurrency,
+        broker: nextBroker,
+        assetClass: nextAssetClass,
+        fxRate: nextFxRate,
+        costInr: nextCostInr,
+      };
+
+      const usedHashes = new Set<string>();
+      for (const other of v.investmentActivities) {
+        if (other.id === id) continue;
+        if (other.importedHash && other.importedHash.trim()) {
+          usedHashes.add(normalizeInvestmentActivityHash(other.importedHash));
+        }
+      }
+      const baseHash = buildCanonicalActivityBaseHash(nextBase);
+      let candidate = baseHash;
+      let occ = 2;
+      while (usedHashes.has(candidate)) {
+        candidate = `${baseHash}#${occ}`;
+        occ++;
+      }
+      nextBase.importedHash = candidate;
+
+      tickerChanged = Boolean(nextTicker && nextTicker !== prev.ticker);
+      dateEarlier = nextDate < prev.date;
+      needsFxRefresh =
+        Boolean(nextFxRate || nextCostInr) &&
+        !this.marketPrices[USD_INR_FX_SYMBOL]?.series?.length;
+
+      v.investmentActivities[idx] = nextBase;
+      v.investmentActivities.sort((a, b) => {
+        if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+        if (a.ticker !== b.ticker) return a.ticker < b.ticker ? -1 : 1;
+        if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+        if (a.amount !== b.amount) return a.amount - b.amount;
+        return a.importedHash.localeCompare(b.importedHash);
+      });
+      this.syncBrokerHoldingsFromActivities(v, new Set([prev.broker || 'Robinhood', nextBroker]));
+      updated = true;
+    });
+
+    if (updated) {
+      this.recordNetWorthSnapshot();
+      if (tickerChanged || dateEarlier || needsFxRefresh) {
+        void this.refreshLiveMarketPrices({ force: false });
+      }
+    }
+    return updated;
+  }
+
   deleteInvestmentActivity(id: string) {
     this.mutate((v) => {
       const target = v.investmentActivities.find((a) => a.id === id);
@@ -2186,7 +2401,10 @@ class VaultStore {
     });
     if (patch.theme) this.applyTheme(patch.theme);
     if (patch.defaultWindowMode) this.windowMode = patch.defaultWindowMode;
-    if (patch.displayCurrency) void this.syncCaptureConfigToServer();
+    if (patch.displayCurrency) {
+      void this.syncCaptureConfigToServer();
+      void this.refreshLiveMarketPrices({ force: false });
+    }
   }
 
   /**

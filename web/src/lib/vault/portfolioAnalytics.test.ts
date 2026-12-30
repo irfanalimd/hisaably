@@ -6,7 +6,10 @@ import {
   applyLiveMarketPricesToHoldings,
   collectMarketRequestSymbols,
   computeMarketStartDate,
+  getLiveUsdInrRate,
+  lookupHistoricalUsdInrRate,
   mapQuotesToCanonical,
+  USD_INR_FX_SYMBOL,
 } from './marketPrices';
 import { normalizeVaultData } from './normalize';
 import {
@@ -550,5 +553,158 @@ describe('Live Market Prices Integration, SPY Benchmark, Splits & Net Worth Sync
     expect(offline.hasLivePrices).toBe(false);
     expect(offline.asOf).toBe('2025-06-02');
     expect(offline.summary.value).toBeCloseTo(1158, 2);
+  });
+});
+
+describe('Historical USD→INR FX Support (INR=X & Purchase-Day Cost Basis)', () => {
+  const fxMarketPrices: Record<string, MarketPriceSeries> = {
+    [USD_INR_FX_SYMBOL]: {
+      symbol: USD_INR_FX_SYMBOL,
+      name: 'USD/INR',
+      type: 'CURRENCY',
+      currency: 'INR',
+      price: 87.5,
+      previousClose: 87.2,
+      asOf: '2026-05-15',
+      series: [
+        ['2026-03-02', 84.5],
+        ['2026-04-03', 85.8],
+        ['2026-04-06', 86.0],
+        ['2026-05-14', 87.2],
+        ['2026-05-15', 87.5],
+      ],
+      splits: [],
+    },
+    ACME: {
+      symbol: 'ACME',
+      name: 'Acme Holdings Corp',
+      type: 'EQUITY',
+      currency: 'USD',
+      price: 150,
+      previousClose: 145,
+      asOf: '2026-05-15',
+      series: [
+        ['2026-03-02', 100],
+        ['2026-04-06', 120],
+        ['2026-05-14', 145],
+        ['2026-05-15', 150],
+      ],
+      splits: [],
+    },
+  };
+
+  it('includes INR=X only when cross-currency USD/INR conversion is active', () => {
+    const usdHoldings: InvestmentHolding[] = [
+      {
+        id: 'h-acme',
+        symbol: 'ACME',
+        name: 'Acme Holdings Corp',
+        assetClass: 'equity',
+        quantity: 2,
+        avgCost: 100,
+        currentPrice: 150,
+        marketValue: 300,
+        costBasis: 200,
+        currency: 'USD',
+        broker: 'Personal Portfolio',
+        updatedAt: '2026-05-15T00:00:00Z',
+      },
+    ];
+
+    const inrPlan = collectMarketRequestSymbols(usdHoldings, [], 'INR');
+    expect(inrPlan.querySymbols).toContain(USD_INR_FX_SYMBOL);
+
+    const usdPlan = collectMarketRequestSymbols(usdHoldings, [], 'USD');
+    expect(usdPlan.querySymbols).not.toContain(USD_INR_FX_SYMBOL);
+  });
+
+  it('looks up exact day FX, falls back to prior trading day on weekends, and returns null outside range', () => {
+    expect(lookupHistoricalUsdInrRate(fxMarketPrices, '2026-04-06')).toBe(86);
+    expect(lookupHistoricalUsdInrRate(fxMarketPrices, '2026-04-05')).toBe(85.8);
+    expect(lookupHistoricalUsdInrRate(fxMarketPrices, '2026-02-26')).toBe(84.5);
+    expect(lookupHistoricalUsdInrRate(fxMarketPrices, '2025-12-01')).toBeNull();
+    expect(lookupHistoricalUsdInrRate(fxMarketPrices, '2026-05-16')).toBe(87.5);
+
+    expect(getLiveUsdInrRate(fxMarketPrices, 84)).toEqual({
+      rate: 87.5,
+      isLive: true,
+      asOf: '2026-05-15',
+    });
+    expect(getLiveUsdInrRate({}, 84)).toEqual({ rate: 84, isLive: false });
+  });
+
+  it('uses explicit costInr and purchase-day INR=X for INR cost basis while leaving USD mode untouched', () => {
+    const acts: InvestmentActivity[] = [
+      {
+        id: 'lot-1',
+        date: '2026-03-02',
+        kind: 'buy',
+        ticker: 'ACME',
+        name: 'Acme Holdings Corp',
+        transCode: 'BUY',
+        quantity: 2,
+        price: 100,
+        amount: -200,
+        currency: 'USD',
+        broker: 'Personal Portfolio',
+        fxRate: 85,
+        costInr: 17000,
+        importedHash: 'inv|2026-03-02|buy|ACME|2.000000|-200.00|BUY|personalportfolio',
+        createdAt: '2026-03-02T00:00:00Z',
+      },
+      {
+        id: 'lot-2',
+        date: '2026-04-06',
+        kind: 'buy',
+        ticker: 'ACME',
+        name: 'Acme Holdings Corp',
+        transCode: 'BUY',
+        quantity: 1,
+        price: 120,
+        amount: -120,
+        currency: 'USD',
+        broker: 'Personal Portfolio',
+        importedHash: 'inv|2026-04-06|buy|ACME|1.000000|-120.00|BUY|personalportfolio',
+        createdAt: '2026-04-06T00:00:00Z',
+      },
+    ];
+
+    const inr = analyzePortfolio(acts, {
+      displayCurrency: 'INR',
+      usdToInrRate: 84,
+      marketPrices: fxMarketPrices,
+    })!;
+
+    // Cost: lot-1 saved 17000 + lot-2 120 * 86.0 = 10320 -> 27320 (NOT 320 * 87.5 = 28000)
+    expect(inr.summary.netInvested).toBeCloseTo(27320, 2);
+    expect(inr.summary.cash).toBeCloseTo(0, 2);
+    // Current value: 3 * 150 * 87.5 = 39375
+    expect(inr.summary.value).toBeCloseTo(39375, 2);
+    expect(inr.summary.unrealized).toBeCloseTo(12055, 2);
+    expect(inr.summary.totalGain).toBeCloseTo(12055, 2);
+    // INR=X is never added as a holding
+    expect(inr.holdings.map((h) => h.ticker)).toEqual(['ACME']);
+    expect(inr.fxSummary).toEqual({
+      spotRate: 87.5,
+      spotIsLive: true,
+      spotAsOf: '2026-05-15',
+      usedHistoricalCost: true,
+      totalUsdNetInvested: 320,
+      weightedAvgBuyFx: 85.375,
+      explicitInrCount: 1,
+      marketFxCount: 1,
+      fallbackFxCount: 0,
+    });
+
+    // Exact same activities in USD mode remain pure USD and omit fxSummary
+    const usd = analyzePortfolio(acts, {
+      displayCurrency: 'USD',
+      usdToInrRate: 84,
+      marketPrices: fxMarketPrices,
+    })!;
+    expect(usd.summary.netInvested).toBeCloseTo(320, 2);
+    expect(usd.summary.value).toBeCloseTo(450, 2);
+    expect(usd.summary.unrealized).toBeCloseTo(130, 2);
+    expect(usd.fxSummary).toBeUndefined();
   });
 });

@@ -869,6 +869,22 @@ function solveFxAndInr(
     }
   }
 
+  // Fallback when trailing Price Paid (INR) cell was dropped/obscured (e.g. selection box)
+  // leaving the USD-INR Rate column as the final non-INR token after Current/Portfolio prices.
+  if (hasInrColumns && unused.length >= 3) {
+    const lastTok = unused[unused.length - 1].tok;
+    if (!lastTok.hasInr && lastTok.abs <= paidUsd * 30) {
+      const fxCands = getFxCandidates(lastTok).filter((c) => c.fx >= 65 && c.fx <= 130);
+      if (fxCands.length > 0) {
+        const fx = fxCands[0].fx;
+        return {
+          fxRate: round4(fx),
+          costInr: round2(paidUsd * fx),
+        };
+      }
+    }
+  }
+
   // Fallback for explicitly ₹/¥-tagged trailing total when FX rate is absent or blurred
   const inrTagged = unused.filter((u) => u.tok.hasInr && u.tok.abs > paidUsd * 30);
   if (inrTagged.length === 1) {
