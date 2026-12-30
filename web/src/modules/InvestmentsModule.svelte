@@ -456,6 +456,13 @@
     return map;
   });
 
+  const showInrFxUi = $derived(
+    currency === 'INR' ||
+      filteredInrMeta.inrCount > 0 ||
+      vaultStore.vault.holdings.some((h) => h.currency === 'INR') ||
+      activities.some((a) => a.currency === 'INR'),
+  );
+
   const existingTickerMeta = $derived.by(() => {
     const map = new Map<string, string>();
     for (const h of vaultStore.vault.holdings) {
@@ -772,7 +779,11 @@
     editFxSuggestedRate = null;
     editFxLoading = false;
     editError = '';
-    if (act.currency === 'USD' && (act.kind === 'buy' || act.kind === 'sell')) {
+    if (
+      act.currency === 'USD' &&
+      (act.kind === 'buy' || act.kind === 'sell') &&
+      (showInrFxUi || Boolean(act.fxRate) || Boolean(act.costInr))
+    ) {
       void refreshEditSuggestedFx(act.date);
     }
   }
@@ -1303,7 +1314,7 @@
 
           <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
             <span>Enter any 2 of Total Paid, Price, and Shares — the 3rd fills in automatically.</span>
-            {#if tradeCurrency === 'USD'}
+            {#if tradeCurrency === 'USD' && showInrFxUi}
               <button
                 type="button"
                 class="font-medium hover:text-[var(--text)] transition-colors"
@@ -1318,7 +1329,7 @@
             <p class="text-xs text-[var(--danger)]">{tradeFormError}</p>
           {/if}
 
-          {#if tradeCurrency === 'USD' && tradeFxExpanded}
+          {#if tradeCurrency === 'USD' && showInrFxUi && tradeFxExpanded}
             <div class="flex flex-wrap items-center gap-2.5 pt-1">
               <input
                 type="number"
@@ -2036,7 +2047,9 @@
                     aria-label="Edit trade date"
                     bind:value={editDate}
                     onchange={() => {
-                      if (editCurrency === 'USD') void refreshEditSuggestedFx(editDate);
+                      if (editCurrency === 'USD' && (showInrFxUi || Boolean(editFxRate) || Boolean(editCostInr))) {
+                        void refreshEditSuggestedFx(editDate);
+                      }
                     }}
                     required
                   />
@@ -2062,7 +2075,9 @@
                     aria-label="Edit trade currency"
                     bind:value={editCurrency}
                     onchange={() => {
-                      if (editCurrency === 'USD') void refreshEditSuggestedFx(editDate);
+                      if (editCurrency === 'USD' && (showInrFxUi || Boolean(editFxRate) || Boolean(editCostInr))) {
+                        void refreshEditSuggestedFx(editDate);
+                      }
                     }}
                   >
                     <option value="USD">$ USD</option>
@@ -2113,7 +2128,7 @@
                   />
                 </div>
 
-                {#if editCurrency === 'USD'}
+                {#if editCurrency === 'USD' && (showInrFxUi || Boolean(editFxRate) || Boolean(editCostInr))}
                   <div class="flex flex-wrap items-center gap-2">
                     <input
                       type="number"
