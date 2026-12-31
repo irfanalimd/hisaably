@@ -3,7 +3,9 @@ import type {
   Account,
   InvestmentActivity,
   InvestmentHolding,
+  MarketPriceSeries,
   NetWorthAccount,
+  PreciousMetalLot,
   Transaction,
 } from '../types';
 import {
@@ -558,6 +560,73 @@ describe('Loan Amortization & Wealth Composition', () => {
     expect(metals.label).toBe('Gold & Metals');
     expect(metals.amount).toBe(100000);
     expect(metals.share).toBeCloseTo(50, 4);
+  });
+
+  it('auto-syncs live preciousMetalLots into Net Worth and Gold & Metals alongside manual entries and stocks', () => {
+    const manual: NetWorthAccount[] = [
+      {
+        id: 'heirloom-1',
+        name: 'Family Gold Chain',
+        kind: 'asset',
+        category: 'gold',
+        balance: 50000,
+        currency: 'INR',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const metalLots: PreciousMetalLot[] = [
+      {
+        id: 'lot-gold-1',
+        date: '2026-03-02',
+        metal: 'gold',
+        name: '24K Gold Coin',
+        weightGrams: 10,
+        unit: 'g',
+        purity: '24K',
+        purityFactor: 1,
+        costPaid: 70000,
+        currency: 'INR',
+        createdAt: '2026-03-02T00:00:00Z',
+        updatedAt: '2026-03-02T00:00:00Z',
+      },
+    ];
+    const marketPrices: Record<string, MarketPriceSeries> = {
+      'GC=F': {
+        symbol: 'GC=F',
+        name: 'Gold Futures',
+        type: 'FUTURE',
+        currency: 'USD',
+        price: 3110.34768, // $100 / g
+        previousClose: 3110.34768,
+        asOf: '2026-06-15',
+        series: [['2026-06-15', 3110.34768]],
+        splits: [],
+      },
+      'INR=X': {
+        symbol: 'INR=X',
+        name: 'USD/INR',
+        type: 'CURRENCY',
+        currency: 'INR',
+        price: 90,
+        previousClose: 90,
+        asOf: '2026-06-15',
+        series: [['2026-06-15', 90]],
+        splits: [],
+      },
+    };
+    const prefs = { displayCurrency: 'INR' as const, usdToInrRate: 85 };
+
+    // 10g * 1.0 * $100/g * ₹90/$ = 90,000 live + 50,000 manual heirloom = 140,000
+    const nw = summarizeNetWorth(manual, [], prefs, [], [], metalLots, marketPrices);
+    const comp = summarizeWealthComposition(manual, [], prefs, [], [], metalLots, marketPrices);
+
+    expect(nw.preciousMetalsValue).toBeCloseTo(90000, 2);
+    expect(nw.assets).toBeCloseTo(140000, 2);
+    expect(nw.netWorth).toBeCloseTo(140000, 2);
+    expect(comp.totalAssets).toBeCloseTo(140000, 2);
+    expect(comp.assetSegments).toHaveLength(1);
+    expect(comp.assetSegments[0].id).toBe('precious_metals');
+    expect(comp.assetSegments[0].amount).toBeCloseTo(140000, 2);
   });
 
   it('includes holdings and uninvested brokerage cash in Total Net Worth, Wealth Composition, and Robinhood Ecosystem without double-counting', () => {

@@ -34,6 +34,7 @@ import type {
   MarketPriceSeries,
   MerchantRule,
   NetWorthAccount,
+  PreciousMetalLot,
   ReimbursementInfo,
   ServerOcrCapabilities,
   ServerUser,
@@ -67,6 +68,7 @@ import {
   applyLiveMarketPricesToHoldings,
   collectMarketRequestSymbols,
   computeMarketStartDate,
+  getLiveUsdInrRate,
   lookupHistoricalUsdInrRate,
   mapQuotesToCanonical,
   readLocalMarketCache,
@@ -219,6 +221,7 @@ class VaultStore {
 
   // Active UI controls
   activeModule = $state<string>('overview');
+  investmentsSection = $state<'market' | 'metals'>('market');
   windowMode = $state<WindowMode>('30d');
   selectedAccountId = $state<string>('all'); // 'all' | 'group:credit_card' | 'group:bank' | 'inst:...' | Account.id
   expenseFilterBucket = $state<string>('all');
@@ -539,25 +542,57 @@ class VaultStore {
   }
 
   /**
-   * Refreshes public live market prices (and SPY benchmark) once per day automatically
-   * or immediately when `force: true`. Updates open holdings' currentPrice/marketValue
-   * and records today's Net Worth snapshot client-side.
+   * Refreshes public live market prices (SPY benchmark, optional precious metals, and live INR=X)
+   * once per day automatically or immediately when `force: true`. Updates open holdings,
+   * auto-syncs live USD->INR when enabled, and records today's Net Worth snapshot client-side.
    */
-  async refreshLiveMarketPrices(opts: { force?: boolean } = {}): Promise<void> {
+  async refreshLiveMarketPrices(
+    opts: { force?: boolean; includeMetals?: boolean } = {},
+  ): Promise<void> {
     const force = Boolean(opts.force);
     if (!this.unlocked) return;
 
     this.hydrateLocalMarketCache();
 
+    const metalLots = this.vault.preciousMetalLots ?? [];
+    const includeDefaultMetalSpots = Boolean(
+      opts.includeMetals || this.investmentsSection === 'metals',
+    );
+    const hasInrData =
+      this.vault.preferences.displayCurrency === 'INR' ||
+      this.vault.accounts.some((a) => a.currency === 'INR') ||
+      this.vault.holdings.some((h) => h.currency === 'INR') ||
+      this.vault.investmentActivities.some((a) => a.currency === 'INR') ||
+      this.vault.netWorthAccounts.some((a) => a.currency === 'INR') ||
+      this.vault.subscriptions.some((s) => s.currency === 'INR') ||
+      metalLots.some((l) => l.currency === 'INR') ||
+      this.vault.transactions.some((t) => t.currency === 'INR');
+    const hasUsdData =
+      this.vault.accounts.some((a) => a.currency === 'USD') ||
+      this.vault.holdings.some((h) => h.currency === 'USD') ||
+      this.vault.investmentActivities.some((a) => a.currency === 'USD') ||
+      this.vault.netWorthAccounts.some((a) => a.currency === 'USD') ||
+      this.vault.subscriptions.some((s) => s.currency === 'USD') ||
+      metalLots.some((l) => l.currency === 'USD') ||
+      this.vault.transactions.some((t) => t.currency === 'USD');
+    const needsFx =
+      this.vault.preferences.autoSyncUsdToInr !== false &&
+      (this.vault.preferences.displayCurrency === 'INR' || (hasInrData && hasUsdData));
+
     const plan = collectMarketRequestSymbols(
       this.vault.holdings,
       this.vault.investmentActivities,
       this.vault.preferences.displayCurrency,
+      {
+        metalLots,
+        includeDefaultMetalSpots,
+        needsFx,
+      },
     );
     if (plan.querySymbols.length === 0) return;
 
     const today = toISODate(new Date());
-    const start = computeMarketStartDate(this.vault.investmentActivities, today);
+    const start = computeMarketStartDate(this.vault.investmentActivities, today, metalLots);
 
     const allCached =
       this.lastMarketRefreshDate === today &&
@@ -565,6 +600,7 @@ class VaultStore {
       plan.canonicalSymbols.every((sym) => Boolean(this.marketPrices[sym]?.series?.length));
 
     if (!force && allCached) {
+      this.syncLiveUsdInrPreference(this.marketPrices);
       this.applyMarketPricesToVaultHoldings(
         this.lastMarketRefreshAt || new Date().toISOString(),
       );
@@ -607,6 +643,7 @@ class VaultStore {
           quotes: merged,
         });
 
+        this.syncLiveUsdInrPreference(merged);
         this.applyMarketPricesToVaultHoldings(fetchedAt);
       } catch (err) {
         this.marketRefreshState = 'error';
@@ -622,6 +659,19 @@ class VaultStore {
     const promise = run();
     this.marketRefreshInFlight = promise;
     return promise;
+  }
+
+  private syncLiveUsdInrPreference(quotes: Record<string, MarketPriceSeries>) {
+    if (!this.unlocked || this.vault.preferences.autoSyncUsdToInr === false) return;
+    const live = getLiveUsdInrRate(quotes, this.vault.preferences.usdToInrRate);
+    if (!live.isLive) return;
+    const rounded = Math.round(live.rate * 100) / 100;
+    if (Math.abs(rounded - this.vault.preferences.usdToInrRate) >= 0.01) {
+      this.mutate((v) => {
+        v.preferences.usdToInrRate = rounded;
+      });
+      this.recordNetWorthSnapshot();
+    }
   }
 
   private applyMarketPricesToVaultHoldings(nowIso: string) {
@@ -2344,6 +2394,62 @@ class VaultStore {
     this.recordNetWorthSnapshot();
   }
 
+  upsertPreciousMetalLot(
+    lot: Omit<PreciousMetalLot, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
+  ) {
+    const now = new Date().toISOString();
+    const weightGrams = Math.round(Math.max(0, lot.weightGrams) * 10000) / 10000;
+    const costPaid = Math.round(Math.max(0, lot.costPaid) * 100) / 100;
+    if (weightGrams <= 0 || costPaid <= 0) return;
+
+    const cleanName = lot.name.trim() || `${lot.purity} ${lot.metal}`;
+    const cleanStorage = lot.storage?.trim() || undefined;
+    const cleanNotes = lot.notes?.trim() || undefined;
+
+    this.mutate((v) => {
+      if (!Array.isArray(v.preciousMetalLots)) v.preciousMetalLots = [];
+      if (lot.id) {
+        const idx = v.preciousMetalLots.findIndex((l) => l.id === lot.id);
+        if (idx >= 0) {
+          v.preciousMetalLots[idx] = {
+            ...v.preciousMetalLots[idx],
+            ...lot,
+            id: lot.id,
+            name: cleanName,
+            weightGrams,
+            costPaid,
+            storage: cleanStorage,
+            notes: cleanNotes,
+            updatedAt: now,
+          };
+          v.preciousMetalLots.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+          return;
+        }
+      }
+      v.preciousMetalLots.push({
+        ...lot,
+        id: crypto.randomUUID(),
+        name: cleanName,
+        weightGrams,
+        costPaid,
+        storage: cleanStorage,
+        notes: cleanNotes,
+        createdAt: now,
+        updatedAt: now,
+      });
+      v.preciousMetalLots.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    });
+    this.recordNetWorthSnapshot();
+    void this.refreshLiveMarketPrices({ force: false, includeMetals: true });
+  }
+
+  deletePreciousMetalLot(id: string) {
+    this.mutate((v) => {
+      v.preciousMetalLots = (v.preciousMetalLots ?? []).filter((l) => l.id !== id);
+    });
+    this.recordNetWorthSnapshot();
+  }
+
   upsertNetWorthAccount(acc: Omit<NetWorthAccount, 'id' | 'updatedAt'> & { id?: string }) {
     const now = new Date().toISOString();
     this.mutate((v) => {
@@ -2378,6 +2484,8 @@ class VaultStore {
         },
         v.accounts,
         v.investmentActivities,
+        v.preciousMetalLots ?? [],
+        this.marketPrices,
       );
       const snap = {
         date: today,
@@ -2404,6 +2512,8 @@ class VaultStore {
     if (patch.displayCurrency) {
       void this.syncCaptureConfigToServer();
       void this.refreshLiveMarketPrices({ force: false });
+    } else if (patch.autoSyncUsdToInr === true) {
+      void this.refreshLiveMarketPrices({ force: false });
     }
   }
 
@@ -2427,6 +2537,7 @@ class VaultStore {
       if (opts.clearInvestments) {
         v.holdings = [];
         v.investmentActivities = [];
+        v.preciousMetalLots = [];
       }
       if (opts.clearSubscriptions) {
         v.subscriptions = [];

@@ -14,10 +14,21 @@
     summarizeWealthComposition,
     type LoanAmortizationResult,
   } from '../lib/vault/analytics';
+  import { getLiveUsdInrRate } from '../lib/vault/marketPrices';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
   const currency = $derived(prefs.displayCurrency);
+  const metalLots = $derived(vaultStore.vault.preciousMetalLots ?? []);
+  const liveFxInfo = $derived(getLiveUsdInrRate(vaultStore.marketPrices, prefs.usdToInrRate));
+  const hasCrossCurrencyAssets = $derived(
+    currency === 'INR' &&
+      (vaultStore.vault.holdings.some((h) => h.currency === 'USD') ||
+        vaultStore.vault.investmentActivities.some((a) => a.currency === 'USD') ||
+        vaultStore.vault.netWorthAccounts.some((a) => a.currency === 'USD') ||
+        vaultStore.vault.accounts.some((a) => a.currency === 'USD') ||
+        metalLots.length > 0),
+  );
   const summary = $derived(
     summarizeNetWorth(
       vaultStore.vault.netWorthAccounts,
@@ -25,6 +36,8 @@
       prefs,
       vaultStore.vault.accounts,
       vaultStore.vault.investmentActivities,
+      metalLots,
+      vaultStore.marketPrices,
     ),
   );
 
@@ -35,6 +48,8 @@
       prefs,
       vaultStore.vault.accounts,
       vaultStore.vault.investmentActivities,
+      metalLots,
+      vaultStore.marketPrices,
     ),
   );
 
@@ -294,7 +309,8 @@
     showForm = false;
   }
   const hasLiveHoldings = $derived(
-    vaultStore.vault.holdings.some((h) => h.quantity > 1e-9 && h.assetClass !== 'cash'),
+    metalLots.length > 0 ||
+      vaultStore.vault.holdings.some((h) => h.quantity > 1e-9 && h.assetClass !== 'cash'),
   );
   const refreshingMarkets = $derived(vaultStore.marketRefreshState === 'loading');
 
@@ -320,6 +336,17 @@
             <span>Assets <strong class="text-[var(--text)]">{formatMoney(summary.assets, currency)}</strong></span>
             <span>·</span>
             <span>Liabilities <strong class="text-[var(--danger)]">{formatMoney(summary.liabilities, currency)}</strong></span>
+            {#if hasCrossCurrencyAssets}
+              <span>·</span>
+              <span
+                class="text-[var(--text-faint)]"
+                title={liveFxInfo.isLive
+                  ? `Synced with live USD/INR (INR=X)${liveFxInfo.asOf ? ` as of ${liveFxInfo.asOf}` : ''}`
+                  : 'Using Settings USD/INR conversion rate'}
+              >
+                USD/INR ₹{liveFxInfo.rate.toFixed(2)}
+              </span>
+            {/if}
           {/if}
         </div>
       </div>
@@ -757,7 +784,10 @@
         <button
           type="button"
           class="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[var(--bg-subtle)] transition-colors rounded-t-2xl"
-          onclick={() => (vaultStore.activeModule = 'investments')}
+          onclick={() => {
+            vaultStore.investmentsSection = 'market';
+            vaultStore.activeModule = 'investments';
+          }}
         >
           <div>
             <div class="text-sm font-medium">Investments Portfolio</div>
@@ -769,6 +799,30 @@
             {formatMoney(summary.investmentsValue, currency)}
           </div>
         </button>
+
+        {#if metalLots.length > 0}
+          <button
+            type="button"
+            class="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[var(--bg-subtle)] transition-colors"
+            onclick={() => {
+              vaultStore.investmentsSection = 'metals';
+              vaultStore.activeModule = 'investments';
+            }}
+          >
+            <div>
+              <div class="text-sm font-medium flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full shrink-0 bg-[#D97706]"></span>
+                <span>Precious Metals</span>
+              </div>
+              <div class="text-[11px] text-[var(--text-muted)]">
+                {metalLots.length} lot{metalLots.length === 1 ? '' : 's'} · live market rate
+              </div>
+            </div>
+            <div class="text-sm font-semibold tabular">
+              {formatMoney(summary.preciousMetalsValue, currency)}
+            </div>
+          </button>
+        {/if}
 
         {#each linkedCashAssets as acc (acc.id)}
           <div class="px-4 py-3 flex items-center justify-between gap-3">

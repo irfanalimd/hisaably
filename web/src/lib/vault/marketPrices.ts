@@ -4,8 +4,10 @@ import type {
   InvestmentActivity,
   InvestmentHolding,
   MarketPriceSeries,
+  PreciousMetalLot,
 } from '../types';
 import { convertCurrency } from './analytics';
+import { METAL_YAHOO_SYMBOLS } from './metalsAnalytics';
 
 const MARKET_CACHE_STORAGE_KEY = 'hisaably_market_cache_v1';
 const VALID_TICKER_RE = /^[A-Z0-9][A-Z0-9.\-^=]{0,19}$/;
@@ -85,14 +87,19 @@ export interface MarketSymbolPlan {
 
 /**
  * Builds the list of public ticker symbols to fetch (open holdings + SPY benchmark +
- * historical traded tickers so charts remain accurate across closed positions, plus
- * INR=X only when cross-currency USD/INR conversion is active).
- * Never includes share counts, balances, or account identifiers.
+ * historical traded tickers, optional precious metal spot futures, and INR=X only when
+ * cross-currency USD/INR conversion or live FX auto-sync is needed).
+ * Never includes share counts, gram weights, balances, or account identifiers.
  */
 export function collectMarketRequestSymbols(
   holdings: InvestmentHolding[],
   activities: InvestmentActivity[],
   displayCurrency?: Currency,
+  opts?: {
+    metalLots?: PreciousMetalLot[];
+    includeDefaultMetalSpots?: boolean;
+    needsFx?: boolean;
+  },
 ): MarketSymbolPlan {
   const yahooToCanonical = new Map<string, string[]>();
   const querySymbols: string[] = [];
@@ -135,28 +142,47 @@ export function collectMarketRequestSymbols(
     register(sym, ac);
   }
 
-  // 3. Always include S&P 500 benchmark (SPY) whenever the user has any holdings or activities
-  if (querySymbols.length > 0) {
-    register('SPY', 'etf');
+  const hasEquitySymbols = querySymbols.length > 0;
 
-    // 4. Include historical & spot USD->INR FX (INR=X) only when cross-currency INR/USD is needed
-    if (displayCurrency !== undefined) {
-      const needsFx =
-        (displayCurrency === 'INR' &&
-          (holdings.some((h) => h.currency === 'USD') ||
-            activities.some((a) => a.currency === 'USD'))) ||
-        (displayCurrency === 'USD' &&
-          (holdings.some((h) => h.currency === 'INR') ||
-            activities.some((a) => a.currency === 'INR'))) ||
-        activities.some(
-          (a) =>
-            (typeof a.fxRate === 'number' && a.fxRate > 0) ||
-            (typeof a.costInr === 'number' && a.costInr > 0),
-        );
-      if (needsFx) {
-        register(USD_INR_FX_SYMBOL);
-      }
+  // 3. Always include S&P 500 benchmark (SPY) whenever the user has stock/crypto holdings or activities
+  if (hasEquitySymbols) {
+    register('SPY', 'etf');
+  }
+
+  // 4. Register precious metal spot symbols only when lots exist or Precious Metals tab is open
+  const metalLots = opts?.metalLots ?? [];
+  for (const lot of metalLots) {
+    const sym = METAL_YAHOO_SYMBOLS[lot.metal];
+    if (sym) register(sym);
+  }
+  if (opts?.includeDefaultMetalSpots) {
+    register(METAL_YAHOO_SYMBOLS.gold);
+    register(METAL_YAHOO_SYMBOLS.silver);
+  }
+
+  // 5. Include historical & spot USD->INR FX (INR=X) only when cross-currency INR/USD or INR metals need it
+  const hasMetalRequest = metalLots.length > 0 || Boolean(opts?.includeDefaultMetalSpots);
+  if (displayCurrency !== undefined) {
+    const needsFx =
+      Boolean(opts?.needsFx) ||
+      (displayCurrency === 'INR' &&
+        (hasMetalRequest ||
+          holdings.some((h) => h.currency === 'USD') ||
+          activities.some((a) => a.currency === 'USD'))) ||
+      (displayCurrency === 'USD' &&
+        (holdings.some((h) => h.currency === 'INR') ||
+          activities.some((a) => a.currency === 'INR') ||
+          metalLots.some((l) => l.currency === 'INR'))) ||
+      activities.some(
+        (a) =>
+          (typeof a.fxRate === 'number' && a.fxRate > 0) ||
+          (typeof a.costInr === 'number' && a.costInr > 0),
+      );
+    if (needsFx) {
+      register(USD_INR_FX_SYMBOL);
     }
+  } else if (opts?.needsFx) {
+    register(USD_INR_FX_SYMBOL);
   }
 
   return {
@@ -167,16 +193,21 @@ export function collectMarketRequestSymbols(
 }
 
 /**
- * Picks the earliest investment activity date (or 1 year prior to today if only holdings exist).
+ * Picks the earliest investment activity or metal lot date (or 1 year prior to today if none exist).
  */
 export function computeMarketStartDate(
   activities: InvestmentActivity[],
   todayIso: string,
+  metalLots: PreciousMetalLot[] = [],
 ): string {
   let earliest = '';
   for (const act of activities) {
     if (!act.date) continue;
     if (!earliest || act.date < earliest) earliest = act.date;
+  }
+  for (const lot of metalLots) {
+    if (!lot.date) continue;
+    if (!earliest || lot.date < earliest) earliest = lot.date;
   }
   if (earliest) return earliest;
 

@@ -465,6 +465,7 @@ export function normalizeVaultData(raw: Partial<VaultData>): VaultData {
     subscriptions: raw.subscriptions ?? [],
     holdings,
     investmentActivities,
+    preciousMetalLots: Array.isArray(raw.preciousMetalLots) ? raw.preciousMetalLots : [],
     netWorthAccounts: raw.netWorthAccounts ?? [],
     netWorthHistory: raw.netWorthHistory ?? [],
     merchantRules: cleanedRules,

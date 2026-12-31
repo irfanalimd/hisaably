@@ -14,10 +14,12 @@
     VaultBackupSummary,
     WindowMode,
   } from '../lib/types';
+  import { getLiveUsdInrRate } from '../lib/vault/marketPrices';
   import { vaultStore } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
   const isAdmin = $derived(vaultStore.user?.role === 'admin');
+  const liveFxInfo = $derived(getLiveUsdInrRate(vaultStore.marketPrices, prefs.usdToInrRate));
 
   // Personal preferences local bindings
   let openaiKey = $state(vaultStore.vault.preferences.openaiApiKey ?? '');
@@ -27,6 +29,12 @@
   let customDays = $state(vaultStore.vault.preferences.customRollingDays);
   let savedPrefsNotice = $state('');
   let rulesOpen = $state(false);
+
+  $effect(() => {
+    if (prefs.autoSyncUsdToInr !== false) {
+      usdToInr = prefs.usdToInrRate;
+    }
+  });
 
   // Admin state
   let invites = $state<InviteRecord[]>([]);
@@ -186,8 +194,11 @@
 
   function savePreferences(e: SubmitEvent) {
     e.preventDefault();
+    const nextRate = Number(usdToInr) > 0 ? Number(usdToInr) : 85.5;
+    const rateChanged = Math.abs(nextRate - prefs.usdToInrRate) >= 0.005;
     vaultStore.updatePreferences({
-      usdToInrRate: Number(usdToInr) > 0 ? Number(usdToInr) : 85.5,
+      usdToInrRate: nextRate,
+      ...(rateChanged ? { autoSyncUsdToInr: false } : {}),
       billingCycleStartDay: Math.max(1, Math.min(28, Number(cycleDay) || 1)),
       customRollingDays: Math.max(2, Math.min(365, Number(customDays) || 30)),
       openaiApiKey: openaiKey.trim() || undefined,
@@ -323,10 +334,31 @@
         </div>
       </div>
 
-      <label class="block">
-        <span class="block text-[var(--text-muted)] mb-1.5">USD → INR Conversion Rate</span>
-        <input type="number" inputmode="decimal" step="0.01" class="input-clean w-full tabular" bind:value={usdToInr} />
-      </label>
+      <div class="space-y-1.5">
+        <label class="block">
+          <span class="block text-[var(--text-muted)] mb-1.5">USD → INR Conversion Rate</span>
+          <input type="number" inputmode="decimal" step="0.01" class="input-clean w-full tabular" bind:value={usdToInr} />
+        </label>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              class="rounded border-[var(--border)] accent-[var(--accent)]"
+              checked={prefs.autoSyncUsdToInr !== false}
+              onchange={(e) => {
+                const enabled = e.currentTarget.checked;
+                vaultStore.updatePreferences({ autoSyncUsdToInr: enabled });
+              }}
+            />
+            <span>Auto-update daily (live <code>INR=X</code>)</span>
+          </label>
+          {#if prefs.autoSyncUsdToInr !== false && liveFxInfo.isLive}
+            <span class="tabular text-[var(--accent)] font-medium">
+              Live · ₹{liveFxInfo.rate.toFixed(2)}/$
+            </span>
+          {/if}
+        </div>
+      </div>
 
       <label class="block">
         <span class="block text-[var(--text-muted)] mb-1.5">Default Time Window</span>
