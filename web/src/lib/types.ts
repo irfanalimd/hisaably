@@ -171,6 +171,26 @@ export interface NetWorthAccount {
   updatedAt: string;
 }
 
+export type PreciousMetalKind = 'gold' | 'silver' | 'platinum' | 'palladium';
+export type PreciousMetalUnit = 'g' | 'oz';
+
+export interface PreciousMetalLot {
+  id: string;
+  date: string; // YYYY-MM-DD
+  metal: PreciousMetalKind;
+  name: string;
+  weightGrams: number; // canonical weight in grams (> 0)
+  unit?: PreciousMetalUnit; // display/input preference ('g' | 'oz')
+  purity: string; // e.g., '24K', '22K', '18K', '14K', '999', '925', '950'
+  purityFactor: number; // 0..1 pure metal fraction
+  costPaid: number; // total amount paid in `currency` (> 0)
+  currency: Currency;
+  storage?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface NetWorthSnapshot {
   date: string; // YYYY-MM-DD
   totalAssetsINR: number;
@@ -187,6 +207,7 @@ export interface MerchantRule {
 export interface UserPreferences {
   displayCurrency: Currency;
   usdToInrRate: number; // e.g. 85.5
+  autoSyncUsdToInr?: boolean; // when true/undefined, auto-syncs usdToInrRate from live INR=X
   billingCycleStartDay: number; // 1..28
   defaultWindowMode: WindowMode;
   customRollingDays: number; // e.g. 45
@@ -207,6 +228,7 @@ export interface VaultData {
   subscriptions: SubscriptionItem[];
   holdings: InvestmentHolding[];
   investmentActivities: InvestmentActivity[];
+  preciousMetalLots?: PreciousMetalLot[];
   netWorthAccounts: NetWorthAccount[];
   netWorthHistory: NetWorthSnapshot[];
   merchantRules: MerchantRule[];

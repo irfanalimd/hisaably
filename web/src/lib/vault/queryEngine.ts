@@ -133,14 +133,16 @@ export function answerVaultQueryLocal(
   const range = resolveDateRange(mode, prefs, now);
   const fullRangeTxs = filterTransactionsInRange(vault.transactions, range);
 
-  // 1. Net worth query (includes linked BofA / Chase / Robinhood accounts + investments & brokerage cash)
-  if (/\b(net\s*worth|wealth|assets|liabilities|debt)\b/i.test(lower)) {
+  // 1. Net worth query (includes linked BofA / Chase / Robinhood accounts + investments, brokerage cash & precious metals)
+  if (/\b(net\s*worth|wealth|assets|liabilities|debt|gold|silver|metals?)\b/i.test(lower)) {
+    const metalLots = vault.preciousMetalLots ?? [];
     const nw = summarizeNetWorth(
       vault.netWorthAccounts,
       vault.holdings,
       prefs,
       vault.accounts,
       vault.investmentActivities,
+      metalLots,
     );
     const linkedRows = vault.accounts
       .filter((a) => !a.archived && a.includeInNetWorth !== false && typeof a.currentBalance === 'number')
@@ -172,6 +174,15 @@ export function answerVaultQueryLocal(
                     ? `${vault.holdings.length} holdings · ${formatMoney(nw.brokerageCash, cur)} cash`
                     : `${vault.holdings.length} holdings`,
                 value: formatMoney(nw.investmentsValue, cur),
+              },
+            ]
+          : []),
+        ...(nw.preciousMetalsValue > 0
+          ? [
+              {
+                label: 'Precious Metals',
+                meta: `${metalLots.length} lot${metalLots.length === 1 ? '' : 's'}`,
+                value: formatMoney(nw.preciousMetalsValue, cur),
               },
             ]
           : []),

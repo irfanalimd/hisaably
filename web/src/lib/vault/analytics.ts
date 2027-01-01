@@ -4,12 +4,15 @@ import type {
   Currency,
   InvestmentActivity,
   InvestmentHolding,
+  MarketPriceSeries,
   NetWorthAccount,
+  PreciousMetalLot,
   SubscriptionItem,
   Transaction,
   UserPreferences,
   WindowMode,
 } from '../types';
+import { summarizePreciousMetalsValue } from './metalsAnalytics';
 import { getEffectiveSpendAmount } from './reimbursements';
 
 export function convertCurrency(
@@ -898,6 +901,8 @@ export function summarizeNetWorth(
   prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
   linkedAccounts: Account[] = [],
   investmentActivities: InvestmentActivity[] = [],
+  metalLots: PreciousMetalLot[] = [],
+  marketPrices?: Record<string, MarketPriceSeries>,
 ) {
   let assets = 0;
   let liabilities = 0;
@@ -943,14 +948,16 @@ export function summarizeNetWorth(
   const positiveBrokerageCash = Math.max(0, brokerageCash);
   const marginDebt = brokerageCash < 0 ? Math.abs(brokerageCash) : 0;
   const investmentsValue = portfolio.marketValue + positiveBrokerageCash + unrepresentedBrokerageAssets;
+  const preciousMetalsValue = summarizePreciousMetalsValue(metalLots, marketPrices, prefs).totalValue;
 
-  assets += investmentsValue;
+  assets += investmentsValue + preciousMetalsValue;
   liabilities += marginDebt;
 
   return {
     assets,
     liabilities,
     investmentsValue,
+    preciousMetalsValue,
     holdingsValue: portfolio.marketValue,
     brokerageCash,
     netWorth: assets - liabilities,
@@ -985,10 +992,12 @@ export function summarizeWealthComposition(
   prefs: Pick<UserPreferences, 'displayCurrency' | 'usdToInrRate'>,
   linkedAccounts: Account[] = [],
   investmentActivities: InvestmentActivity[] = [],
+  metalLots: PreciousMetalLot[] = [],
+  marketPrices?: Record<string, MarketPriceSeries>,
 ): WealthCompositionSummary {
   let cashBanking = 0;
   let investments = summarizePortfolio(holdings, prefs).marketValue;
-  let preciousMetals = 0;
+  let preciousMetals = summarizePreciousMetalsValue(metalLots, marketPrices, prefs).totalValue;
   let otherAssets = 0;
   let creditCards = 0;
   let loans = 0;

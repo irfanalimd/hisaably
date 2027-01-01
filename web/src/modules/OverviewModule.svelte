@@ -122,6 +122,8 @@
       prefs,
       vaultStore.vault.accounts,
       vaultStore.vault.investmentActivities,
+      vaultStore.vault.preciousMetalLots ?? [],
+      vaultStore.marketPrices,
     ),
   );
 

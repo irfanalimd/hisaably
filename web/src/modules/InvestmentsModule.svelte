@@ -19,6 +19,7 @@
   import PortfolioLineChart, {
     type LineSeriesDef,
   } from '../components/investments/PortfolioLineChart.svelte';
+  import PreciousMetalsPanel from '../components/investments/PreciousMetalsPanel.svelte';
   import StackedHoldingsChart, {
     type StackedSeriesLayer,
   } from '../components/investments/StackedHoldingsChart.svelte';
@@ -1001,12 +1002,61 @@
     showForm = false;
   }
 
+  const metalLotCount = $derived((vaultStore.vault.preciousMetalLots ?? []).length);
+
+  function switchInvestmentsSection(section: 'market' | 'metals') {
+    vaultStore.investmentsSection = section;
+    if (section === 'metals') {
+      void vaultStore.refreshLiveMarketPrices({ force: false, includeMetals: true });
+    }
+  }
+
   function formatRatio(v: number | null | undefined): string {
     return v === null || v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(2);
   }
 </script>
 
 <div class="space-y-8">
+  <!-- Always-visible Investments sub-tabs: Stocks & Market | Precious Metals -->
+  <div class="flex flex-wrap items-center justify-between gap-3 -mb-2">
+    <div
+      class="inline-flex h-9 items-center rounded-full bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-xs font-medium"
+      role="tablist"
+      aria-label="Investments sections"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={vaultStore.investmentsSection === 'market'}
+        class="h-full px-3.5 rounded-full transition-colors duration-120 {vaultStore.investmentsSection === 'market'
+          ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
+          : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+        onclick={() => switchInvestmentsSection('market')}
+      >
+        Stocks &amp; Market
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={vaultStore.investmentsSection === 'metals'}
+        class="h-full px-3.5 rounded-full transition-colors duration-120 inline-flex items-center gap-1.5 {vaultStore.investmentsSection === 'metals'
+          ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
+          : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+        onclick={() => switchInvestmentsSection('metals')}
+      >
+        <span>Precious Metals</span>
+        {#if metalLotCount > 0}
+          <span class="text-[10px] tabular px-1.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+            {metalLotCount}
+          </span>
+        {/if}
+      </button>
+    </div>
+  </div>
+
+  {#if vaultStore.investmentsSection === 'metals'}
+    <PreciousMetalsPanel />
+  {:else}
   <!-- Top Header + Actions -->
   <div class="flex flex-wrap items-center justify-between gap-4">
     <div>
@@ -2483,5 +2533,6 @@
         {/each}
       </div>
     </section>
+  {/if}
   {/if}
 </div>
