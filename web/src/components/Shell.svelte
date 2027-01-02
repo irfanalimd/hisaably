@@ -22,6 +22,7 @@
   import { MODULE_REGISTRY, type HisaablyModuleMeta } from '../lib/modules/registry';
   import { vaultStore } from '../lib/vault/store.svelte';
   import AskDrawer from './AskDrawer.svelte';
+  import BrandLogo from './BrandLogo.svelte';
   import MobileMoreSheet from './MobileMoreSheet.svelte';
   import NotificationBell from './NotificationBell.svelte';
   import ShortcutsModal from './ShortcutsModal.svelte';
@@ -366,6 +367,14 @@
         : 'bg-[var(--accent)]',
   );
 
+  const railSyncDotClass = $derived(
+    vaultStore.syncState === 'error'
+      ? 'bg-[#df7465]'
+      : vaultStore.syncState === 'syncing'
+        ? 'bg-[#e5ae32] animate-pulse'
+        : 'bg-[#5fb892]',
+  );
+
   const syncLabel = $derived(
     vaultStore.syncState === 'syncing'
       ? 'Encrypting...'
@@ -381,11 +390,8 @@
   <!-- Desktop Emerald / Monolith Sidebar (Option A: Grouped Full Navigation) -->
   <aside class="hidden md:flex md:w-[228px] md:shrink-0 md:flex-col bg-[var(--bg-rail)] border-r border-[var(--rail-border)] text-[var(--rail-text)] sticky top-0 h-dvh px-3.5 py-5 justify-between">
     <div class="space-y-5">
-      <div class="flex items-center gap-2.5 px-2 pt-0.5">
-        <span class="w-7 h-7 rounded-lg border border-[var(--rail-accent)]/60 text-[var(--rail-accent)] flex items-center justify-center font-editorial text-sm font-medium shrink-0">
-          H
-        </span>
-        <span class="font-editorial text-[21px] font-medium tracking-[-0.02em] text-[var(--rail-text)]">Hisaably</span>
+      <div class="px-2 py-1">
+        <BrandLogo variant="primary" tone="on-dark" heightClass="h-[30px]" />
       </div>
 
       <button
@@ -496,7 +502,7 @@
       </div>
 
       <div class="flex items-center justify-center gap-1.5 text-[11px] text-[var(--rail-faint)]">
-        <span class="w-1.5 h-1.5 rounded-full {syncDotClass}"></span>
+        <span class="w-1.5 h-1.5 rounded-full {railSyncDotClass}"></span>
         <span>{syncLabel}</span>
       </div>
     </div>
@@ -505,7 +511,7 @@
   <!-- Calm Mobile iOS Sticky Top Header -->
   <header class="md:hidden sticky top-0 z-30 chrome-bar hairline-b safe-top px-4 pb-2 flex items-center justify-between">
     <div class="inline-flex items-center gap-2">
-      <span class="font-editorial text-[19px] font-medium tracking-[-0.02em] text-[var(--text)]">Hisaably</span>
+      <BrandLogo variant="primary" tone="auto" heightClass="h-[26px]" />
       <span class="w-1.5 h-1.5 rounded-full {syncDotClass}" title={syncLabel} aria-label={syncLabel}></span>
     </div>
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, type Component } from 'svelte';
   import AuthGate from './components/AuthGate.svelte';
+  import BrandLogo from './components/BrandLogo.svelte';
   import { vaultStore } from './lib/vault/store.svelte';
 
   let ShellComp = $state<Component | null>(null);
@@ -70,10 +71,8 @@
 
 {#if vaultStore.booting || (vaultStore.unlocked && !ShellComp)}
   <div class="min-h-dvh flex items-center justify-center">
-    <div class="flex items-center gap-2.5 text-sm text-[var(--text-muted)]">
-      <div class="w-7 h-7 rounded-lg bg-[var(--bg-rail)] border border-[var(--rail-accent)]/50 text-[var(--rail-accent)] flex items-center justify-center font-editorial font-medium text-sm animate-pulse">
-        H
-      </div>
+    <div class="flex flex-col items-center gap-3 text-sm text-[var(--text-muted)]">
+      <BrandLogo variant="mark" heightClass="h-12 animate-pulse" />
       <span class="font-editorial text-base text-[var(--text)]">Loading Hisaably...</span>
     </div>
   </div>
