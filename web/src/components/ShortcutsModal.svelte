@@ -6,6 +6,7 @@
   const ACTION_SHORTCUTS = [
     { keys: ['⌘', 'K'], label: 'Ask Vault (natural-language search)' },
     { keys: ['N'], label: 'Quick Add Expense' },
+    { keys: ['P'], label: 'Toggle Privacy Blur (hide balances)' },
     { keys: ['I'], label: 'Open Import' },
     { keys: ['?'], label: 'Toggle Keyboard Shortcuts' },
     { keys: ['Esc'], label: 'Close active modal or drawer' },

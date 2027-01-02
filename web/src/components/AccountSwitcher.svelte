@@ -312,7 +312,7 @@
                   </span>
                   <span class="inline-flex items-center gap-1.5 shrink-0 tabular text-[11px] text-[var(--text-muted)]">
                     {#if typeof acc.currentBalance === 'number'}
-                      <span>{formatMoney(acc.currentBalance, acc.currency)}</span>
+                      <span class="privacy-val">{formatMoney(acc.currentBalance, acc.currency)}</span>
                     {/if}
                     {#if vaultStore.selectedAccountId === acc.id}
                       <Check class="w-3.5 h-3.5 text-[var(--accent)]" />

@@ -15,7 +15,7 @@
     WindowMode,
   } from '../lib/types';
   import { getLiveUsdInrRate } from '../lib/vault/marketPrices';
-  import { vaultStore } from '../lib/vault/store.svelte';
+  import { vaultStore, type SettingsSection } from '../lib/vault/store.svelte';
 
   const prefs = $derived(vaultStore.vault.preferences);
   const isAdmin = $derived(vaultStore.user?.role === 'admin');
@@ -43,6 +43,18 @@
   let inviteNote = $state('');
   let inviteMaxUses = $state(1);
   let copiedCode = $state('');
+
+  type SectionTab = { id: SettingsSection; label: string; badge?: boolean };
+  const sectionTabs = $derived<SectionTab[]>([
+    { id: 'general', label: 'General' },
+    { id: 'capture', label: 'Quick Capture' },
+    { id: 'backups', label: 'Backups & Data', badge: isAdmin && gitSync.needsSetup },
+    { id: 'security', label: 'Security' },
+    ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin' }] : []),
+  ]);
+  const activeSection = $derived<SettingsSection>(
+    !isAdmin && vaultStore.settingsSection === 'admin' ? 'general' : vaultStore.settingsSection,
+  );
 
   // User Encrypted Cloud Backup & Recovery-Key Restore state
   let userBackups = $state<VaultBackupSummary[]>([]);
@@ -286,7 +298,7 @@
   }
 </script>
 
-<div class="space-y-8 max-w-3xl">
+<div class="space-y-6 max-w-3xl">
   <div>
     <h1 class="text-3xl font-semibold tracking-tight">Settings</h1>
     <p class="text-xs text-[var(--text-muted)] mt-1">
@@ -294,152 +306,185 @@
     </p>
   </div>
 
-  <!-- Personal Finance Preferences -->
-  <form onsubmit={savePreferences} class="surface rounded-xl p-4 sm:p-5 space-y-5">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="text-sm font-semibold">Preferences</h2>
-      {#if savedPrefsNotice}
-        <span class="text-xs text-[var(--accent)] font-medium">{savedPrefsNotice}</span>
-      {/if}
-    </div>
-
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-      <div>
-        <span class="block text-[var(--text-muted)] mb-1.5">Display Currency</span>
-        <div class="grid grid-cols-2 p-1 rounded-full surface-subtle font-semibold">
-          {#each ['INR', 'USD'] as cur}
-            <button
-              type="button"
-              class="min-h-[40px] sm:min-h-0 py-2 sm:py-1.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {prefs.displayCurrency === cur ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
-              onclick={() => vaultStore.updatePreferences({ displayCurrency: cur as Currency })}
-            >
-              {cur === 'INR' ? '₹ INR' : '$ USD'}
-            </button>
-          {/each}
-        </div>
-      </div>
-
-      <div>
-        <span class="block text-[var(--text-muted)] mb-1.5">Theme</span>
-        <div class="grid grid-cols-3 p-1 rounded-full surface-subtle font-medium">
-          {#each ['system', 'light', 'dark'] as t}
-            <button
-              type="button"
-              class="min-h-[40px] sm:min-h-0 py-2 sm:py-1.5 rounded-full capitalize transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {prefs.theme === t ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs' : 'text-[var(--text-muted)]'}"
-              onclick={() => vaultStore.updatePreferences({ theme: t as 'system' | 'light' | 'dark' })}
-            >
-              {t}
-            </button>
-          {/each}
-        </div>
-      </div>
-
-      <div class="space-y-1.5">
-        <label class="block">
-          <span class="block text-[var(--text-muted)] mb-1.5">USD → INR Conversion Rate</span>
-          <input type="number" inputmode="decimal" step="0.01" class="input-clean w-full tabular" bind:value={usdToInr} />
-        </label>
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              class="rounded border-[var(--border)] accent-[var(--accent)]"
-              checked={prefs.autoSyncUsdToInr !== false}
-              onchange={(e) => {
-                const enabled = e.currentTarget.checked;
-                vaultStore.updatePreferences({ autoSyncUsdToInr: enabled });
-              }}
-            />
-            <span>Auto-update daily (live <code>INR=X</code>)</span>
-          </label>
-          {#if prefs.autoSyncUsdToInr !== false && liveFxInfo.isLive}
-            <span class="tabular text-[var(--accent)] font-medium">
-              Live · ₹{liveFxInfo.rate.toFixed(2)}/$
-            </span>
-          {/if}
-        </div>
-      </div>
-
-      <label class="block">
-        <span class="block text-[var(--text-muted)] mb-1.5">Default Time Window</span>
-        <select
-          class="input-clean w-full"
-          value={prefs.defaultWindowMode}
-          onchange={(e) => vaultStore.updatePreferences({ defaultWindowMode: e.currentTarget.value as WindowMode })}
-        >
-          <option value="7d">Rolling 7 Days</option>
-          <option value="14d">Rolling 14 Days</option>
-          <option value="30d">Rolling 30 Days</option>
-          <option value="90d">Rolling 90 Days</option>
-          <option value="custom_days">Custom Rolling Window</option>
-          <option value="cycle">Custom Monthly Billing Cycle</option>
-          <option value="ytd">Year-to-Date (YTD)</option>
-          <option value="fy">Financial Year (Apr–Mar)</option>
-        </select>
-      </label>
-
-      <label class="block">
-        <span class="block text-[var(--text-muted)] mb-1.5">Billing Cycle Start Day (1–28)</span>
-        <input type="number" inputmode="numeric" min="1" max="28" class="input-clean w-full tabular" bind:value={cycleDay} />
-      </label>
-
-      <label class="block">
-        <span class="block text-[var(--text-muted)] mb-1.5">Custom Rolling Window (Days)</span>
-        <input type="number" inputmode="numeric" min="2" max="365" class="input-clean w-full tabular" bind:value={customDays} />
-      </label>
-    </div>
-
-    <div class="pt-4 hairline-t space-y-3">
-      <div>
-        <h3 class="text-xs font-semibold">OpenAI Fallback</h3>
-        <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
-          Optional key for messy PDFs or receipts. Local parsing works offline.
-        </p>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-        <input
-          type="password"
-          class="input-clean sm:col-span-2 font-mono text-xs"
-          placeholder="sk-... (optional)"
-          bind:value={openaiKey}
-        />
-        <input
-          type="text"
-          class="input-clean font-mono text-xs"
-          placeholder="gpt-4o-mini"
-          bind:value={openaiModel}
-        />
-      </div>
-    </div>
-
-    <div class="flex justify-end">
-      <button type="submit" class="btn-primary w-full sm:w-auto min-h-[42px] sm:min-h-0 px-5 py-2 text-xs">Save Preferences</button>
-    </div>
-  </form>
-
-  <!-- Merchant Auto-Rules -->
-  <div class="surface rounded-xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
-    <div class="min-w-0">
-      <div class="text-sm font-semibold flex items-center gap-2">
-        <Sparkles class="w-4 h-4 text-[var(--accent)] shrink-0" />
-        Merchant Auto-Rules
-      </div>
-      <p class="text-xs text-[var(--text-muted)] mt-0.5 tabular">
-        {vaultStore.vault.merchantRules.length} {vaultStore.vault.merchantRules.length === 1 ? 'rule' : 'rules'} · auto-categorizes imports.
-      </p>
-    </div>
-    <button
-      type="button"
-      class="bg-[var(--bg-elevated)] border border-[var(--border)] min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--border-strong)] transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] shrink-0"
-      onclick={() => (rulesOpen = true)}
+  <!-- Settings Subsection Tabs (inside page, keeps sidebar clean) -->
+  <div class="overflow-x-auto no-scrollbar -mx-1 px-1">
+    <div
+      class="inline-flex h-10 items-center rounded-lg seg-track p-1 text-xs font-medium min-w-max gap-0.5"
+      role="tablist"
+      aria-label="Settings sections"
     >
-      Manage Rules
-    </button>
+      {#each sectionTabs as tab (tab.id)}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSection === tab.id}
+          class="h-full px-3.5 rounded-md whitespace-nowrap inline-flex items-center gap-1.5 seg-tab {activeSection === tab.id
+            ? 'seg-tab-active'
+            : ''}"
+          onclick={() => (vaultStore.settingsSection = tab.id)}
+        >
+          <span>{tab.label}</span>
+          {#if tab.badge}
+            <span
+              class="w-1.5 h-1.5 rounded-full bg-[var(--warning)]"
+              title="Backup repository needs setup"
+            ></span>
+          {/if}
+        </button>
+      {/each}
+    </div>
   </div>
 
-  <!-- Opt-in Quick Capture API (Meta Muse / AI / Shortcuts) & Own UPI Handles -->
-  <QuickCaptureSettings />
+  {#if activeSection === 'general'}
+    <div class="space-y-5">
+      <!-- Personal Finance Preferences -->
+      <form onsubmit={savePreferences} class="surface rounded-xl p-4 sm:p-5 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold">Preferences</h2>
+          {#if savedPrefsNotice}
+            <span class="text-xs text-[var(--accent)] font-medium">{savedPrefsNotice}</span>
+          {/if}
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+          <div>
+            <span class="block text-[var(--text-muted)] mb-1.5">Display Currency</span>
+            <div class="grid grid-cols-2 p-1 rounded-full seg-track font-semibold">
+              {#each ['INR', 'USD'] as cur}
+                <button
+                  type="button"
+                  class="min-h-[40px] sm:min-h-0 py-2 sm:py-1.5 rounded-full seg-tab {prefs.displayCurrency === cur ? 'seg-tab-active' : ''}"
+                  onclick={() => vaultStore.updatePreferences({ displayCurrency: cur as Currency })}
+                >
+                  {cur === 'INR' ? '₹ INR' : '$ USD'}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div>
+            <span class="block text-[var(--text-muted)] mb-1.5">Theme</span>
+            <div class="grid grid-cols-3 p-1 rounded-full seg-track font-medium">
+              {#each ['system', 'light', 'dark'] as t}
+                <button
+                  type="button"
+                  class="min-h-[40px] sm:min-h-0 py-2 sm:py-1.5 rounded-full capitalize seg-tab {prefs.theme === t ? 'seg-tab-active' : ''}"
+                  onclick={() => vaultStore.updatePreferences({ theme: t as 'system' | 'light' | 'dark' })}
+                >
+                  {t}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block">
+              <span class="block text-[var(--text-muted)] mb-1.5">USD → INR Conversion Rate</span>
+              <input type="number" inputmode="decimal" step="0.01" class="input-clean w-full tabular" bind:value={usdToInr} />
+            </label>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  class="rounded border-[var(--border)] accent-[var(--accent)]"
+                  checked={prefs.autoSyncUsdToInr !== false}
+                  onchange={(e) => {
+                    const enabled = e.currentTarget.checked;
+                    vaultStore.updatePreferences({ autoSyncUsdToInr: enabled });
+                  }}
+                />
+                <span>Auto-update daily (live <code>INR=X</code>)</span>
+              </label>
+              {#if prefs.autoSyncUsdToInr !== false && liveFxInfo.isLive}
+                <span class="tabular text-[var(--accent)] font-medium">
+                  Live · ₹{liveFxInfo.rate.toFixed(2)}/$
+                </span>
+              {/if}
+            </div>
+          </div>
+
+          <label class="block">
+            <span class="block text-[var(--text-muted)] mb-1.5">Default Time Window</span>
+            <select
+              class="input-clean w-full"
+              value={prefs.defaultWindowMode}
+              onchange={(e) => vaultStore.updatePreferences({ defaultWindowMode: e.currentTarget.value as WindowMode })}
+            >
+              <option value="7d">Rolling 7 Days</option>
+              <option value="14d">Rolling 14 Days</option>
+              <option value="30d">Rolling 30 Days</option>
+              <option value="90d">Rolling 90 Days</option>
+              <option value="custom_days">Custom Rolling Window</option>
+              <option value="cycle">Custom Monthly Billing Cycle</option>
+              <option value="ytd">Year-to-Date (YTD)</option>
+              <option value="fy">Financial Year (Apr–Mar)</option>
+            </select>
+          </label>
+
+          <label class="block">
+            <span class="block text-[var(--text-muted)] mb-1.5">Billing Cycle Start Day (1–28)</span>
+            <input type="number" inputmode="numeric" min="1" max="28" class="input-clean w-full tabular" bind:value={cycleDay} />
+          </label>
+
+          <label class="block">
+            <span class="block text-[var(--text-muted)] mb-1.5">Custom Rolling Window (Days)</span>
+            <input type="number" inputmode="numeric" min="2" max="365" class="input-clean w-full tabular" bind:value={customDays} />
+          </label>
+        </div>
+
+        <div class="pt-4 hairline-t space-y-3">
+          <div>
+            <h3 class="text-xs font-semibold">OpenAI Fallback</h3>
+            <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
+              Optional key for messy PDFs or receipts. Local parsing works offline.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <input
+              type="password"
+              class="input-clean sm:col-span-2 font-mono text-xs"
+              placeholder="sk-... (optional)"
+              bind:value={openaiKey}
+            />
+            <input
+              type="text"
+              class="input-clean font-mono text-xs"
+              placeholder="gpt-4o-mini"
+              bind:value={openaiModel}
+            />
+          </div>
+        </div>
+
+        <div class="flex justify-end">
+          <button type="submit" class="btn-primary w-full sm:w-auto min-h-[42px] sm:min-h-0 px-5 py-2 text-xs">Save Preferences</button>
+        </div>
+      </form>
+
+      <!-- Merchant Auto-Rules -->
+      <div class="surface rounded-xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+        <div class="min-w-0">
+          <div class="text-sm font-semibold flex items-center gap-2">
+            <Sparkles class="w-4 h-4 text-[var(--accent)] shrink-0" />
+            Merchant Auto-Rules
+          </div>
+          <p class="text-xs text-[var(--text-muted)] mt-0.5 tabular">
+            {vaultStore.vault.merchantRules.length} {vaultStore.vault.merchantRules.length === 1 ? 'rule' : 'rules'} · auto-categorizes imports.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="bg-[var(--bg-elevated)] border border-[var(--border)] min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-2 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--border-strong)] transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] shrink-0"
+          onclick={() => (rulesOpen = true)}
+        >
+          Manage Rules
+        </button>
+      </div>
+    </div>
+  {:else if activeSection === 'capture'}
+    <!-- Opt-in Quick Capture API (iPhone Shortcut / AI) & Own UPI Handles -->
+    <QuickCaptureSettings />
+  {:else if activeSection === 'security'}
 
   <!-- Vault Security Controls -->
   <div class="surface rounded-xl p-4 sm:p-5 space-y-4">
@@ -545,232 +590,235 @@
       {/if}
     </div>
   </div>
-
-  <!-- Encrypted Backups & Recovery-Key Restore (Available to Every User) -->
-  <div class="surface rounded-xl p-4 sm:p-5 space-y-4">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div class="min-w-0">
-        <div class="text-sm font-semibold flex items-center gap-2">
-          <CloudDownload class="w-4 h-4 text-[var(--accent)] shrink-0" />
-          Encrypted Backups
-        </div>
-        <p class="text-xs text-[var(--text-muted)] mt-0.5">
-          Nightly zero-knowledge backups, restorable with your password or recovery key.
-        </p>
-      </div>
-      <button
-        type="button"
-        class="surface min-h-[40px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)] shrink-0"
-        onclick={downloadEncryptedFile}
-      >
-        <Download class="w-3.5 h-3.5" />
-        Download .enc.json
-      </button>
-    </div>
-
-    {#if userBackups.length > 0}
-      <div class="space-y-2">
-        <input
-          type="text"
-          class="input-clean w-full font-mono text-xs"
-          placeholder="Recovery key (optional, only if rotated)"
-          bind:value={restoreRecoveryKey}
-        />
-        <div class="divide-y divide-[var(--border)] surface-subtle rounded-xl">
-          {#each userBackups as bk (bk.id)}
-            <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
-              <div class="min-w-0 flex-1">
-                <span class="font-medium block truncate sm:inline">
-                  {bk.kind === 'live' ? 'Latest Live Encrypted Snapshot' : `Nightly Backup · ${bk.id}`}
-                </span>
-                <span class="text-[11px] text-[var(--text-faint)] font-mono ml-2 hidden sm:inline">
-                  {bk.path}
-                </span>
-              </div>
-              <button
-                type="button"
-                disabled={backupBusy}
-                class="btn-ghost min-h-[40px] sm:min-h-0 px-3 sm:px-2.5 py-1 text-[11px] surface shrink-0"
-                onclick={() => restoreBackup(bk.id)}
-              >
-                {backupBusy ? 'Restoring...' : 'Restore'}
-              </button>
-            </div>
-          {/each}
-        </div>
-      </div>
-    {:else}
-      <div class="text-xs text-[var(--text-faint)] surface-subtle rounded-xl px-3.5 py-2.5">
-        {vaultStore.gitSync.configured
-          ? 'No snapshots yet — created on your next edit or nightly at 03:00 UTC.'
-          : 'Backup repository not connected.'}
-      </div>
-    {/if}
-
-    {#if backupNotice}
-      <p class="text-xs text-[var(--accent)]">{backupNotice}</p>
-    {/if}
-    {#if backupError}
-      <p class="text-xs text-[var(--danger)]">{backupError}</p>
-    {/if}
-  </div>
-
-  <!-- Reset Vault Data -->
-  <div class="surface rounded-xl p-4 sm:p-5 space-y-3.5">
-    <div>
-      <h2 class="text-sm font-semibold">Reset Data</h2>
-      <p class="text-xs text-[var(--text-muted)] mt-0.5">
-        Clear stale imports and start fresh. Your login, keys, and encrypted GitHub backups stay intact.
-      </p>
-    </div>
-
-    {#if pendingResetMode}
-      <div class="bg-[var(--danger-soft)] rounded-xl p-3.5 border border-[var(--danger)]/30 space-y-2.5 text-xs">
-        <div class="font-medium text-[var(--text)]">
-          {#if pendingResetMode === 'statements'}
-            Clear {vaultStore.vault.transactions.length} transactions and {vaultStore.vault.accounts.length} accounts?
-          {:else}
-            Reset your entire vault (transactions, accounts, investments, subscriptions, rules)?
-          {/if}
-        </div>
-        <p class="text-[11px] text-[var(--text-muted)]">
-          {#if pendingResetMode === 'statements'}
-            Keeps your investments, subscriptions, categories, and rules.
-          {:else}
-            Resets everything to an empty vault. You can restore any earlier encrypted backup above.
-          {/if}
-        </p>
-        <div class="flex flex-wrap items-center gap-2 pt-0.5">
-          <button
-            type="button"
-            disabled={resetBusy}
-            class="min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--danger)] text-[#FCFBF8] dark:text-[#160D0B] hover:opacity-90 disabled:opacity-50 transition-[opacity,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97]"
-            onclick={() => pendingResetMode && runVaultReset(pendingResetMode)}
-          >
-            {resetBusy ? 'Clearing...' : pendingResetMode === 'statements' ? 'Confirm Clear' : 'Confirm Full Reset'}
-          </button>
-          <button
-            type="button"
-            disabled={resetBusy}
-            class="btn-ghost min-h-[40px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 text-xs"
-            onclick={() => (pendingResetMode = null)}
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    {:else}
-      <div class="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          class="btn-ghost surface min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 text-[var(--danger)]"
-          onclick={() => (pendingResetMode = 'statements')}
-        >
-          <Trash2 class="w-3.5 h-3.5" />
-          Clear Transactions & Accounts
-        </button>
-        <button
-          type="button"
-          class="btn-ghost min-h-[40px] sm:min-h-0 px-3.5 py-2 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--danger)]"
-          onclick={() => (pendingResetMode = 'full')}
-        >
-          Reset Entire Vault
-        </button>
-      </div>
-    {/if}
-
-    {#if resetNotice}
-      <p class="text-xs text-[var(--accent)]">{resetNotice}</p>
-    {/if}
-  </div>
-
-  <!-- Admin Console (Invite-Only + Private Encrypted GitHub Data Repo) -->
-  {#if isAdmin}
-    <div class="space-y-6 pt-2">
-      <div class="flex items-center gap-2">
-        <Shield class="w-4 h-4 text-[var(--accent)]" />
-        <h2 class="text-lg font-semibold tracking-tight">Instance Admin</h2>
-      </div>
-
-      <!-- Private Encrypted GitHub Vault Repo -->
+  {:else if activeSection === 'backups'}
+    <div class="space-y-5">
+      <!-- Encrypted Backups & Recovery-Key Restore (Available to Every User) -->
       <div class="surface rounded-xl p-4 sm:p-5 space-y-4">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0">
             <div class="text-sm font-semibold flex items-center gap-2">
-              <GitBranch class="w-4 h-4 shrink-0" />
-              Backup Repository
+              <CloudDownload class="w-4 h-4 text-[var(--accent)] shrink-0" />
+              Encrypted Backups
             </div>
             <p class="text-xs text-[var(--text-muted)] mt-0.5">
-              Syncs encrypted vaults to a private GitHub repo (auto-created if missing).
+              Nightly zero-knowledge backups, restorable with your password or recovery key.
             </p>
           </div>
-          <span
-            class="text-[11px] font-semibold px-2.5 py-1 rounded-full shrink-0 {gitSync.configured
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              : 'bg-[var(--danger-soft)] text-[var(--danger)]'}"
+          <button
+            type="button"
+            class="surface min-h-[40px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)] shrink-0"
+            onclick={downloadEncryptedFile}
           >
-            {gitSync.configured ? (gitSync.isPrivate ? 'Private · Connected' : 'Connected (Public Warning)') : 'Needs Setup'}
-          </span>
+            <Download class="w-3.5 h-3.5" />
+            Download .enc.json
+          </button>
         </div>
 
-        {#if gitSync.configured}
-          <div class="surface-subtle rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div class="min-w-0 flex-1">
-              <div class="font-mono font-medium break-all sm:break-normal">{gitSync.repo}</div>
-              <div class="text-[var(--text-muted)] mt-0.5 break-words">
-                Branch: {gitSync.branch || 'main'} · Schedule: {gitSync.nightlySchedule || 'Daily 03:00 UTC'}
-                {#if gitSync.lastSyncAt} · Last sync: {new Date(gitSync.lastSyncAt).toLocaleString()}{/if}
-                {#if gitSync.lastNightlyBackupAt} · Last nightly: {new Date(gitSync.lastNightlyBackupAt).toLocaleString()}{/if}
-              </div>
+        {#if userBackups.length > 0}
+          <div class="space-y-2">
+            <input
+              type="text"
+              class="input-clean w-full font-mono text-xs"
+              placeholder="Recovery key (optional, only if rotated)"
+              bind:value={restoreRecoveryKey}
+            />
+            <div class="divide-y divide-[var(--border)] surface-subtle rounded-xl">
+              {#each userBackups as bk (bk.id)}
+                <div class="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div class="min-w-0 flex-1">
+                    <span class="font-medium block truncate sm:inline">
+                      {bk.kind === 'live' ? 'Latest Live Encrypted Snapshot' : `Nightly Backup · ${bk.id}`}
+                    </span>
+                    <span class="text-[11px] text-[var(--text-faint)] font-mono ml-2 hidden sm:inline">
+                      {bk.path}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={backupBusy}
+                    class="btn-ghost min-h-[40px] sm:min-h-0 px-3 sm:px-2.5 py-1 text-[11px] surface shrink-0"
+                    onclick={() => restoreBackup(bk.id)}
+                  >
+                    {backupBusy ? 'Restoring...' : 'Restore'}
+                  </button>
+                </div>
+              {/each}
             </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={ghBusy}
-                class="surface min-h-[40px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
-                onclick={syncAllNow}
-              >
-                <RefreshCw class="w-3.5 h-3.5 {ghBusy ? 'animate-spin' : ''}" />
-                Sync Live
-              </button>
-              <button
-                type="button"
-                disabled={ghBusy}
-                class="btn-primary min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
-                onclick={runNightlyBackupNow}
-              >
-                Run Backup Now
-              </button>
-            </div>
+          </div>
+        {:else}
+          <div class="text-xs text-[var(--text-faint)] surface-subtle rounded-xl px-3.5 py-2.5">
+            {vaultStore.gitSync.configured
+              ? 'No snapshots yet — created on your next edit or nightly at 03:00 UTC.'
+              : 'Backup repository not connected.'}
           </div>
         {/if}
 
-        <form onsubmit={configureGitSync} class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
-          <input
-            type="password"
-            class="input-clean sm:col-span-5 font-mono text-xs"
-            placeholder="GitHub PAT (repo scope)"
-            bind:value={ghToken}
-            required
-          />
-          <input
-            type="text"
-            class="input-clean sm:col-span-4 font-mono text-xs"
-            placeholder="hisaably-data or owner/hisaably-data"
-            bind:value={ghRepo}
-            required
-          />
-          <button type="submit" disabled={ghBusy} class="btn-primary sm:col-span-3 min-h-[42px] sm:min-h-0 py-2 text-xs">
-            {ghBusy ? 'Connecting...' : gitSync.configured ? 'Update Repo' : 'Create / Connect Repo'}
-          </button>
-        </form>
+        {#if backupNotice}
+          <p class="text-xs text-[var(--accent)]">{backupNotice}</p>
+        {/if}
+        {#if backupError}
+          <p class="text-xs text-[var(--danger)]">{backupError}</p>
+        {/if}
+      </div>
 
-        {#if ghMessage}
-          <p class="text-xs text-[var(--accent)]">{ghMessage}</p>
+      {#if isAdmin}
+        <!-- Private Encrypted GitHub Vault Repo -->
+        <div class="surface rounded-xl p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-sm font-semibold flex items-center gap-2">
+                <GitBranch class="w-4 h-4 shrink-0" />
+                Backup Repository
+              </div>
+              <p class="text-xs text-[var(--text-muted)] mt-0.5">
+                Syncs encrypted vaults to a private GitHub repo (auto-created if missing).
+              </p>
+            </div>
+            <span
+              class="text-[11px] font-semibold px-2.5 py-1 rounded-full shrink-0 {gitSync.configured
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'bg-[var(--danger-soft)] text-[var(--danger)]'}"
+            >
+              {gitSync.configured ? (gitSync.isPrivate ? 'Private · Connected' : 'Connected (Public Warning)') : 'Needs Setup'}
+            </span>
+          </div>
+
+          {#if gitSync.configured}
+            <div class="surface-subtle rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div class="min-w-0 flex-1">
+                <div class="font-mono font-medium break-all sm:break-normal">{gitSync.repo}</div>
+                <div class="text-[var(--text-muted)] mt-0.5 break-words">
+                  Branch: {gitSync.branch || 'main'} · Schedule: {gitSync.nightlySchedule || 'Daily 03:00 UTC'}
+                  {#if gitSync.lastSyncAt} · Last sync: {new Date(gitSync.lastSyncAt).toLocaleString()}{/if}
+                  {#if gitSync.lastNightlyBackupAt} · Last nightly: {new Date(gitSync.lastNightlyBackupAt).toLocaleString()}{/if}
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={ghBusy}
+                  class="surface min-h-[40px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 hover:border-[var(--text)]"
+                  onclick={syncAllNow}
+                >
+                  <RefreshCw class="w-3.5 h-3.5 {ghBusy ? 'animate-spin' : ''}" />
+                  Sync Live
+                </button>
+                <button
+                  type="button"
+                  disabled={ghBusy}
+                  class="btn-primary min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-1.5 text-xs inline-flex items-center gap-1.5"
+                  onclick={runNightlyBackupNow}
+                >
+                  Run Backup Now
+                </button>
+              </div>
+            </div>
+          {/if}
+
+          <form onsubmit={configureGitSync} class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
+            <input
+              type="password"
+              class="input-clean sm:col-span-5 font-mono text-xs"
+              placeholder="GitHub PAT (repo scope)"
+              bind:value={ghToken}
+              required
+            />
+            <input
+              type="text"
+              class="input-clean sm:col-span-4 font-mono text-xs"
+              placeholder="hisaably-data or owner/hisaably-data"
+              bind:value={ghRepo}
+              required
+            />
+            <button type="submit" disabled={ghBusy} class="btn-primary sm:col-span-3 min-h-[42px] sm:min-h-0 py-2 text-xs">
+              {ghBusy ? 'Connecting...' : gitSync.configured ? 'Update Repo' : 'Create / Connect Repo'}
+            </button>
+          </form>
+
+          {#if ghMessage}
+            <p class="text-xs text-[var(--accent)]">{ghMessage}</p>
+          {/if}
+          {#if ghError || gitSync.lastError}
+            <p class="text-xs text-[var(--danger)]">{ghError || gitSync.lastError}</p>
+          {/if}
+        </div>
+      {/if}
+
+      <!-- Reset Vault Data -->
+      <div class="surface rounded-xl p-4 sm:p-5 space-y-3.5">
+        <div>
+          <h2 class="text-sm font-semibold">Reset Data</h2>
+          <p class="text-xs text-[var(--text-muted)] mt-0.5">
+            Clear stale imports and start fresh. Your login, keys, and encrypted GitHub backups stay intact.
+          </p>
+        </div>
+
+        {#if pendingResetMode}
+          <div class="bg-[var(--danger-soft)] rounded-xl p-3.5 border border-[var(--danger)]/30 space-y-2.5 text-xs">
+            <div class="font-medium text-[var(--text)]">
+              {#if pendingResetMode === 'statements'}
+                Clear {vaultStore.vault.transactions.length} transactions and {vaultStore.vault.accounts.length} accounts?
+              {:else}
+                Reset your entire vault (transactions, accounts, investments, subscriptions, rules)?
+              {/if}
+            </div>
+            <p class="text-[11px] text-[var(--text-muted)]">
+              {#if pendingResetMode === 'statements'}
+                Keeps your investments, subscriptions, categories, and rules.
+              {:else}
+                Resets everything to an empty vault. You can restore any earlier encrypted backup above.
+              {/if}
+            </p>
+            <div class="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={resetBusy}
+                class="min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[var(--danger)] text-[#FCFBF8] dark:text-[#160D0B] hover:opacity-90 disabled:opacity-50 transition-[opacity,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97]"
+                onclick={() => pendingResetMode && runVaultReset(pendingResetMode)}
+              >
+                {resetBusy ? 'Clearing...' : pendingResetMode === 'statements' ? 'Confirm Clear' : 'Confirm Full Reset'}
+              </button>
+              <button
+                type="button"
+                disabled={resetBusy}
+                class="btn-ghost min-h-[40px] sm:min-h-0 px-3.5 sm:px-3 py-1.5 text-xs"
+                onclick={() => (pendingResetMode = null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        {:else}
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class="btn-ghost surface min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 text-[var(--danger)]"
+              onclick={() => (pendingResetMode = 'statements')}
+            >
+              <Trash2 class="w-3.5 h-3.5" />
+              Clear Transactions & Accounts
+            </button>
+            <button
+              type="button"
+              class="btn-ghost min-h-[40px] sm:min-h-0 px-3.5 py-2 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--danger)]"
+              onclick={() => (pendingResetMode = 'full')}
+            >
+              Reset Entire Vault
+            </button>
+          </div>
         {/if}
-        {#if ghError || gitSync.lastError}
-          <p class="text-xs text-[var(--danger)]">{ghError || gitSync.lastError}</p>
+
+        {#if resetNotice}
+          <p class="text-xs text-[var(--accent)]">{resetNotice}</p>
         {/if}
+      </div>
+    </div>
+  {:else if activeSection === 'admin' && isAdmin}
+    <!-- Admin Console (Invite-Only + Users List) -->
+    <div class="space-y-5">
+      <div class="flex items-center gap-2">
+        <Shield class="w-4 h-4 text-[var(--accent)]" />
+        <h2 class="text-sm font-semibold tracking-tight">Instance Admin</h2>
       </div>
 
       <!-- Invite-Only Codes -->

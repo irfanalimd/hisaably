@@ -399,7 +399,7 @@
         {formatMoney(burnSummary.totalMonthlyFixed, currency)}
       </h1>
       <div class="text-xs text-[var(--text-muted)] mt-1.5 tabular">
-        {formatMoney(burnSummary.totalYearlyFixed, currency)} / year · {burnSummary.activeCount} active
+        <span class="privacy-val">{formatMoney(burnSummary.totalYearlyFixed, currency)}</span> / year · {burnSummary.activeCount} active
       </div>
     </div>
 
@@ -446,7 +446,7 @@
         <span class="w-2 h-2 rounded-full bg-[var(--fixed)]"></span>
         Subscriptions
       </div>
-      <div class="text-xl font-semibold tabular mt-1">
+      <div class="text-xl font-semibold tabular mt-1 privacy-val">
         {formatMoney(burnSummary.subscriptionsMonthly, currency)}
       </div>
       <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
@@ -459,7 +459,7 @@
         <span class="w-2 h-2 rounded-full bg-[var(--info)]"></span>
         Bills & EMIs
       </div>
-      <div class="text-xl font-semibold tabular mt-1">
+      <div class="text-xl font-semibold tabular mt-1 privacy-val">
         {formatMoney(burnSummary.fixedBillsMonthly, currency)}
       </div>
       <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
@@ -472,11 +472,11 @@
         <span class="w-2 h-2 rounded-full bg-[var(--accent)]"></span>
         Total Monthly
       </div>
-      <div class="text-xl font-semibold tabular mt-1">
+      <div class="text-xl font-semibold tabular mt-1 privacy-val">
         {formatMoney(burnSummary.totalMonthlyFixed, currency)}
       </div>
       <div class="text-[11px] text-[var(--text-faint)] mt-0.5 tabular">
-        {formatMoney(burnSummary.totalYearlyFixed, currency)} annualized
+        <span class="privacy-val">{formatMoney(burnSummary.totalYearlyFixed, currency)}</span> annualized
       </div>
     </div>
   </div>
@@ -580,7 +580,7 @@
         </div>
 
         <div class="text-xs text-[var(--text-muted)] tabular">
-          This month: <strong class="text-[var(--text)]">{formatMoney(monthScheduledTotal, currency)}</strong>
+          This month: <strong class="text-[var(--text)] privacy-val">{formatMoney(monthScheduledTotal, currency)}</strong>
         </div>
       </div>
 
@@ -657,7 +657,7 @@
           <span class="font-semibold">{selectedDayLabel}</span>
           <div class="flex items-center gap-2 tabular shrink-0">
             {#if selectedDayBills.length > 0}
-              <span class="font-semibold text-[var(--text)]">
+              <span class="font-semibold text-[var(--text)] privacy-val">
                 {formatMoney(selectedDayTotal, currency)}
               </span>
               <span class="text-[var(--text-faint)]">·</span>
@@ -692,7 +692,7 @@
                   </div>
                 </div>
                 <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                  <span class="text-xs font-semibold tabular">
+                  <span class="text-xs font-semibold tabular privacy-val">
                     {formatMoney(bill.amount, bill.currency)}
                   </span>
                   <ChevronRight class="sm:hidden w-4 h-4 text-[var(--text-faint)]" />
@@ -710,7 +710,7 @@
       <div class="surface rounded-xl p-4 space-y-2.5">
         <div class="flex items-center justify-between text-xs">
           <span class="font-semibold">Upcoming in 30 Days</span>
-          <span class="tabular font-semibold">{formatMoney(upcoming30dTotal, currency)}</span>
+          <span class="tabular font-semibold privacy-val">{formatMoney(upcoming30dTotal, currency)}</span>
         </div>
         <div class="relative">
           <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pr-6 sm:pr-0 pb-0.5">
@@ -724,7 +724,7 @@
                   {item.diffDays === 0 ? 'Due today' : `In ${item.diffDays}d`}
                 </div>
                 <div class="text-xs font-medium truncate mt-0.5">{item.sub.name}</div>
-                <div class="text-xs font-semibold tabular mt-0.5">
+                <div class="text-xs font-semibold tabular mt-0.5 privacy-val">
                   {formatMoney(item.sub.amount, item.sub.currency)}
                 </div>
               </button>
@@ -775,7 +775,7 @@
             </div>
 
             <div class="flex items-center gap-1.5 shrink-0">
-              <div class="text-right tabular">
+              <div class="text-right tabular privacy-val">
                 <div class="text-sm font-semibold">{formatMoney(sub.amount, sub.currency)}</div>
                 {#if sub.currency !== currency}
                   <div class="text-[10px] text-[var(--text-faint)]">
@@ -884,13 +884,13 @@
                 <div class="text-[11px] text-[var(--text-muted)] mt-1 tabular">
                   Next bill: {sub.nextBillDate}
                   {#if sub.cadence !== 'monthly'}
-                    · {formatMoney(monthlyEquivalent(sub), sub.currency)}/mo
+                    · <span class="privacy-val">{formatMoney(monthlyEquivalent(sub), sub.currency)}/mo</span>
                   {/if}
                 </div>
               </button>
 
               <div class="flex items-center justify-end gap-2.5 shrink-0">
-                <div class="text-right tabular">
+                <div class="text-right tabular privacy-val">
                   <div class="text-sm font-semibold">{formatMoney(sub.amount, sub.currency)}</div>
                   {#if sub.currency !== currency}
                     <div class="text-[10px] text-[var(--text-faint)]">
@@ -964,7 +964,7 @@
 
             <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
               <div class="text-left sm:text-right tabular">
-                <div class="text-sm font-semibold">{formatMoney(item.amount, item.currency)}</div>
+                <div class="text-sm font-semibold privacy-val">{formatMoney(item.amount, item.currency)}</div>
               </div>
               <button
                 type="button"

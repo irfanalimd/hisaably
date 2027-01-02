@@ -153,7 +153,7 @@
                       <div class="text-[11px] text-[var(--text-faint)] truncate">{r.meta}</div>
                     {/if}
                   </div>
-                  <div class="font-semibold tabular shrink-0">{r.value}</div>
+                  <div class="font-semibold tabular privacy-val shrink-0">{r.value}</div>
                 </div>
               {/each}
             </div>

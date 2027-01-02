@@ -172,6 +172,7 @@
             fill="var(--text-faint)"
             font-size="10.5"
             font-family="inherit"
+            class="tabular privacy-val"
             style="font-variant-numeric: tabular-nums"
           >
             {formatMoney(hovered.value, currency, { decimals: 0 })}
@@ -222,7 +223,7 @@
                     <span class="text-[var(--text-faint)] font-normal ml-1.5">{it.sub}</span>
                   {/if}
                 </span>
-                <span class="tabular text-[var(--text-muted)] shrink-0">
+                <span class="tabular text-[var(--text-muted)] shrink-0 privacy-val">
                   {formatMoney(it.value, currency, { decimals: 0 })}
                 </span>
                 <span class="tabular font-semibold text-[var(--text)] w-11 text-right shrink-0">

@@ -236,7 +236,7 @@
               </span>
             {/if}
           </div>
-          <span class="text-sm font-semibold text-[var(--text)] tabular shrink-0">
+          <span class="text-sm font-semibold text-[var(--text)] tabular shrink-0 privacy-val">
             {formatMoney(h.value, currency)}
           </span>
         </div>
@@ -251,7 +251,7 @@
                 ? 'text-[var(--danger)]'
                 : 'text-[var(--text-muted)]'}"
           >
-            {fmtSignedMoney(h.totalPl, currency)}{h.totalReturnOnCost !== null
+            <span class="privacy-val">{fmtSignedMoney(h.totalPl, currency)}</span>{h.totalReturnOnCost !== null
               ? ` (${fmtSignedPct(h.totalReturnOnCost)})`
               : ''}
           </span>
@@ -296,7 +296,7 @@
           <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] tabular">
             <div class="min-w-0 truncate">
               {h.shares > 1e-9 ? h.shares.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '0'} sh
-              · Avg {h.avgCost !== null ? formatMoney(h.avgCost, currency) : '—'}
+              · Avg <span class="privacy-val">{h.avgCost !== null ? formatMoney(h.avgCost, currency) : '—'}</span>
               ·
               {#if h.open && onUpdatePrice}
                 <button
@@ -304,10 +304,10 @@
                   class="underline decoration-[var(--border-strong)] underline-offset-2 text-[var(--text)]"
                   onclick={() => startEditPrice(h)}
                 >
-                  Mark {h.price !== null ? formatMoney(h.price, currency) : '—'}
+                  Mark <span class="privacy-val">{h.price !== null ? formatMoney(h.price, currency) : '—'}</span>
                 </button>
               {:else}
-                Mark {h.price !== null ? formatMoney(h.price, currency) : '—'}
+                Mark <span class="privacy-val">{h.price !== null ? formatMoney(h.price, currency) : '—'}</span>
               {/if}
             </div>
             <div class="flex items-center gap-1 shrink-0">
@@ -419,7 +419,7 @@
                 </div>
               {:else}
                 <div class="inline-flex items-center gap-1 group">
-                  <span class={h.open && onUpdatePrice ? 'group-hover:underline decoration-[var(--border-strong)] underline-offset-2' : ''}>
+                  <span class="privacy-val {h.open && onUpdatePrice ? 'group-hover:underline decoration-[var(--border-strong)] underline-offset-2' : ''}">
                     {h.price !== null ? formatMoney(h.price, currency) : '—'}
                   </span>
                   {#if h.open && onUpdatePrice}
@@ -447,11 +447,11 @@
               {h.shares > 1e-9 ? h.shares.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '0'}
             </td>
 
-            <td class="py-3 px-3 text-right whitespace-nowrap text-[var(--text-muted)]">
+            <td class="py-3 px-3 text-right whitespace-nowrap text-[var(--text-muted)] privacy-val">
               {h.avgCost !== null ? formatMoney(h.avgCost, currency) : '—'}
             </td>
 
-            <td class="py-3 px-3 text-right whitespace-nowrap font-semibold text-[var(--text)]">
+            <td class="py-3 px-3 text-right whitespace-nowrap font-semibold text-[var(--text)] privacy-val">
               {formatMoney(h.value, currency)}
             </td>
 
@@ -469,7 +469,7 @@
 
             <td class="py-3 px-3 text-right whitespace-nowrap">
               <div class="leading-tight">
-                <div class={h.unrealized > 0.005 ? 'text-[var(--accent)] font-medium' : h.unrealized < -0.005 ? 'text-[var(--danger)] font-medium' : 'text-[var(--text-muted)]'}>
+                <div class="privacy-val {h.unrealized > 0.005 ? 'text-[var(--accent)] font-medium' : h.unrealized < -0.005 ? 'text-[var(--danger)] font-medium' : 'text-[var(--text-muted)]'}">
                   {fmtSignedMoney(h.unrealized, currency)}
                 </div>
                 <div class="text-[10.5px] text-[var(--text-faint)]">
@@ -480,7 +480,7 @@
 
             <td class="py-3 px-3 text-right whitespace-nowrap">
               <div class="leading-tight">
-                <div class={h.totalPl > 0.005 ? 'text-[var(--accent)] font-semibold' : h.totalPl < -0.005 ? 'text-[var(--danger)] font-semibold' : 'text-[var(--text-muted)]'}>
+                <div class="privacy-val {h.totalPl > 0.005 ? 'text-[var(--accent)] font-semibold' : h.totalPl < -0.005 ? 'text-[var(--danger)] font-semibold' : 'text-[var(--text-muted)]'}">
                   {fmtSignedMoney(h.totalPl, currency)}
                 </div>
                 <div class="text-[10.5px] text-[var(--text-faint)]">

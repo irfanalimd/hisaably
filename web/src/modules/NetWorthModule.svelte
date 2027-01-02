@@ -331,11 +331,11 @@
         </h1>
         <div class="mt-1.5 flex flex-wrap items-center gap-x-3 text-xs text-[var(--text-muted)] tabular">
           {#if hovered?.sublabel}
-            <span class="text-[var(--text)] font-medium">{hovered.sublabel}</span>
+            <span class="text-[var(--text)] font-medium privacy-val">{hovered.sublabel}</span>
           {:else}
-            <span>Assets <strong class="text-[var(--text)]">{formatMoney(summary.assets, currency)}</strong></span>
+            <span>Assets <strong class="text-[var(--text)] privacy-val">{formatMoney(summary.assets, currency)}</strong></span>
             <span>·</span>
-            <span>Liabilities <strong class="text-[var(--danger)]">{formatMoney(summary.liabilities, currency)}</strong></span>
+            <span>Liabilities <strong class="text-[var(--danger)] privacy-val">{formatMoney(summary.liabilities, currency)}</strong></span>
             {#if hasCrossCurrencyAssets}
               <span>·</span>
               <span
@@ -433,7 +433,7 @@
             <div class="inline-flex items-center gap-1.5">
               <span class="w-2 h-2 rounded-full shrink-0" style={`background:${seg.color}`}></span>
               <span class="font-medium text-[var(--text)]">{seg.label}</span>
-              <span class="text-[var(--text-muted)]">
+              <span class="text-[var(--text-muted)] privacy-val">
                 {seg.side === 'liability' ? '-' : ''}{formatMoney(seg.amount, currency)}
               </span>
             </div>
@@ -588,7 +588,7 @@
                 {#if group.inst.cashAssets > 0}
                   <div class="text-right">
                     <div class="text-[10px] text-[var(--text-faint)]">Cash</div>
-                    <div class="font-semibold text-[var(--accent)]">{formatMoney(group.inst.cashAssets, currency)}</div>
+                    <div class="font-semibold text-[var(--accent)] privacy-val">{formatMoney(group.inst.cashAssets, currency)}</div>
                   </div>
                 {/if}
                 {#if group.inst.investmentsValue > 0}
@@ -599,13 +599,13 @@
                     title="Open Investments portfolio"
                   >
                     <div class="text-[10px] text-[var(--text-faint)]">Investments</div>
-                    <div class="font-semibold text-[var(--info)]">{formatMoney(group.inst.investmentsValue, currency)}</div>
+                    <div class="font-semibold text-[var(--info)] privacy-val">{formatMoney(group.inst.investmentsValue, currency)}</div>
                   </button>
                 {/if}
                 {#if group.inst.cardLiabilities > 0}
                   <div class="text-right">
                     <div class="text-[10px] text-[var(--text-faint)]">{group.hasLoan ? 'Debt Owed' : 'Card Owed'}</div>
-                    <div class="font-semibold text-[var(--danger)]">-{formatMoney(group.inst.cardLiabilities, currency)}</div>
+                    <div class="font-semibold text-[var(--danger)] privacy-val">-{formatMoney(group.inst.cardLiabilities, currency)}</div>
                   </div>
                 {/if}
                 {#if group.inst.accounts.length > 0}
@@ -679,9 +679,7 @@
                     >
                       <span
                         class="text-sm font-semibold {typeof row.acc.currentBalance === 'number'
-                          ? row.isCard || row.isLoan
-                            ? 'text-[var(--danger)]'
-                            : 'text-[var(--text)]'
+                          ? `privacy-val ${row.isCard || row.isLoan ? 'text-[var(--danger)]' : 'text-[var(--text)]'}`
                           : 'text-[var(--text-faint)]'}"
                       >
                         {typeof row.acc.currentBalance === 'number'
@@ -698,7 +696,7 @@
                         inputmode="decimal"
                         step="0.01"
                         placeholder={row.isCard || row.isLoan ? 'Owed' : 'Balance'}
-                        class="input-clean w-24 min-w-0 py-1 px-2 text-xs text-right font-semibold tabular"
+                        class="input-clean w-24 min-w-0 py-1 px-2 text-xs text-right font-semibold tabular privacy-val"
                         value={row.acc.currentBalance ?? ''}
                         onchange={(e) => updateAccountBalance(row.acc, e.currentTarget.value)}
                       />
@@ -756,7 +754,7 @@
                           {/if}
                         </div>
                         <div class="text-[11px] text-[var(--text-muted)] tabular">
-                          Payoff in <strong class="text-[var(--text)]">{row.loan.monthsRemaining} mos</strong> ({row.payoffLabel}) · {formatMoney(row.loan.totalInterestRemaining, row.acc.currency)} interest left
+                          Payoff in <strong class="text-[var(--text)]">{row.loan.monthsRemaining} mos</strong> ({row.payoffLabel}) · <span class="privacy-val">{formatMoney(row.loan.totalInterestRemaining, row.acc.currency)}</span> interest left
                         </div>
                       {/if}
                     </div>
@@ -775,7 +773,7 @@
     <div class="space-y-3">
       <div class="flex items-center justify-between">
         <h2 class="text-sm font-semibold">Assets</h2>
-        <span class="text-xs font-semibold tabular text-[var(--accent)]">
+        <span class="text-xs font-semibold tabular text-[var(--accent)] privacy-val">
           {formatMoney(summary.assets, currency)}
         </span>
       </div>
@@ -792,10 +790,10 @@
           <div>
             <div class="text-sm font-medium">Investments Portfolio</div>
             <div class="text-[11px] text-[var(--text-muted)]">
-              {vaultStore.vault.holdings.length} holding{vaultStore.vault.holdings.length === 1 ? '' : 's'}{#if summary.brokerageCash > 0.01} · {formatMoney(summary.brokerageCash, currency)} cash{/if}
+              {vaultStore.vault.holdings.length} holding{vaultStore.vault.holdings.length === 1 ? '' : 's'}{#if summary.brokerageCash > 0.01} · <span class="privacy-val">{formatMoney(summary.brokerageCash, currency)}</span> cash{/if}
             </div>
           </div>
-          <div class="text-sm font-semibold tabular">
+          <div class="text-sm font-semibold tabular privacy-val">
             {formatMoney(summary.investmentsValue, currency)}
           </div>
         </button>
@@ -818,7 +816,7 @@
                 {metalLots.length} lot{metalLots.length === 1 ? '' : 's'} · live market rate
               </div>
             </div>
-            <div class="text-sm font-semibold tabular">
+            <div class="text-sm font-semibold tabular privacy-val">
               {formatMoney(summary.preciousMetalsValue, currency)}
             </div>
           </button>
@@ -835,7 +833,7 @@
                 {acc.institution} · {acc.type}
               </div>
             </div>
-            <div class="text-right tabular shrink-0">
+            <div class="text-right tabular shrink-0 privacy-val">
               <div class="text-sm font-semibold">{formatMoney(acc.currentBalance ?? 0, acc.currency)}</div>
               {#if acc.currency !== currency}
                 <div class="text-[10px] text-[var(--text-faint)]">
@@ -867,7 +865,7 @@
               </div>
             </div>
             <div class="flex items-center gap-1 shrink-0">
-              <div class="text-right tabular mr-1">
+              <div class="text-right tabular mr-1 privacy-val">
                 <div class="text-sm font-semibold">{formatMoney(acc.balance, acc.currency)}</div>
                 {#if acc.currency !== currency}
                   <div class="text-[10px] text-[var(--text-faint)]">
@@ -904,7 +902,7 @@
     <div class="space-y-3">
       <div class="flex items-center justify-between">
         <h2 class="text-sm font-semibold">Liabilities</h2>
-        <span class="text-xs font-semibold tabular text-[var(--danger)]">
+        <span class="text-xs font-semibold tabular text-[var(--danger)] privacy-val">
           {formatMoney(summary.liabilities, currency)}
         </span>
       </div>
@@ -926,7 +924,7 @@
                 </div>
               </div>
               <div class="text-right tabular shrink-0">
-                <div class="text-sm font-semibold text-[var(--danger)]">
+                <div class="text-sm font-semibold text-[var(--danger)] privacy-val">
                   -{formatMoney(acc.currentBalance ?? 0, acc.currency)}
                 </div>
               </div>
@@ -943,7 +941,7 @@
               </div>
               <div class="flex items-center gap-1 shrink-0">
                 <div class="text-right tabular mr-1">
-                  <div class="text-sm font-semibold text-[var(--danger)]">
+                  <div class="text-sm font-semibold text-[var(--danger)] privacy-val">
                     -{formatMoney(acc.balance, acc.currency)}
                   </div>
                 </div>

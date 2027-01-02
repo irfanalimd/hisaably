@@ -306,6 +306,7 @@
         fill="var(--text-faint)"
         font-size="10.5"
         font-family="inherit"
+        class={mode === 'currency' ? 'tabular privacy-val' : 'tabular'}
         style="font-variant-numeric: tabular-nums"
       >
         {tick.label}
@@ -404,7 +405,7 @@
             <span class="w-2 h-2 rounded-full shrink-0" style={`background:${row.color}`}></span>
             {row.label}
           </span>
-          <span class="font-semibold text-[var(--text)] whitespace-nowrap">{row.formatted}</span>
+          <span class="font-semibold text-[var(--text)] whitespace-nowrap {mode === 'currency' ? 'privacy-val' : ''}">{row.formatted}</span>
         </div>
       {/each}
     </div>

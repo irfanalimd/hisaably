@@ -97,20 +97,20 @@
       <span class="font-semibold text-[var(--text)]">{hovered.ticker}</span>
       <span class="text-[var(--text-muted)] truncate max-w-[160px]">{hovered.name}</span>
       <span class="text-[var(--text-muted)]">
-        Unreal <strong class="text-[var(--text)]">{fmtSignedMoney(hovered.unrealized, currency)}</strong>
+        Unreal <strong class="text-[var(--text)] privacy-val">{fmtSignedMoney(hovered.unrealized, currency)}</strong>
       </span>
       {#if Math.abs(hovered.realized) > 0.005}
         <span class="text-[var(--text-muted)]">
-          Real <strong class="text-[var(--text)]">{fmtSignedMoney(hovered.realized, currency)}</strong>
+          Real <strong class="text-[var(--text)] privacy-val">{fmtSignedMoney(hovered.realized, currency)}</strong>
         </span>
       {/if}
       {#if Math.abs(hovered.dividends) > 0.005}
         <span class="text-[var(--text-muted)]">
-          Div <strong class="text-[var(--text)]">{fmtSignedMoney(hovered.dividends, currency)}</strong>
+          Div <strong class="text-[var(--text)] privacy-val">{fmtSignedMoney(hovered.dividends, currency)}</strong>
         </span>
       {/if}
       <span class={hovered.totalPl >= 0 ? 'font-semibold text-[var(--accent)]' : 'font-semibold text-[var(--danger)]'}>
-        Total {fmtSignedMoney(hovered.totalPl, currency)}
+        Total <span class="privacy-val">{fmtSignedMoney(hovered.totalPl, currency)}</span>
       </span>
     {:else}
       <span class="text-[var(--text-faint)]">Hover any bar to inspect unrealized, realized &amp; dividend P&amp;L</span>
@@ -149,6 +149,7 @@
           fill="var(--text-faint)"
           font-size="10.5"
           font-family="inherit"
+          class="tabular privacy-val"
           style="font-variant-numeric: tabular-nums"
         >
           {tick.label}
@@ -212,6 +213,7 @@
           font-size="10.5"
           font-weight={hoverIdx === i ? '600' : '400'}
           font-family="inherit"
+          class="tabular privacy-val"
           style="font-variant-numeric: tabular-nums; transition: opacity 120ms ease"
           opacity={hoverIdx === null || hoverIdx === i ? 1 : 0.4}
         >

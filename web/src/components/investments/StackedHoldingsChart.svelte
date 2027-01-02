@@ -156,14 +156,14 @@
   <div class="min-h-[22px] flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px]">
     {#if hoverBreakdown}
       <span class="font-semibold text-[var(--text)]">{hoverBreakdown.date}</span>
-      <span class="tabular font-semibold text-[var(--text)]">
+      <span class="tabular font-semibold text-[var(--text)] privacy-val">
         {formatMoney(hoverBreakdown.total, currency, { decimals: 0 })}
       </span>
       {#each hoverBreakdown.items as item (item.name)}
         <span class="inline-flex items-center gap-1 text-[var(--text-muted)] tabular">
           <span class="w-2 h-2 rounded-full" style={`background:${item.color}`}></span>
           <span>{item.name}</span>
-          <span class="text-[var(--text)] font-medium">{formatMoney(item.value, currency, { decimals: 0 })}</span>
+          <span class="text-[var(--text)] font-medium privacy-val">{formatMoney(item.value, currency, { decimals: 0 })}</span>
         </span>
       {/each}
     {:else}
@@ -214,6 +214,7 @@
           fill="var(--text-faint)"
           font-size="10.5"
           font-family="inherit"
+          class="tabular privacy-val"
           style="font-variant-numeric: tabular-nums"
         >
           {tick.label}
