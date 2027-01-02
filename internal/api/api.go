@@ -542,6 +542,10 @@ func (s *Server) handleCaptureSubmit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "capture token required")
 		return
 	}
+	if !strings.HasPrefix(token, capture.TokenPrefix) {
+		writeErr(w, http.StatusUnauthorized, capture.ErrInvalidToken.Error())
+		return
+	}
 
 	contentType := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 	var items []capture.CaptureItemInput
@@ -556,11 +560,20 @@ func (s *Server) handleCaptureSubmit(w http.ResponseWriter, r *http.Request) {
 		items = []capture.CaptureItemInput{{
 			RawText: string(rawBody),
 			Caption: strings.TrimSpace(r.Header.Get("X-Hisaably-Caption")),
-			Source:  "iOS Shortcut",
+			Source:  strings.TrimSpace(r.Header.Get("X-Hisaably-Source")),
 		}}
 	case strings.HasPrefix(contentType, "multipart/form-data"):
 		if s.ocr == nil || !s.ocr.Capabilities().Image {
 			writeErr(w, http.StatusBadRequest, "server-side image OCR is disabled — use Apple Shortcuts' built-in \"Extract Text from Image\" action and POST JSON {\"rawText\": ...}")
+			return
+		}
+		// Authenticate before parsing an 8 MB upload or running server-side OCR.
+		if _, _, _, err := s.capture.AuthenticateToken(r.Context(), token); err != nil {
+			if errors.Is(err, capture.ErrInvalidToken) {
+				writeErr(w, http.StatusUnauthorized, err.Error())
+			} else {
+				writeErr(w, http.StatusInternalServerError, "failed to authenticate capture token")
+			}
 			return
 		}
 		if err := r.ParseMultipartForm(8 << 20); err != nil {

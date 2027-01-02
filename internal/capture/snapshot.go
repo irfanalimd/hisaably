@@ -10,8 +10,10 @@ import (
 )
 
 var (
-	reExplicitINR = regexp.MustCompile(`(?i)(?:₹|rs\.?|inr)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)`)
-	reExplicitUSD = regexp.MustCompile(`(?i)(?:\$|usd)\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)`)
+	reExplicitINR = regexp.MustCompile(`(?i)(?:₹|\brs\.?|\binr)\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)`)
+	reExplicitUSD = regexp.MustCompile(`(?i)(?:\$|\busd)\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)`)
+	reHasINR      = regexp.MustCompile(`(?i)(?:₹|\binr\b|\brs\.?(?:\s*\d|\s|$))`)
+	reHasUSD      = regexp.MustCompile(`(?i)(?:\$|\busd\b)`)
 	reBareCurLine = regexp.MustCompile(`(?i)^(₹|rs\.?|inr|\$|usd)$`)
 	reStandaloneNum = regexp.MustCompile(`^([0-9]{1,3}(?:,[0-9]{2,3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)$`)
 	reDigitsOnly    = regexp.MustCompile(`^\d+$`)
@@ -35,8 +37,8 @@ var (
 	reDateSlash      = regexp.MustCompile(`\b(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})\b`)
 
 	reMerchantExplicit = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)(?:paid to|sent to|payment to|transfer to|received from|paid successfully to|to:)\s+([A-Za-z0-9 &'.\-_]{2,60})`),
-		regexp.MustCompile(`(?im)^to\s+([A-Za-z][A-Za-z0-9 &'.\-]{2,48})$`),
+		regexp.MustCompile(`(?i)(?:paid to|sent to|payment to|transfer to|received from|paid successfully to|to:)[ \t]+([A-Za-z0-9 &'.\-_]{2,60})`),
+		regexp.MustCompile(`(?im)^to[ \t]+([A-Za-z][A-Za-z0-9 &'.\-]{2,48})$`),
 	}
 	reMerchantHeaderOnly = regexp.MustCompile(`(?i)^(paid to|to|sent to|received from|paid successfully to|merchant)\s*:?$`)
 	reBoilerplateLine    = regexp.MustCompile(`(?i)^(done|approved|completed|transaction successful|paid successfully|payment successful|received successfully|apple pay|google pay|gpay|phonepe|paytm|bhim|upi|receipt|status|details|share|repeat|split|need help|yesterday|today|powered by.*|\d{1,2}:\d{2}\s*(?:am|pm)?|[₹$€£\d,.\s]+)$`)
@@ -86,8 +88,8 @@ func parseMoneyNumber(raw string) float64 {
 
 func detectSnapshotSource(text string, defaultCurrency string) (source string, cur string) {
 	lower := strings.ToLower(text)
-	hasINR := strings.Contains(lower, "₹") || strings.Contains(lower, "inr") || strings.Contains(lower, "rs.") || strings.Contains(lower, "rs ")
-	hasUSD := strings.Contains(text, "$") || strings.Contains(lower, "usd")
+	hasINR := reHasINR.MatchString(text)
+	hasUSD := reHasUSD.MatchString(text)
 
 	switch {
 	case strings.Contains(lower, "apple pay") || strings.Contains(lower, "apple card") || strings.Contains(lower, "apple cash") ||
@@ -269,7 +271,10 @@ func extractSnapshotMerchant(text string, source string) string {
 
 	for _, re := range reMerchantExplicit {
 		if m := re.FindStringSubmatch(text); len(m) == 2 {
-			if cleaned := cleanMerchantText(m[1]); len(cleaned) >= 2 && !reOnlyAmountSymbols.MatchString(cleaned) {
+			if cleaned := cleanMerchantText(m[1]); len(cleaned) >= 2 &&
+				!reOnlyAmountSymbols.MatchString(cleaned) &&
+				!reBoilerplateLine.MatchString(cleaned) &&
+				!reNonMerchantStart.MatchString(cleaned) {
 				return cleaned
 			}
 		}
@@ -277,10 +282,12 @@ func extractSnapshotMerchant(text string, source string) string {
 
 	for i := 0; i < len(lines)-1; i++ {
 		if reMerchantHeaderOnly.MatchString(lines[i]) {
-			next := lines[i+1]
-			if !reOnlyAmountSymbols.MatchString(next) && !reBoilerplateLine.MatchString(next) {
-				if cleaned := cleanMerchantText(next); len(cleaned) >= 2 {
-					return cleaned
+			for j := i + 1; j <= i+2 && j < len(lines); j++ {
+				next := lines[j]
+				if !reOnlyAmountSymbols.MatchString(next) && !reBoilerplateLine.MatchString(next) && !reVpaAny.MatchString(next) {
+					if cleaned := cleanMerchantText(next); len(cleaned) >= 2 {
+						return cleaned
+					}
 				}
 			}
 		}

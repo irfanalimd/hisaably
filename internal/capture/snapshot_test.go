@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -152,3 +153,207 @@ UPI Transaction ID
 		t.Fatalf("expected ErrInvalidPayload for blank rawText, got %v", err)
 	}
 }
+
+func TestParseRawCaptureTextPreventsRsSubstringFalsePositive(t *testing.T) {
+	now := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+	ocr := "Corner Coffee Roasters 24\n$18.50\nApproved\nApple Pay\nYesterday"
+	items, err := NormalizeCaptureItems([]CaptureItemInput{
+		{RawText: ocr, Source: "iOS Shortcut"},
+	}, "INR", "iOS Shortcut", now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got := items[0]
+	if got.Amount != 18.5 || got.Currency != "USD" || got.Source != "Apple Pay" {
+		t.Fatalf("expected 18.50 USD Apple Pay (not INR from 'Roasters 24'), got %+v", got)
+	}
+	if got.Date != "2027-01-01" {
+		t.Fatalf("expected Yesterday=2027-01-01, got %q", got.Date)
+	}
+}
+
+func TestParseRawCaptureTextMultilineHeaderSkipsBoilerplateAndVpa(t *testing.T) {
+	now := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+	ocr := `
+Paid to
+Transaction Successful
+Spice Garden Bistro
+₹450.00
+`
+	items, err := NormalizeCaptureItems([]CaptureItemInput{{RawText: ocr}}, "INR", "iOS Shortcut", now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if items[0].Merchant != "Spice Garden Bistro" {
+		t.Fatalf("expected Spice Garden Bistro, got %q", items[0].Merchant)
+	}
+
+	ocrVpa := `
+Paid to
+shop@okaxis
+Sunrise Bakery
+₹210
+`
+	items, err = NormalizeCaptureItems([]CaptureItemInput{{RawText: ocrVpa}}, "INR", "iOS Shortcut", now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if items[0].Merchant != "Sunrise Bakery" || items[0].Vpa != "shop@okaxis" {
+		t.Fatalf("expected Sunrise Bakery with shop@okaxis, got %+v", items[0])
+	}
+}
+
+func TestParseRawCaptureTextPaytmLakhAndDateOrders(t *testing.T) {
+	now := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+	paytmOcr := `
+Paid Successfully
+Paytm
+Metro Furniture Mart
+₹1,25,000.50
+UPI Ref No 445566778899
+04/05/2026
+`
+	items, err := NormalizeCaptureItems([]CaptureItemInput{
+		{RawText: paytmOcr, Source: "iOS Shortcut"},
+	}, "INR", "iOS Shortcut", now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got := items[0]
+	if got.Amount != 125000.5 || got.Currency != "INR" || got.Source != "Paytm" {
+		t.Fatalf("unexpected Paytm lakh fields: %+v", got)
+	}
+	if got.Date != "2026-05-04" || got.UpiRef != "445566778899" {
+		t.Fatalf("expected DMY date 2026-05-04 and ref, got %+v", got)
+	}
+
+	appleSplitOcr := `
+Approved
+Blue Bottle Cafe
+$
+14.25
+04/05/2026
+Apple Pay
+`
+	items, err = NormalizeCaptureItems([]CaptureItemInput{
+		{RawText: appleSplitOcr, Source: "iOS Shortcut"},
+	}, "INR", "iOS Shortcut", now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got = items[0]
+	if got.Amount != 14.25 || got.Currency != "USD" || got.Source != "Apple Pay" {
+		t.Fatalf("unexpected split USD Apple Pay fields: %+v", got)
+	}
+	if got.Date != "2026-04-05" {
+		t.Fatalf("expected MDY date 2026-04-05, got %+v", got)
+	}
+}
+
+func TestParseRawCaptureTextCaptionEdgeCasesAndSourcePreservation(t *testing.T) {
+	now := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+
+	// GPay source overrides generic "iOS Shortcut"
+	gpayOcr := "Paid to\nFresh Mart\n₹300\nUPI transaction ID\n123456789012\nGoogle Pay"
+	items, err := NormalizeCaptureItems([]CaptureItemInput{
+		{RawText: gpayOcr, Caption: "groceries, reimbursable", Source: "iOS Shortcut"},
+	}, "INR", "iOS Shortcut", now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if items[0].Source != "GPay" {
+		t.Fatalf("expected source GPay to replace generic iOS Shortcut, got %q", items[0].Source)
+	}
+	if items[0].Category != "groceries" || items[0].OwedBy != "Someone" || items[0].OwedAmount != 300 {
+		t.Fatalf("unexpected anonymous reimbursable caption: %+v", items[0])
+	}
+
+	// "Alex owes me for dinner"
+	items, err = NormalizeCaptureItems([]CaptureItemInput{
+		{RawText: gpayOcr, Caption: "Alex owes me for dinner"},
+	}, "INR", "iOS Shortcut", now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if items[0].OwedBy != "Alex" || items[0].Category != "dinner" || items[0].OwedAmount != 300 {
+		t.Fatalf("unexpected named for-category caption: %+v", items[0])
+	}
+
+	// Long note (>3 words) lands in Note, not Category
+	longCaption := "picked up supplies for the office party"
+	items, err = NormalizeCaptureItems([]CaptureItemInput{
+		{RawText: gpayOcr, Caption: longCaption},
+	}, "INR", "iOS Shortcut", now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if items[0].Category != "" || items[0].Note != longCaption {
+		t.Fatalf("expected long caption in Note, got category=%q note=%q", items[0].Category, items[0].Note)
+	}
+
+	// owedAmount > amount rejected
+	if _, err := NormalizeCaptureItems([]CaptureItemInput{
+		{RawText: gpayOcr, Caption: "Alex owes 500"},
+	}, "INR", "iOS Shortcut", now); !errors.Is(err, ErrInvalidPayload) {
+		t.Fatalf("expected ErrInvalidPayload when owedAmount > amount, got %v", err)
+	}
+
+	// Mixed batch: structured JSON + rawText
+	batch, err := NormalizeCaptureItems([]CaptureItemInput{
+		{Amount: 19.99, Merchant: "Book Shop", Currency: "USD", Category: "shopping"},
+		{RawText: gpayOcr, Caption: "groceries"},
+	}, "INR", "iOS Shortcut", now)
+	if err != nil {
+		t.Fatalf("unexpected mixed batch error: %v", err)
+	}
+	if len(batch) != 2 || batch[0].Merchant != "Book Shop" || batch[1].Source != "GPay" {
+		t.Fatalf("unexpected mixed batch result: %+v", batch)
+	}
+}
+
+func TestSnapshotPayloadSealUnsealRoundTrip(t *testing.T) {
+	priv, spki := generateTestRSAKeypair(t, 2048)
+	now := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
+	ocr := `
+Paid to
+Greenleaf Kirana Store
+greenleaf.store@okaxis
+₹485.50
+Completed • 02 Jan 2027, 7:15 PM
+UPI transaction ID
+635812345678
+From: State Bank of India XXXX4321
+Google Pay
+`
+	items, err := NormalizeCaptureItems([]CaptureItemInput{
+		{RawText: ocr, Caption: "dinner, Alex owes 240", Source: "iOS Shortcut"},
+	}, "INR", "iOS Shortcut", now)
+	if err != nil {
+		t.Fatalf("normalize failed: %v", err)
+	}
+	raw, err := json.Marshal(items[0])
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+
+	userID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	wrappedKey, iv, ct, err := SealPayload(spki, userID, raw)
+	if err != nil {
+		t.Fatalf("SealPayload failed: %v", err)
+	}
+	decrypted, err := unsealForTest(t, priv, userID, wrappedKey, iv, ct)
+	if err != nil {
+		t.Fatalf("unseal failed: %v", err)
+	}
+
+	var got normalizedCapturePayload
+	if err := json.Unmarshal(decrypted, &got); err != nil {
+		t.Fatalf("unmarshal decrypted failed: %v", err)
+	}
+	if got.Merchant != "Greenleaf Kirana Store" || got.Amount != 485.5 || got.Currency != "INR" ||
+		got.UpiRef != "635812345678" || got.Vpa != "greenleaf.store@okaxis" || got.AccountLast4 != "4321" ||
+		got.OwedBy != "Alex" || got.OwedAmount != 240 || got.Source != "GPay" || got.Category != "dinner" {
+		t.Fatalf("round-trip mismatch: %+v", got)
+	}
+}
+

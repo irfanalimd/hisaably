@@ -208,7 +208,9 @@ func NormalizeCaptureItems(
 				if strings.TrimSpace(it.Vpa) == "" {
 					it.Vpa = parsed.Vpa
 				}
-				if strings.TrimSpace(it.Source) == "" {
+				if parsed.Source != "" &&
+					(strings.TrimSpace(it.Source) == "" ||
+						(strings.EqualFold(strings.TrimSpace(it.Source), "iOS Shortcut") && parsed.Source != "iOS Shortcut")) {
 					it.Source = parsed.Source
 				}
 				if strings.TrimSpace(it.Note) == "" {
