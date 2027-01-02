@@ -75,7 +75,7 @@
       <div class="px-5 py-3.5 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between">
         <div>
           <div class="text-[11px] text-[var(--text-muted)]">Total Monthly Plan</div>
-          <div class="text-xl font-semibold tabular mt-0.5">
+          <div class="text-xl font-semibold tabular mt-0.5 privacy-val">
             {formatMoney(totalMonthlyBudget, currency)}
           </div>
         </div>

@@ -156,32 +156,30 @@
       <p class="text-xs text-[var(--text-muted)] mt-0.5 tabular">
         {#if hovered}
           <span class="font-medium text-[var(--text)]">{hovered.label}:</span>
-          {flowKind === 'deposits'
-            ? fmtSignedMoney(hovered.value, currency)
-            : formatMoney(hovered.value, currency)}
+          <span class="privacy-val">
+            {flowKind === 'deposits'
+              ? fmtSignedMoney(hovered.value, currency)
+              : formatMoney(hovered.value, currency)}
+          </span>
         {:else if flowKind === 'deposits'}
-          {formatMoney(total, currency, { decimals: 0 })} net over {activeMonths} months
+          <span class="privacy-val">{formatMoney(total, currency, { decimals: 0 })}</span> net over {activeMonths} months
         {:else}
-          {formatMoney(total, currency)} received after withholding
+          <span class="privacy-val">{formatMoney(total, currency)}</span> received after withholding
         {/if}
       </p>
     </div>
 
-    <div class="inline-flex rounded-full bg-[var(--bg-subtle)] p-0.5 text-[11px] font-medium">
+    <div class="inline-flex rounded-full seg-track p-0.5 text-[11px] font-medium">
       <button
         type="button"
-        class="px-2.5 py-1 rounded-full transition-colors {flowKind === 'deposits'
-          ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
-          : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+        class="px-2.5 py-1 rounded-full seg-tab {flowKind === 'deposits' ? 'seg-tab-active' : ''}"
         onclick={() => (flowKind = 'deposits')}
       >
         Deposits
       </button>
       <button
         type="button"
-        class="px-2.5 py-1 rounded-full transition-colors {flowKind === 'dividends'
-          ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
-          : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+        class="px-2.5 py-1 rounded-full seg-tab {flowKind === 'dividends' ? 'seg-tab-active' : ''}"
         onclick={() => (flowKind = 'dividends')}
       >
         Dividends
@@ -218,6 +216,7 @@
           y={tick.y + 3.5}
           text-anchor="end"
           fill="var(--text-faint)"
+          class="tabular privacy-val"
           font-size="10.5"
           font-family="inherit"
           style="font-variant-numeric: tabular-nums"

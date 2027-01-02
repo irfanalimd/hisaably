@@ -542,26 +542,92 @@ func (s *Server) handleCaptureSubmit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "capture token required")
 		return
 	}
-
-	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
-	if err != nil || len(rawBody) == 0 {
-		writeErr(w, http.StatusBadRequest, "invalid request body")
+	if !strings.HasPrefix(token, capture.TokenPrefix) {
+		writeErr(w, http.StatusUnauthorized, capture.ErrInvalidToken.Error())
 		return
 	}
 
+	contentType := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
 	var items []capture.CaptureItemInput
-	var batch struct {
-		Items []capture.CaptureItemInput `json:"items"`
-	}
-	if err := json.Unmarshal(rawBody, &batch); err == nil && batch.Items != nil {
-		items = batch.Items
-	} else {
-		var single capture.CaptureItemInput
-		if err := json.Unmarshal(rawBody, &single); err != nil {
-			writeErr(w, http.StatusBadRequest, "invalid capture JSON payload")
+
+	switch {
+	case strings.HasPrefix(contentType, "text/plain"):
+		rawBody, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		if err != nil || len(strings.TrimSpace(string(rawBody))) == 0 {
+			writeErr(w, http.StatusBadRequest, "screenshot text body is empty")
 			return
 		}
-		items = []capture.CaptureItemInput{single}
+		items = []capture.CaptureItemInput{{
+			RawText: string(rawBody),
+			Caption: strings.TrimSpace(r.Header.Get("X-Hisaably-Caption")),
+			Source:  strings.TrimSpace(r.Header.Get("X-Hisaably-Source")),
+		}}
+	case strings.HasPrefix(contentType, "multipart/form-data"):
+		if s.ocr == nil || !s.ocr.Capabilities().Image {
+			writeErr(w, http.StatusBadRequest, "server-side image OCR is disabled — use Apple Shortcuts' built-in \"Extract Text from Image\" action and POST JSON {\"rawText\": ...}")
+			return
+		}
+		// Authenticate before parsing an 8 MB upload or running server-side OCR.
+		if _, _, _, err := s.capture.AuthenticateToken(r.Context(), token); err != nil {
+			if errors.Is(err, capture.ErrInvalidToken) {
+				writeErr(w, http.StatusUnauthorized, err.Error())
+			} else {
+				writeErr(w, http.StatusInternalServerError, "failed to authenticate capture token")
+			}
+			return
+		}
+		if err := r.ParseMultipartForm(8 << 20); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid multipart upload")
+			return
+		}
+		file, header, err := r.FormFile("image")
+		if err != nil {
+			file, header, err = r.FormFile("file")
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "missing image file field (expected \"image\" or \"file\")")
+			return
+		}
+		defer func() { _ = file.Close() }()
+		imgBytes, err := io.ReadAll(io.LimitReader(file, 8<<20))
+		if err != nil || len(imgBytes) == 0 {
+			writeErr(w, http.StatusBadRequest, "failed to read image file")
+			return
+		}
+		extracted, err := s.ocr.Extract(r.Context(), header.Filename, imgBytes)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		src := strings.TrimSpace(r.FormValue("source"))
+		if src == "" {
+			src = "iOS Shortcut"
+		}
+		items = []capture.CaptureItemInput{{
+			RawText:  extracted.Text,
+			Caption:  strings.TrimSpace(r.FormValue("caption")),
+			Category: strings.TrimSpace(r.FormValue("category")),
+			Source:   src,
+		}}
+	default:
+		rawBody, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		if err != nil || len(rawBody) == 0 {
+			writeErr(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		var batch struct {
+			Items []capture.CaptureItemInput `json:"items"`
+		}
+		if err := json.Unmarshal(rawBody, &batch); err == nil && batch.Items != nil {
+			items = batch.Items
+		} else {
+			var single capture.CaptureItemInput
+			if err := json.Unmarshal(rawBody, &single); err != nil {
+				writeErr(w, http.StatusBadRequest, "invalid capture JSON payload")
+				return
+			}
+			items = []capture.CaptureItemInput{single}
+		}
 	}
 
 	ids, summaries, err := s.capture.CaptureForToken(r.Context(), token, items)

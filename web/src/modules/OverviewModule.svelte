@@ -213,7 +213,7 @@
           </span>
           {#if activeAccount && activeCardUtil !== null && activeAccount.creditLimit && typeof activeAccount.currentBalance === 'number'}
             <span class="px-2 py-0.5 rounded-full surface-subtle text-[11px] tabular">
-              Balance {formatMoney(activeAccount.currentBalance, activeAccount.currency)} / {formatMoney(activeAccount.creditLimit, activeAccount.currency)} ({activeCardUtil.toFixed(0)}%)
+              Balance <span class="privacy-val">{formatMoney(activeAccount.currentBalance, activeAccount.currency)}</span> / <span class="privacy-val">{formatMoney(activeAccount.creditLimit, activeAccount.currency)}</span> ({activeCardUtil.toFixed(0)}%)
             </span>
           {/if}
           {#if owedSummary.pendingCount > 0}
@@ -222,7 +222,7 @@
               class="px-2 py-0.5 rounded-full bg-[var(--warning-soft)] text-[var(--warning)] text-[11px] font-medium tabular hover:opacity-85 transition-opacity cursor-pointer"
               onclick={() => (owedDrawerOpen = true)}
             >
-              Owed to you · {formatMoney(owedSummary.totalPendingDisplay, currency)}
+              Owed to you · <span class="privacy-val">{formatMoney(owedSummary.totalPendingDisplay, currency)}</span>
             </button>
           {/if}
         </div>
@@ -294,7 +294,7 @@
             </span>
           {/if}
         </div>
-        <div class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate">
+        <div class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate privacy-val">
           {formatMoney(activeEarned, currency)}
         </div>
       </div>
@@ -314,7 +314,7 @@
             </span>
           {/if}
         </div>
-        <div class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate">
+        <div class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate privacy-val">
           {formatMoney(activeSpent, currency)}
         </div>
       </div>
@@ -325,7 +325,7 @@
             <span class="w-1.5 h-1.5 rounded-full bg-[var(--info)] shrink-0"></span>
             Invested
           </div>
-          <div class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate">
+          <div class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate privacy-val">
             {formatMoney(cashflow.invested, currency)}
           </div>
         </div>
@@ -337,7 +337,7 @@
           {hovered || !hasAnyEarningsInWindow ? 'Net' : 'Savings Rate'}
         </div>
         <div
-          class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate {activeNet > 0 && hasAnyEarningsInWindow
+          class="text-[15px] sm:text-lg font-semibold tabular mt-0.5 truncate {hovered || !hasAnyEarningsInWindow ? 'privacy-val' : ''} {activeNet > 0 && hasAnyEarningsInWindow
             ? 'text-[var(--accent)]'
             : activeNet < 0 && hasAnyEarningsInWindow
               ? 'text-[var(--danger)]'
@@ -399,17 +399,17 @@
                       <span class="font-medium text-[var(--text)] truncate">{row.label}</span>
                       <ChevronRight class="w-3 h-3 text-[var(--text-faint)] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                     </div>
-                    <div class="text-right tabular text-[var(--text)]">
+                    <div class="text-right tabular text-[var(--text)] privacy-val">
                       {row.earned > 0 ? formatMoney(row.earned, currency) : '—'}
                     </div>
-                    <div class="text-right tabular text-[var(--text)]">
+                    <div class="text-right tabular text-[var(--text)] privacy-val">
                       {row.spent > 0 ? formatMoney(row.spent, currency) : '—'}
                     </div>
-                    <div class="text-right tabular text-[var(--text-muted)]">
+                    <div class="text-right tabular text-[var(--text-muted)] privacy-val">
                       {row.invested > 0 ? formatMoney(row.invested, currency) : '—'}
                     </div>
                     <div
-                      class="text-right tabular font-semibold {row.net > 0
+                      class="text-right tabular font-semibold privacy-val {row.net > 0
                         ? 'text-[var(--accent)]'
                         : row.net < 0
                           ? 'text-[var(--danger)]'
@@ -436,22 +436,22 @@
                   class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 pr-3 py-2 text-[11px] text-[var(--text-muted)] tabular"
                 >
                   <div class="sticky left-0 z-10 bg-[var(--bg-subtle)] pl-3 pr-2 font-medium">Monthly Avg</div>
-                  <div class="text-right">
+                  <div class="text-right privacy-val">
                     {monthlyTable.averages.earned > 0
                       ? formatMoney(monthlyTable.averages.earned, currency)
                       : '—'}
                   </div>
-                  <div class="text-right">
+                  <div class="text-right privacy-val">
                     {monthlyTable.averages.spent > 0
                       ? formatMoney(monthlyTable.averages.spent, currency)
                       : '—'}
                   </div>
-                  <div class="text-right">
+                  <div class="text-right privacy-val">
                     {monthlyTable.averages.invested > 0
                       ? formatMoney(monthlyTable.averages.invested, currency)
                       : '—'}
                   </div>
-                  <div class="text-right font-medium text-[var(--text)]">
+                  <div class="text-right font-medium text-[var(--text)] privacy-val">
                     {formatSigned(monthlyTable.averages.net)}
                   </div>
                   <div class="text-right text-[var(--text-faint)]">—</div>
@@ -461,15 +461,15 @@
                   class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 pr-3 py-2.5 text-xs font-semibold tabular"
                 >
                   <div class="sticky left-0 z-10 bg-[var(--bg-subtle)] pl-3 pr-2">Total ({monthlyTable.rows.length}m)</div>
-                  <div class="text-right">{formatMoney(monthlyTable.totals.earned, currency)}</div>
-                  <div class="text-right">{formatMoney(monthlyTable.totals.spent, currency)}</div>
-                  <div class="text-right text-[var(--text-muted)]">
+                  <div class="text-right privacy-val">{formatMoney(monthlyTable.totals.earned, currency)}</div>
+                  <div class="text-right privacy-val">{formatMoney(monthlyTable.totals.spent, currency)}</div>
+                  <div class="text-right text-[var(--text-muted)] privacy-val">
                     {monthlyTable.totals.invested > 0
                       ? formatMoney(monthlyTable.totals.invested, currency)
                       : '—'}
                   </div>
                   <div
-                    class="text-right {monthlyTable.totals.net > 0
+                    class="text-right privacy-val {monthlyTable.totals.net > 0
                       ? 'text-[var(--accent)]'
                       : monthlyTable.totals.net < 0
                         ? 'text-[var(--danger)]'
@@ -524,21 +524,17 @@
         {#if cashflowView === 'chart' && series.granularity.toLowerCase() !== 'monthly'}
           <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline">{series.granularity}</span>
         {/if}
-        <div class="flex rounded-lg surface-subtle p-0.5 text-[10px] font-medium">
+        <div class="flex rounded-lg seg-track p-0.5 text-[10px] font-medium">
           <button
             type="button"
-            class="px-2.5 py-1 rounded-md transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {cashflowView === 'chart'
-              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
-              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            class="px-2.5 py-1 rounded-md seg-tab {cashflowView === 'chart' ? 'seg-tab-active' : ''}"
             onclick={() => (cashflowView = 'chart')}
           >
             Chart
           </button>
           <button
             type="button"
-            class="px-2.5 py-1 rounded-md transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {cashflowView === 'monthly'
-              ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
-              : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+            class="px-2.5 py-1 rounded-md seg-tab {cashflowView === 'monthly' ? 'seg-tab-active' : ''}"
             onclick={() => {
               cashflowView = 'monthly';
               hovered = null;
@@ -596,7 +592,7 @@
       <div class="mt-4 pt-4 hairline-t space-y-2">
         <div class="flex items-center justify-between text-[11px]">
           <span class="font-semibold tracking-tight">Income Flow</span>
-          <span class="text-[var(--text-faint)] tabular">{formatMoney(cashflow.earned, currency)} earned</span>
+          <span class="text-[var(--text-faint)] tabular"><span class="privacy-val">{formatMoney(cashflow.earned, currency)}</span> earned</span>
         </div>
         <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
           {#each incomeFlowSegments as seg (seg.id)}
@@ -611,7 +607,7 @@
             <span class="inline-flex items-center gap-1.5 text-[var(--text-muted)]">
               <span class="w-1.5 h-1.5 rounded-full" style={`background:${seg.color}`}></span>
               <span>{seg.label}</span>
-              <strong class="text-[var(--text)]">{formatMoney(seg.amount, currency)}</strong>
+              <strong class="text-[var(--text)] privacy-val">{formatMoney(seg.amount, currency)}</strong>
               <span class="text-[var(--text-faint)]">{seg.pct.toFixed(0)}%</span>
             </span>
           {/each}
@@ -667,17 +663,17 @@
               <div>
                 {#if inst.accounts.length === 0 && inst.investmentsValue > 0}
                   <div class="text-[10px] text-[var(--text-faint)]">Portfolio</div>
-                  <div class="font-semibold text-[var(--info)]">{formatMoney(inst.investmentsValue, currency)}</div>
+                  <div class="font-semibold text-[var(--info)] privacy-val">{formatMoney(inst.investmentsValue, currency)}</div>
                 {:else}
                   <div class="text-[10px] text-[var(--text-faint)]">Spent ({range.label.split(' ')[0]})</div>
-                  <div class="font-semibold">{formatMoney(inst.windowSpent, currency)}</div>
+                  <div class="font-semibold privacy-val">{formatMoney(inst.windowSpent, currency)}</div>
                 {/if}
               </div>
               <div class="text-right">
                 <div class="text-[10px] text-[var(--text-faint)]">
                   {inst.cashAssets + inst.investmentsValue > 0 ? 'Net Position' : 'Card Owed'}
                 </div>
-                <div class="font-semibold {inst.netPosition < 0 ? 'text-[var(--danger)]' : 'text-[var(--accent)]'}">
+                <div class="font-semibold privacy-val {inst.netPosition < 0 ? 'text-[var(--danger)]' : 'text-[var(--accent)]'}">
                   {inst.cashAssets + inst.investmentsValue > 0
                     ? formatMoney(inst.netPosition, currency)
                     : inst.cardLiabilities > 0
@@ -782,7 +778,7 @@
                   class="text-right tabular shrink-0 cursor-pointer"
                   onclick={() => vaultStore.navigateToExpenses({ bucketId: row.item.bucket.id, query: '' })}
                 >
-                  <span class="font-semibold">{formatMoney(row.item.total, currency)}</span>
+                  <span class="font-semibold privacy-val">{formatMoney(row.item.total, currency)}</span>
                   <span class="text-[11px] text-[var(--text-faint)] ml-2 inline-block w-8 text-right">{row.item.share.toFixed(0)}%</span>
                 </button>
               </div>
@@ -802,11 +798,13 @@
                   </div>
                   <div class="flex items-center justify-between text-[10px] tabular text-[var(--text-muted)]">
                     <span class={row.pace.status === 'over' ? 'text-[var(--danger)] font-semibold' : row.pace.status === 'watch' ? 'text-[var(--warning)] font-medium' : 'text-[var(--accent)]'}>
-                      {row.pace.status === 'over'
-                        ? `Over by ${formatMoney(Math.abs(row.pace.remaining), currency)}`
-                        : `${formatMoney(row.pace.remaining, currency)} left`}
+                      {#if row.pace.status === 'over'}
+                        Over by <span class="privacy-val">{formatMoney(Math.abs(row.pace.remaining), currency)}</span>
+                      {:else}
+                        <span class="privacy-val">{formatMoney(row.pace.remaining, currency)}</span> left
+                      {/if}
                     </span>
-                    <span>{formatMoney(row.pace.budget, currency)} target</span>
+                    <span><span class="privacy-val">{formatMoney(row.pace.budget, currency)}</span> target</span>
                   </div>
                 </div>
               {/if}
@@ -820,7 +818,7 @@
                       onclick={() => vaultStore.navigateToExpenses({ bucketId: sub.bucket.id, query: '' })}
                     >
                       <span class="truncate">{sub.bucket.name}</span>
-                      <span class="tabular font-medium text-[var(--text)]">
+                      <span class="tabular font-medium text-[var(--text)] privacy-val">
                         {formatMoney(sub.total, currency)}
                       </span>
                     </button>
@@ -856,7 +854,7 @@
       >
         <span class="w-1.5 h-1.5 rounded-full bg-[var(--fixed)]"></span>
         <span>Subscriptions</span>
-        <strong class="text-[var(--text)] tabular">{formatMoney(monthlySubBurn, currency)}/mo</strong>
+        <strong class="text-[var(--text)] tabular privacy-val">{formatMoney(monthlySubBurn, currency)}/mo</strong>
         <ArrowUpRight class="w-3.5 h-3.5" />
       </button>
 
@@ -867,7 +865,7 @@
       >
         <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)]"></span>
         <span>Net Worth</span>
-        <strong class="text-[var(--text)] tabular">{formatMoney(netWorthSummary.netWorth, currency)}</strong>
+        <strong class="text-[var(--text)] tabular privacy-val">{formatMoney(netWorthSummary.netWorth, currency)}</strong>
         <ArrowUpRight class="w-3.5 h-3.5" />
       </button>
     </div>

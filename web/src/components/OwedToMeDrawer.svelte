@@ -97,7 +97,7 @@
               <HandCoins class="w-3.5 h-3.5 text-[var(--warning)]" />
               Owed to Me
             </div>
-            <h2 class="text-2xl font-semibold tracking-tight tabular mt-0.5">
+            <h2 class="text-2xl font-semibold tracking-tight tabular mt-0.5 privacy-val">
               {formatMoney(summary.totalPendingDisplay, currency)}
             </h2>
           </div>
@@ -156,7 +156,7 @@
                   </div>
 
                   <div class="flex items-center gap-2 shrink-0">
-                    <span class="text-sm font-semibold tabular">
+                    <span class="text-sm font-semibold tabular privacy-val">
                       {formatMoney(group.totalRemainingDisplay, currency)}
                     </span>
                     {#if group.items.length > 1}
@@ -188,20 +188,20 @@
                             <div class="text-xs font-medium truncate">{item.tx.merchant}</div>
                           {/if}
                           <div class="text-[11px] text-[var(--text-muted)] tabular mt-0.5">
-                            {item.tx.date} · Paid {formatMoney(item.tx.amount, item.tx.currency)}
+                            {item.tx.date} · Paid <span class="privacy-val">{formatMoney(item.tx.amount, item.tx.currency)}</span>
                             {#if item.settledAmount > 0}
-                              · Received {formatMoney(item.settledAmount, item.tx.currency)}
+                              · Received <span class="privacy-val">{formatMoney(item.settledAmount, item.tx.currency)}</span>
                             {/if}
                           </div>
                         </div>
 
                         <div class="text-right shrink-0">
-                          <div class="text-xs font-semibold tabular text-[var(--warning)]">
+                          <div class="text-xs font-semibold tabular text-[var(--warning)] privacy-val">
                             {formatMoney(item.remainingOwed, item.tx.currency)}
                           </div>
                           {#if item.effectiveSpend > 0}
                             <div class="text-[10px] text-[var(--text-faint)] tabular">
-                              Yours {formatMoney(item.effectiveSpend, item.tx.currency)}
+                              Yours <span class="privacy-val">{formatMoney(item.effectiveSpend, item.tx.currency)}</span>
                             </div>
                           {/if}
                         </div>
@@ -309,7 +309,7 @@
                   </div>
 
                   <div class="flex items-center gap-2 shrink-0">
-                    <span class="text-xs font-semibold tabular">
+                    <span class="text-xs font-semibold tabular privacy-val">
                       {formatMoney(item.owedAmount, item.tx.currency)}
                     </span>
                     <button

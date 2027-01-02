@@ -231,7 +231,7 @@
           <span class="w-2 h-2 rounded-full shrink-0" style={`background:${METAL_COLORS[m]}`}></span>
           <span class="font-medium text-[var(--text)]">{METAL_LABELS[m]}</span>
           {#if quote}
-            <span class="font-semibold text-[var(--text)]">
+            <span class="font-semibold text-[var(--text)] privacy-val">
               {#if currency === 'USD'}
                 {formatMoney(quote.pricePerOz, currency)}/oz
               {:else}
@@ -368,7 +368,7 @@
         {#if previewLiveValue !== null}
           <span class="tabular">
             Live market value for {weightInput} {unit} {purity} {METAL_LABELS[metal]}:
-            <strong class="text-[var(--text)]">{formatMoney(previewLiveValue, currency)}</strong>
+            <strong class="text-[var(--text)] privacy-val">{formatMoney(previewLiveValue, currency)}</strong>
           </span>
         {:else}
           <span>Uses live market spot price ({METAL_LABELS[metal]}) automatically synced to Net Worth.</span>
@@ -407,13 +407,13 @@
           <div class="flex items-baseline gap-2.5">
             <span class="text-[var(--text-faint)] w-14">Today</span>
             <span class={analysis.summary.dayChange >= 0 ? 'font-semibold text-[var(--accent)]' : 'font-semibold text-[var(--danger)]'}>
-              {fmtSignedMoney(analysis.summary.dayChange, currency)} ({fmtSignedPct(analysis.summary.dayPct, 2)})
+              <span class="privacy-val">{fmtSignedMoney(analysis.summary.dayChange, currency)}</span> ({fmtSignedPct(analysis.summary.dayPct, 2)})
             </span>
           </div>
           <div class="flex items-baseline gap-2.5">
             <span class="text-[var(--text-faint)] w-14">All time</span>
             <span class={analysis.summary.gain >= 0 ? 'font-semibold text-[var(--accent)]' : 'font-semibold text-[var(--danger)]'}>
-              {fmtSignedMoney(analysis.summary.gain, currency)} ({fmtSignedPct(analysis.summary.gainPct)})
+              <span class="privacy-val">{fmtSignedMoney(analysis.summary.gain, currency)}</span> ({fmtSignedPct(analysis.summary.gainPct)})
             </span>
           </div>
         </div>
@@ -429,7 +429,7 @@
       <div class="grid grid-cols-2 sm:grid-cols-2 gap-px bg-[var(--border)]">
         <div class="bg-[var(--bg-elevated)] p-4 sm:p-6 min-w-0">
           <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Total paid</div>
-          <div class="text-[20px] sm:text-[24px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate">
+          <div class="text-[20px] sm:text-[24px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate privacy-val">
             {formatMoney(analysis.summary.cost, currency, { decimals: 0 })}
           </div>
           <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular">
@@ -439,7 +439,7 @@
 
         <div class="bg-[var(--bg-elevated)] p-4 sm:p-6 min-w-0">
           <div class="text-[11.5px] font-medium text-[var(--text-muted)]">Unrealized gain</div>
-          <div class="text-[20px] sm:text-[24px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate {analysis.summary.gain >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
+          <div class="text-[20px] sm:text-[24px] font-semibold tabular tracking-[-0.02em] leading-tight mt-1.5 truncate privacy-val {analysis.summary.gain >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
             {fmtSignedMoney(analysis.summary.gain, currency)}
           </div>
           <div class="text-[11px] text-[var(--text-faint)] mt-1 tabular">
@@ -472,21 +472,19 @@
             <p class="text-xs text-[var(--text-muted)] mt-0.5 tabular">
               {#if hoverIdx !== null && rangeSlice.dates[hoverIdx]}
                 <strong class="text-[var(--text)]">{fmtShortDate(rangeSlice.dates[hoverIdx])}</strong>
-                · Value <strong class="text-[var(--text)]">{formatMoney(rangeSlice.value[hoverIdx], currency)}</strong>
-                · Paid {formatMoney(rangeSlice.invested[hoverIdx], currency)}
+                · Value <strong class="text-[var(--text)] privacy-val">{formatMoney(rangeSlice.value[hoverIdx], currency)}</strong>
+                · Paid <span class="privacy-val">{formatMoney(rangeSlice.invested[hoverIdx], currency)}</span>
               {:else}
                 Since {fmtShortDate(analysis.firstDate)}
               {/if}
             </p>
           </div>
-          <div class="inline-flex rounded-lg bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-[11px] font-medium" role="group" aria-label="Metals time range">
+          <div class="inline-flex rounded-lg seg-track p-0.5 text-[11px] font-medium" role="group" aria-label="Metals time range">
             {#each RANGES as r (r)}
               <button
                 type="button"
                 aria-pressed={range === r}
-                class="px-2.5 py-1 rounded-md transition-colors duration-120 {range === r
-                  ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
-                  : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
+                class="px-2.5 py-1 rounded-md seg-tab {range === r ? 'seg-tab-active' : ''}"
                 onclick={() => (range = r)}
               >
                 {r}
@@ -534,16 +532,16 @@
                     <span class="text-[11px] text-[var(--text-faint)]">({m.lotCount})</span>
                   </div>
                 </td>
-                <td class="px-4 py-3 text-right">
+                <td class="px-4 py-3 text-right privacy-val">
                   {m.livePricePerGram !== null ? `${formatMoney(m.livePricePerGram, currency)}/g` : '—'}
                 </td>
                 <td class="px-4 py-3 text-right">{fmtWeight(m.pureGrams)}</td>
-                <td class="px-4 py-3 text-right text-[var(--text-muted)]">
+                <td class="px-4 py-3 text-right text-[var(--text-muted)] privacy-val">
                   {formatMoney(m.avgCostPerPureGram, currency)}/g
                 </td>
-                <td class="px-4 py-3 text-right font-semibold">{formatMoney(m.value, currency)}</td>
+                <td class="px-4 py-3 text-right font-semibold privacy-val">{formatMoney(m.value, currency)}</td>
                 <td class="px-4 py-3 text-right font-medium {m.gain >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
-                  {fmtSignedMoney(m.gain, currency)}
+                  <span class="privacy-val">{fmtSignedMoney(m.gain, currency)}</span>
                   <span class="text-[11px] opacity-80 block">{fmtSignedPct(m.gainPct)}</span>
                 </td>
               </tr>
@@ -575,7 +573,7 @@
               </div>
               <div class="text-[11px] text-[var(--text-muted)] mt-0.5 tabular">
                 {fmtWeight(row.lot.weightGrams, row.lot.unit)}
-                · Paid {formatMoney(row.lot.costPaid, row.lot.currency)}
+                · Paid <span class="privacy-val">{formatMoney(row.lot.costPaid, row.lot.currency)}</span>
                 {#if row.lot.storage}
                   · {row.lot.storage}
                 {/if}
@@ -584,11 +582,11 @@
 
             <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0 tabular">
               <div class="text-right">
-                <div class="font-semibold text-[var(--text)]">
+                <div class="font-semibold text-[var(--text)] privacy-val">
                   {formatMoney(row.currentValue, currency)}
                 </div>
                 <div class="text-[11px] font-medium {row.gain >= 0 ? 'text-[var(--accent)]' : 'text-[var(--danger)]'}">
-                  {fmtSignedMoney(row.gain, currency)} ({fmtSignedPct(row.gainPct)})
+                  <span class="privacy-val">{fmtSignedMoney(row.gain, currency)}</span> ({fmtSignedPct(row.gainPct)})
                 </div>
               </div>
               <div class="flex items-center gap-0.5">

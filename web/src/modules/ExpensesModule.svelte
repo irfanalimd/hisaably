@@ -657,7 +657,7 @@
             onclick={() => (owedDrawerOpen = true)}
           >
             <HandCoins class="w-3.5 h-3.5 text-[var(--warning)]" />
-            <span class="tabular">Owed to me · {formatMoney(reimbursementSummary.totalPendingDisplay, currency)}</span>
+            <span class="tabular">Owed to me · <span class="privacy-val">{formatMoney(reimbursementSummary.totalPendingDisplay, currency)}</span></span>
             <span class="text-[10px] font-semibold tabular px-1.5 py-0.2 rounded-full bg-[var(--bg-elevated)] text-[var(--text)]">
               {reimbursementSummary.pendingCount}
             </span>
@@ -903,7 +903,7 @@
                     {#if row.tx.reimbursement}
                       {#if row.tx.reimbursement.status === 'pending'}
                         <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--warning-soft)] text-[var(--warning)] shrink-0 tabular">
-                          Owed {formatMoney(getRemainingOwedAmount(row.tx), row.tx.currency)} · {row.tx.reimbursement.counterparty}
+                          Owed <span class="privacy-val">{formatMoney(getRemainingOwedAmount(row.tx), row.tx.currency)}</span> · {row.tx.reimbursement.counterparty}
                         </span>
                       {:else if row.tx.reimbursement.status === 'settled'}
                         <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] shrink-0">
@@ -967,14 +967,16 @@
                 class="text-right min-w-[70px] sm:min-w-[82px] tabular cursor-pointer"
                 onclick={() => openInspector(row.tx)}
               >
-                <div class="text-sm font-semibold {row.tx.direction === 'credit' ? 'text-[var(--accent)]' : ''}">
+                <div class="text-sm font-semibold privacy-val {row.tx.direction === 'credit' ? 'text-[var(--accent)]' : ''}">
                   {row.tx.direction === 'credit' ? '+' : '-'}{formatMoney(row.tx.amount, row.tx.currency)}
                 </div>
                 {#if row.tx.reimbursement && row.tx.reimbursement.status !== 'written_off'}
                   <div class="text-[10px] text-[var(--text-muted)] tabular">
-                    {getEffectiveSpendAmount(row.tx) > 0
-                      ? `Yours ${formatMoney(getEffectiveSpendAmount(row.tx), row.tx.currency)}`
-                      : 'Excluded'}
+                    {#if getEffectiveSpendAmount(row.tx) > 0}
+                      Yours <span class="privacy-val">{formatMoney(getEffectiveSpendAmount(row.tx), row.tx.currency)}</span>
+                    {:else}
+                      Excluded
+                    {/if}
                   </div>
                 {/if}
               </button>

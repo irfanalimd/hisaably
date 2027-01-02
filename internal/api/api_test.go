@@ -329,3 +329,67 @@ func TestHandleMarketPricesValidationAndSuccess(t *testing.T) {
 		}
 	})
 }
+
+func TestCaptureSubmitContentTypesAndValidation(t *testing.T) {
+	h := newTestHandler()
+
+	t.Run("rejects text/plain without bearer token", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/capture", strings.NewReader("Paid to Shop\n₹100"))
+		req.Header.Set("Content-Type", "text/plain")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for unauthenticated text/plain, got %d (body=%s)", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("rejects multipart/form-data without valid bearer token", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/capture", strings.NewReader("--b--\r\n"))
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+		req.Header.Set("Authorization", "Bearer invalid_prefix")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for invalid bearer multipart, got %d (body=%s)", rec.Code, rec.Body.String())
+		}
+	})
+
+	srv := NewServer(config.Config{}, nil, nil, nil, nil, nil, capture.NewService(nil), nil)
+	dummyAuth := "Bearer hsb_cap_00000000000000000000000000000000"
+
+	t.Run("rejects empty text/plain body with 400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/capture", strings.NewReader("   \n\t "))
+		req.Header.Set("Content-Type", "text/plain; charset=utf-8")
+		req.Header.Set("Authorization", dummyAuth)
+		rec := httptest.NewRecorder()
+		srv.handleCaptureSubmit(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for empty text/plain, got %d (body=%s)", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("rejects multipart when server image OCR is disabled", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/capture", strings.NewReader("--b--\r\n"))
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=b")
+		req.Header.Set("Authorization", dummyAuth)
+		rec := httptest.NewRecorder()
+		srv.handleCaptureSubmit(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 when image OCR disabled, got %d (body=%s)", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "Extract Text from Image") {
+			t.Fatalf("expected guidance mentioning Extract Text from Image, got %q", rec.Body.String())
+		}
+	})
+
+	t.Run("rejects malformed JSON body with 400", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/capture", strings.NewReader(`{"rawText":`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", dummyAuth)
+		rec := httptest.NewRecorder()
+		srv.handleCaptureSubmit(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for malformed JSON, got %d (body=%s)", rec.Code, rec.Body.String())
+		}
+	})
+}

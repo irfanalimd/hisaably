@@ -196,6 +196,7 @@ async function readEncryptedCache(
 }
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+export type SettingsSection = 'general' | 'capture' | 'backups' | 'security' | 'admin';
 
 export type HoldingsDeriver = (
   activities: InvestmentActivity[],
@@ -221,7 +222,10 @@ class VaultStore {
 
   // Active UI controls
   activeModule = $state<string>('overview');
+  settingsSection = $state<SettingsSection>('general');
   investmentsSection = $state<'market' | 'metals'>('market');
+  privacyMode = $state<boolean>(false);
+  private readonly PRIVACY_STORAGE_KEY = 'hisaably_privacy_mode';
   windowMode = $state<WindowMode>('30d');
   selectedAccountId = $state<string>('all'); // 'all' | 'group:credit_card' | 'group:bank' | 'inst:...' | Account.id
   expenseFilterBucket = $state<string>('all');
@@ -242,6 +246,17 @@ class VaultStore {
   inboxSyncing = $state(false);
   private lastInboxCheckAt = 0;
 
+  constructor() {
+    if (typeof window !== 'undefined') {
+      try {
+        this.privacyMode = window.localStorage.getItem(this.PRIVACY_STORAGE_KEY) === '1';
+      } catch {
+        this.privacyMode = false;
+      }
+      this.applyPrivacyMode(this.privacyMode);
+    }
+  }
+
   navigateToExpenses(
     opts: { bucketId?: string; query?: string; accountId?: string; month?: string } = {},
   ) {
@@ -250,6 +265,11 @@ class VaultStore {
     if (opts.accountId !== undefined) this.selectedAccountId = opts.accountId;
     this.expenseMonthFilter = opts.month ?? 'all';
     this.activeModule = 'expenses';
+  }
+
+  navigateToSettings(section: SettingsSection = 'general') {
+    this.settingsSection = section;
+    this.activeModule = 'settings';
   }
 
   // One-time recovery key banner shown immediately after registration/rotation
@@ -796,6 +816,27 @@ class VaultStore {
         }
       }
     }
+  }
+
+  applyPrivacyMode(enabled: boolean) {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('privacy-mode', enabled);
+  }
+
+  setPrivacyMode(enabled: boolean) {
+    this.privacyMode = enabled;
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(this.PRIVACY_STORAGE_KEY, enabled ? '1' : '0');
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+    this.applyPrivacyMode(enabled);
+  }
+
+  togglePrivacyMode() {
+    this.setPrivacyMode(!this.privacyMode);
   }
 
   mutate(updater: (draft: VaultData) => void) {

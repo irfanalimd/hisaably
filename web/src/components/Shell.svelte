@@ -2,7 +2,11 @@
   import {
     Activity,
     Check,
+    ChevronDown,
+    ChevronUp,
     Copy,
+    Eye,
+    EyeOff,
     HelpCircle,
     Landmark,
     Lock,
@@ -56,6 +60,9 @@
   let activeMod = $state<{ id: string; comp: Component } | null>(null);
   let loadError = $state<string | null>(null);
   let copiedRecovery = $state(false);
+  let setupCollapsed = $state(false);
+  let gitSyncNoticeDismissed = $state(false);
+  const GITSYNC_DISMISS_KEY = 'hisaably_dismiss_gitsync_prompt';
   let askOpen = $state(false);
   let shortcutsOpen = $state(false);
   let moreOpen = $state(false);
@@ -172,6 +179,13 @@
   }
 
   onMount(() => {
+    try {
+      gitSyncNoticeDismissed = window.sessionStorage.getItem(GITSYNC_DISMISS_KEY) === '1';
+    } catch {
+      gitSyncNoticeDismissed = false;
+    }
+    vaultStore.applyPrivacyMode(vaultStore.privacyMode);
+
     const initialHash = readHashModule();
     if (initialHash) {
       vaultStore.activeModule = initialHash;
@@ -301,6 +315,11 @@
     }
 
     const lower = e.key.toLowerCase();
+    if (lower === 'p') {
+      e.preventDefault();
+      vaultStore.togglePrivacyMode();
+      return;
+    }
     if (lower === 'n') {
       e.preventDefault();
       shortcutsOpen = false;
@@ -384,6 +403,26 @@
           ? 'Sync Error'
           : 'E2EE Synced',
   );
+
+  function dismissGitSyncNotice() {
+    gitSyncNoticeDismissed = true;
+    try {
+      window.sessionStorage.setItem(GITSYNC_DISMISS_KEY, '1');
+    } catch {
+      // ignore
+    }
+  }
+
+  const hasRecoveryPrompt = $derived(Boolean(vaultStore.pendingRecoveryKey));
+  const hasGitSyncPrompt = $derived(
+    Boolean(
+      vaultStore.user?.role === 'admin' &&
+        vaultStore.gitSync.needsSetup &&
+        !gitSyncNoticeDismissed &&
+        !(vaultStore.activeModule === 'settings' && vaultStore.settingsSection === 'backups'),
+    ),
+  );
+  const setupCount = $derived((hasRecoveryPrompt ? 1 : 0) + (hasGitSyncPrompt ? 1 : 0));
 </script>
 
 <div class="min-h-dvh flex flex-col md:flex-row">
@@ -469,6 +508,22 @@
         <div class="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
+            class="rail-btn p-1.5 {vaultStore.privacyMode
+              ? 'text-[var(--rail-accent)] bg-[var(--rail-active-bg)]'
+              : ''}"
+            title={vaultStore.privacyMode ? 'Show balances (P)' : 'Hide balances (P)'}
+            aria-label={vaultStore.privacyMode ? 'Show balances' : 'Hide balances'}
+            aria-pressed={vaultStore.privacyMode}
+            onclick={() => vaultStore.togglePrivacyMode()}
+          >
+            {#if vaultStore.privacyMode}
+              <EyeOff class="w-3.5 h-3.5" />
+            {:else}
+              <Eye class="w-3.5 h-3.5" />
+            {/if}
+          </button>
+          <button
+            type="button"
             class="rail-btn p-1.5"
             title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
@@ -518,6 +573,21 @@
     <div class="flex items-center gap-0.5 -mr-2">
       <button
         type="button"
+        class="btn-ghost min-w-[44px] min-h-[44px] inline-flex items-center justify-center {vaultStore.privacyMode
+          ? 'text-[var(--accent)] bg-[var(--accent-soft)]'
+          : ''}"
+        onclick={() => vaultStore.togglePrivacyMode()}
+        aria-label={vaultStore.privacyMode ? 'Show balances' : 'Hide balances'}
+        aria-pressed={vaultStore.privacyMode}
+      >
+        {#if vaultStore.privacyMode}
+          <EyeOff class="w-[18px] h-[18px]" />
+        {:else}
+          <Eye class="w-[18px] h-[18px]" />
+        {/if}
+      </button>
+      <button
+        type="button"
         class="btn-ghost min-w-[44px] min-h-[44px] inline-flex items-center justify-center"
         onclick={() => (askOpen = true)}
         aria-label="Search vault"
@@ -530,57 +600,99 @@
 
   <!-- Main Content Canvas -->
   <main class="flex-1 min-w-0 px-4 sm:px-7 lg:px-9 py-6 sm:py-7 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-12 max-w-[1240px] w-full mx-auto">
-    <!-- One-Time Recovery Key Reveal Banner -->
-    {#if vaultStore.pendingRecoveryKey}
-      <div class="mb-6 rounded-2xl p-4 sm:p-5 border border-[var(--accent)]/35 bg-[var(--accent-soft)] space-y-3">
-        <div class="flex items-start justify-between gap-3">
-          <div class="flex items-center gap-2 text-sm font-semibold">
-            <ShieldAlert class="w-4 h-4 text-[var(--accent)] shrink-0" />
-            Save Your One-Time Recovery Key Now
-          </div>
-          <button
-            type="button"
-            class="text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-            onclick={() => vaultStore.dismissRecoveryKey()}
-          >
-            I've saved it
-          </button>
-        </div>
-        <p class="text-xs text-[var(--text-muted)]">
-          Because Hisaably is strictly end-to-end encrypted, even the server admin cannot reset your password without this key. Store it in Apple Passwords / 1Password.
-        </p>
-        <div class="flex flex-wrap items-center gap-2">
-          <code class="px-3 py-2 rounded-xl bg-[var(--bg)] border border-[var(--border)] font-mono text-xs sm:text-sm font-semibold tracking-wider select-all">
-            {vaultStore.pendingRecoveryKey}
-          </code>
-          <button
-            type="button"
-            class="btn-primary px-3.5 py-2 text-xs inline-flex items-center gap-1.5"
-            onclick={copyRecovery}
-          >
-            {#if copiedRecovery}
-              <Check class="w-3.5 h-3.5" /> Copied
-            {:else}
-              <Copy class="w-3.5 h-3.5" /> Copy Key
-            {/if}
-          </button>
-        </div>
-      </div>
-    {/if}
-
-    <!-- Admin Notice if Private GitHub Data Repo isn't connected yet on this VPS -->
-    {#if vaultStore.user?.role === 'admin' && vaultStore.gitSync.needsSetup && vaultStore.activeModule !== 'settings'}
-      <div class="mb-6 surface-subtle rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span class="text-[var(--text-muted)]">
-          Encrypted private GitHub backup repo isn't connected on this server yet.
-        </span>
+    <!-- Unified Collapsible Day-1 Setup Checklist -->
+    {#if hasRecoveryPrompt || hasGitSyncPrompt}
+      <div class="mb-6 surface rounded-xl overflow-hidden">
         <button
           type="button"
-          class="font-semibold text-[var(--text)] hover:underline"
-          onclick={() => selectModule('settings')}
+          class="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-subtle)]/60 transition-colors"
+          aria-expanded={!setupCollapsed}
+          onclick={() => (setupCollapsed = !setupCollapsed)}
         >
-          Auto-create / Connect →
+          <div class="flex items-center gap-2 min-w-0">
+            <ShieldAlert class="w-4 h-4 text-[var(--accent)] shrink-0" />
+            <span class="text-xs sm:text-[13px] font-semibold text-[var(--text)] truncate">
+              Finish vault setup
+            </span>
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] tabular shrink-0">
+              {setupCount} left
+            </span>
+          </div>
+          <span class="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] shrink-0">
+            <span>{setupCollapsed ? 'Expand' : 'Hide'}</span>
+            {#if setupCollapsed}
+              <ChevronDown class="w-3.5 h-3.5" />
+            {:else}
+              <ChevronUp class="w-3.5 h-3.5" />
+            {/if}
+          </span>
         </button>
+
+        {#if !setupCollapsed}
+          <div class="divide-y divide-[var(--border)] hairline-t">
+            {#if hasRecoveryPrompt && vaultStore.pendingRecoveryKey}
+              <div class="px-4 py-3.5 space-y-2.5">
+                <div class="flex flex-wrap items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-xs font-semibold text-[var(--text)]">
+                      Save your one-time recovery key
+                    </div>
+                    <p class="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      End-to-end encrypted — nobody can reset your password without this key. Save it in Apple Passwords or 1Password.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text)] shrink-0"
+                    onclick={() => vaultStore.dismissRecoveryKey()}
+                  >
+                    I've saved it
+                  </button>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <code class="px-2.5 py-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border)] font-mono text-xs font-semibold tracking-wider select-all">
+                    {vaultStore.pendingRecoveryKey}
+                  </code>
+                  <button
+                    type="button"
+                    class="btn-primary px-3 py-1.5 text-[11px] inline-flex items-center gap-1.5"
+                    onclick={copyRecovery}
+                  >
+                    {#if copiedRecovery}
+                      <Check class="w-3.5 h-3.5" /> Copied
+                    {:else}
+                      <Copy class="w-3.5 h-3.5" /> Copy Key
+                    {/if}
+                  </button>
+                </div>
+              </div>
+            {/if}
+
+            {#if hasGitSyncPrompt}
+              <div class="px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                <span class="text-[var(--text-muted)] min-w-0">
+                  Private GitHub encrypted backup repository is not connected on this server yet.
+                </span>
+                <div class="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    class="font-semibold text-[var(--accent)] hover:underline"
+                    onclick={() => vaultStore.navigateToSettings('backups')}
+                  >
+                    Connect →
+                  </button>
+                  <button
+                    type="button"
+                    class="text-[11px] font-medium text-[var(--text-faint)] hover:text-[var(--text)]"
+                    onclick={dismissGitSyncNotice}
+                  >
+                    Later
+                  </button>
+                </div>
+              </div>
+            {/if}
+          </div>
+        {/if}
       </div>
     {/if}
 
@@ -695,6 +807,7 @@
   onPrefetch={prefetchModule}
   onToggleCurrency={toggleCurrency}
   onToggleTheme={toggleTheme}
+  onTogglePrivacy={() => vaultStore.togglePrivacyMode()}
 />
 <AskDrawer bind:open={askOpen} />
 <ShortcutsModal bind:open={shortcutsOpen} />

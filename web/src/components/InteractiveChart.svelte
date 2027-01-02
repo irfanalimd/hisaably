@@ -49,6 +49,7 @@
       };
     }
     const vals = points.map((p) => p.value);
+    const isAllZero = vals.every((v) => Math.abs(v) < 1e-9);
     const min = Math.min(...vals, 0);
     const max = Math.max(...vals, min === 0 ? 1 : 0);
     const span = max - min || 1;
@@ -57,7 +58,7 @@
     const coords = points.map((p, i) => {
       const x =
         points.length === 1 ? padLeft + plotW / 2 : padLeft + (i / (points.length - 1)) * plotW;
-      const y = padTop + innerH - ((p.value - min) / span) * innerH;
+      const y = isAllZero ? padTop + innerH : padTop + innerH - ((p.value - min) / span) * innerH;
       return { x, y };
     });
 
@@ -69,11 +70,17 @@
         ? `${linePath} L ${coords[coords.length - 1].x.toFixed(2)} ${padTop + innerH} L ${coords[0].x.toFixed(2)} ${padTop + innerH} Z`
         : '';
 
-    const yTicks = [
-      { y: padTop, label: formatAxisTick(max), isBase: false },
-      { y: padTop + innerH / 2, label: formatAxisTick(mid), isBase: false },
-      { y: padTop + innerH, label: formatAxisTick(min), isBase: true },
-    ];
+    const yTicks = isAllZero
+      ? [
+          { y: padTop, label: '', isBase: false },
+          { y: padTop + innerH / 2, label: '', isBase: false },
+          { y: padTop + innerH, label: formatAxisTick(0), isBase: true },
+        ]
+      : [
+          { y: padTop, label: formatAxisTick(max), isBase: false },
+          { y: padTop + innerH / 2, label: formatAxisTick(mid), isBase: false },
+          { y: padTop + innerH, label: formatAxisTick(min), isBase: true },
+        ];
 
     return { linePath, areaPath, coords, yTicks };
   });
@@ -147,18 +154,20 @@
         stroke-width="1"
         vector-effect="non-scaling-stroke"
       />
-      <text
-        x={padLeft - 8}
-        y={yt.y}
-        text-anchor="end"
-        dominant-baseline="middle"
-        fill="var(--text-faint)"
-        font-size="10"
-        font-family="inherit"
-        class="tabular"
-      >
-        {yt.label}
-      </text>
+      {#if yt.label}
+        <text
+          x={padLeft - 8}
+          y={yt.y}
+          text-anchor="end"
+          dominant-baseline="middle"
+          fill="var(--text-faint)"
+          font-size="10"
+          font-family="inherit"
+          class="tabular privacy-val"
+        >
+          {yt.label}
+        </text>
+      {/if}
     {/each}
 
     {#if geometry.areaPath}

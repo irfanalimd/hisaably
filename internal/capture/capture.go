@@ -76,6 +76,10 @@ type CaptureItemInput struct {
 	OwedAmount   float64 `json:"owedAmount,omitempty"`
 	OwedBy       string  `json:"owedBy,omitempty"`
 	Reimbursable bool    `json:"reimbursable,omitempty"`
+	RawText      string  `json:"rawText,omitempty"`
+	OcrText      string  `json:"ocrText,omitempty"`
+	Text         string  `json:"text,omitempty"`
+	Caption      string  `json:"caption,omitempty"`
 }
 
 type normalizedCapturePayload struct {
@@ -171,6 +175,59 @@ func NormalizeCaptureItems(
 
 	out := make([]normalizedCapturePayload, 0, len(items))
 	for idx, it := range items {
+		if raw := firstNonEmpty(it.RawText, it.OcrText, it.Text); raw != "" {
+			if it.Amount <= 0 || strings.TrimSpace(it.Merchant) == "" {
+				parsed, err := ParseRawCaptureText(raw, it.Caption, fallbackCur, now)
+				if err != nil {
+					return nil, fmt.Errorf("%w: item %d %s", ErrInvalidPayload, idx+1, strings.TrimPrefix(err.Error(), ErrInvalidPayload.Error()+": "))
+				}
+				if it.Amount <= 0 {
+					it.Amount = parsed.Amount
+				}
+				if strings.TrimSpace(it.Merchant) == "" {
+					it.Merchant = parsed.Merchant
+				}
+				if strings.TrimSpace(it.Date) == "" {
+					it.Date = parsed.Date
+				}
+				if strings.TrimSpace(it.Currency) == "" {
+					it.Currency = parsed.Currency
+				}
+				if strings.TrimSpace(it.Direction) == "" {
+					it.Direction = parsed.Direction
+				}
+				if strings.TrimSpace(it.Category) == "" {
+					it.Category = parsed.Category
+				}
+				if strings.TrimSpace(it.UpiRef) == "" && strings.TrimSpace(it.Utr) == "" && strings.TrimSpace(it.Ref) == "" {
+					it.UpiRef = parsed.UpiRef
+				}
+				if strings.TrimSpace(it.AccountLast4) == "" {
+					it.AccountLast4 = parsed.AccountLast4
+				}
+				if strings.TrimSpace(it.Vpa) == "" {
+					it.Vpa = parsed.Vpa
+				}
+				if parsed.Source != "" &&
+					(strings.TrimSpace(it.Source) == "" ||
+						(strings.EqualFold(strings.TrimSpace(it.Source), "iOS Shortcut") && parsed.Source != "iOS Shortcut")) {
+					it.Source = parsed.Source
+				}
+				if strings.TrimSpace(it.Note) == "" {
+					it.Note = parsed.Note
+				}
+				if it.OwedAmount == 0 && strings.TrimSpace(it.OwedBy) == "" && !it.Reimbursable {
+					it.OwedAmount = parsed.OwedAmount
+					it.OwedBy = parsed.OwedBy
+					it.Reimbursable = parsed.Reimbursable
+				}
+			} else if strings.TrimSpace(it.Caption) != "" {
+				ApplyCaptureCaption(&it, it.Caption)
+			}
+		} else if strings.TrimSpace(it.Caption) != "" {
+			ApplyCaptureCaption(&it, it.Caption)
+		}
+
 		if math.IsNaN(it.Amount) || math.IsInf(it.Amount, 0) || it.Amount <= 0 || it.Amount > MaxAmount {
 			return nil, fmt.Errorf("%w: item %d amount must be greater than 0 and <= %d", ErrInvalidPayload, idx+1, MaxAmount)
 		}
@@ -586,6 +643,9 @@ func formatSummary(p normalizedCapturePayload) string {
 	base := fmt.Sprintf("%s%.2f · %s", sym, p.Amount, p.Merchant)
 	if p.Category != "" {
 		base += fmt.Sprintf(" (%s)", p.Category)
+	}
+	if p.OwedBy != "" {
+		base += fmt.Sprintf(" · Owed by %s", p.OwedBy)
 	}
 	return base
 }

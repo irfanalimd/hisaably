@@ -57,6 +57,7 @@
 
     const maxEarned = Math.max(...points.map((p) => p.earned), 0);
     const maxSpent = Math.max(...points.map((p) => p.spent), 0);
+    const isEmptySeries = maxEarned === 0 && maxSpent === 0;
     const maxAbs = Math.max(maxEarned, maxSpent, 1);
 
     const gap = hasEarnings ? 2 : 0;
@@ -65,7 +66,16 @@
     let scaleNeg: number;
     let yTicks: { y: number; label: string; isZero: boolean }[] = [];
 
-    if (hasEarnings) {
+    if (isEmptySeries) {
+      zeroY = padTop + innerH;
+      scalePos = 0;
+      scaleNeg = 0;
+      yTicks = [
+        { y: padTop, label: '', isZero: false },
+        { y: padTop + innerH / 2, label: '', isZero: false },
+        { y: zeroY, label: formatAxisTick(0), isZero: true },
+      ];
+    } else if (hasEarnings) {
       // Proportional split around zero with at least 28% breathing room on either side
       const earnedRatio = Math.max(
         0.28,
@@ -233,18 +243,20 @@
           vector-effect="non-scaling-stroke"
         />
       {/if}
-      <text
-        x={padLeft - 8}
-        y={yt.y}
-        text-anchor="end"
-        dominant-baseline="middle"
-        fill="var(--text-faint)"
-        font-size="10"
-        font-family="inherit"
-        class="tabular"
-      >
-        {yt.label}
-      </text>
+      {#if yt.label}
+        <text
+          x={padLeft - 8}
+          y={yt.y}
+          text-anchor="end"
+          dominant-baseline="middle"
+          fill="var(--text-faint)"
+          font-size="10"
+          font-family="inherit"
+          class="tabular privacy-val"
+        >
+          {yt.label}
+        </text>
+      {/if}
     {/each}
 
     <!-- Hover column highlight band -->

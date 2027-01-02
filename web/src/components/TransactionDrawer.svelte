@@ -426,7 +426,7 @@
 
           <div class="flex items-center gap-2 shrink-0">
             <span
-              class="text-base font-semibold tabular {tx.direction === 'credit'
+              class="text-base font-semibold tabular privacy-val {tx.direction === 'credit'
                 ? 'text-[var(--accent)]'
                 : ''}"
             >
@@ -759,7 +759,7 @@
                   {#if previewYourShare !== null}
                     <div class="flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular">
                       <span>Your spend</span>
-                      <strong class="text-[var(--text)]">{formatMoney(previewYourShare, currency)}</strong>
+                      <strong class="text-[var(--text)] privacy-val">{formatMoney(previewYourShare, currency)}</strong>
                     </div>
                   {/if}
 
@@ -774,7 +774,7 @@
                               : 'bg-[var(--warning-soft)] text-[var(--warning)]'}"
                         >
                           {#if tx.reimbursement.status === 'pending'}
-                            Pending · {formatMoney(getRemainingOwedAmount(tx), tx.currency)} left
+                            Pending · <span class="privacy-val">{formatMoney(getRemainingOwedAmount(tx), tx.currency)}</span> left
                           {:else if tx.reimbursement.status === 'settled'}
                             Paid back{tx.reimbursement.settledAt ? ` · ${tx.reimbursement.settledAt}` : ''}
                           {:else}
@@ -788,7 +788,7 @@
                           {#each linkedPaybackCredits as cred (cred.id)}
                             <div class="flex items-center justify-between text-[11px] text-[var(--text-muted)] tabular">
                               <span class="truncate">{cred.date} · {cred.merchant}</span>
-                              <span class="font-medium text-[var(--accent)] shrink-0">
+                              <span class="font-medium text-[var(--accent)] shrink-0 privacy-val">
                                 +{formatMoney(cred.amount, cred.currency)}
                               </span>
                             </div>
@@ -962,7 +962,7 @@
             <div class="surface-subtle rounded-2xl p-3.5 flex items-center justify-between gap-3">
               <div>
                 <div class="text-[11px] text-[var(--text-muted)]">Original Total</div>
-                <div class="text-lg font-semibold tabular mt-0.5">
+                <div class="text-lg font-semibold tabular mt-0.5 privacy-val">
                   {formatMoney(splitOriginalAmount, tx.currency)}
                 </div>
               </div>
@@ -971,15 +971,15 @@
                 {#if Math.abs(splitRemaining) <= 0.01}
                   <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[11px] font-semibold tabular">
                     <Check class="w-3 h-3" />
-                    {formatMoney(0, tx.currency)} left to allocate
+                    <span class="privacy-val">{formatMoney(0, tx.currency)}</span> left to allocate
                   </span>
                 {:else if splitRemaining > 0}
                   <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full surface text-[var(--text)] text-[11px] font-semibold tabular">
-                    {formatMoney(splitRemaining, tx.currency)} left to allocate
+                    <span class="privacy-val">{formatMoney(splitRemaining, tx.currency)}</span> left to allocate
                   </span>
                 {:else}
                   <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--danger-soft)] text-[var(--danger)] text-[11px] font-semibold tabular">
-                    Over by {formatMoney(Math.abs(splitRemaining), tx.currency)}
+                    Over by <span class="privacy-val">{formatMoney(Math.abs(splitRemaining), tx.currency)}</span>
                   </span>
                 {/if}
                 <div class="text-[10px] text-[var(--text-faint)] mt-1">

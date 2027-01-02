@@ -1,5 +1,7 @@
 <script lang="ts">
   import {
+    Eye,
+    EyeOff,
     Landmark,
     Lock,
     Moon,
@@ -19,6 +21,7 @@
     onPrefetch,
     onToggleCurrency,
     onToggleTheme,
+    onTogglePrivacy,
   }: {
     open: boolean;
     isDark: boolean;
@@ -26,6 +29,7 @@
     onPrefetch?: (id: string) => void;
     onToggleCurrency: () => void;
     onToggleTheme: () => void;
+    onTogglePrivacy?: () => void;
   } = $props();
 
   const MORE_ITEMS = [
@@ -141,6 +145,30 @@
               {/if}
             </span>
           </button>
+
+          {#if onTogglePrivacy}
+            <button
+              type="button"
+              class="w-full min-h-[48px] px-4 py-2.5 flex items-center justify-between text-[13px] font-medium text-[var(--text)] active:bg-[var(--bg-active)]"
+              aria-pressed={vaultStore.privacyMode}
+              onclick={onTogglePrivacy}
+            >
+              <span>Privacy Blur</span>
+              <span
+                class="inline-flex items-center gap-1.5 text-xs font-medium {vaultStore.privacyMode
+                  ? 'text-[var(--accent)]'
+                  : 'text-[var(--text-muted)]'}"
+              >
+                {#if vaultStore.privacyMode}
+                  <EyeOff class="w-3.5 h-3.5" />
+                  Hidden
+                {:else}
+                  <Eye class="w-3.5 h-3.5" />
+                  Visible
+                {/if}
+              </span>
+            </button>
+          {/if}
 
           <div class="min-h-[48px] px-4 py-2.5 flex items-center justify-between text-[13px]">
             <span class="font-medium text-[var(--text)]">Sync Status</span>
