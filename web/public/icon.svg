@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="120" fill="#1C1B19"/>
-  <path d="M132 140V372M132 256H284M284 140V372" stroke="#FCFBF8" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="370" cy="340" r="34" fill="#34C78A"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100" role="img" aria-label="Hisaably"><title>Hisaably</title><rect width="100" height="100" fill="#0f3b2d"/><g transform="translate(50 50) scale(0.8) translate(-50 -51)"><circle cx="50" cy="54" r="45" fill="#b9780f"/><circle cx="50" cy="48" r="45" fill="#f0b429"/><circle cx="50" cy="48" r="36.5" fill="none" stroke="#b9780f" stroke-width="3.5"/><path fill="#4a2c06" fill-rule="evenodd" d="M23 21H46V28H41V40H59V28H54V21H77V28H72V40H80V45H72V51H80V56H72V68H77V75H54V68H59V56H41V68H46V75H23V68H28V56H20V51H28V45H20V40H28V28H23ZM41 45V51H59V45Z"/></g></svg>

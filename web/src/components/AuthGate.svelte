@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ArrowUpRight, Eye, EyeOff, Lock } from 'lucide-svelte';
   import { vaultStore } from '../lib/vault/store.svelte';
+  import BrandLogo from './BrandLogo.svelte';
 
   type Mode = 'login' | 'register' | 'recover';
 
@@ -77,9 +78,7 @@
 
 <div class="auth-shell min-h-dvh flex flex-col justify-between px-6 pt-[max(1.75rem,calc(env(safe-area-inset-top)+0.75rem))] pb-[max(1.75rem,calc(env(safe-area-inset-bottom)+0.75rem))] sm:px-10 sm:py-9">
   <header class="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-    <span class="font-editorial text-[28px] sm:text-[32px] font-medium tracking-[-0.02em] leading-none">
-      Hisaably
-    </span>
+    <BrandLogo variant="primary" tone="auto" heightClass="h-9 sm:h-10" />
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] sm:text-[12.5px] font-medium auth-meta">
       <span class="inline-flex items-center gap-1.5 tracking-[-0.005em]">
         <span>End-to-end encrypted</span>

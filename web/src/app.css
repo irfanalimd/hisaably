@@ -5,7 +5,7 @@
 @layer base {
   :root {
     --bg: #faf9f5;
-    --bg-rail: #0e2a22;
+    --bg-rail: #0f3b2d;
     --bg-subtle: #f3f0e8;
     --bg-active: #eae4d6;
     --bg-elevated: #ffffff;
@@ -28,16 +28,16 @@
     --btn-primary-bg: #0f5d43;
     --btn-primary-text: #faf9f5;
 
-    --rail-border: #173f33;
-    --rail-text: #f5f3ec;
-    --rail-muted: rgba(245, 243, 236, 0.72);
-    --rail-faint: rgba(245, 243, 236, 0.48);
+    --rail-border: #1a4e3d;
+    --rail-text: #fbf4dc;
+    --rail-muted: rgba(251, 244, 220, 0.74);
+    --rail-faint: rgba(251, 244, 220, 0.62);
     --rail-active-bg: rgba(255, 255, 255, 0.1);
     --rail-hover-bg: rgba(255, 255, 255, 0.06);
     --rail-surface: rgba(255, 255, 255, 0.07);
-    --rail-accent: #c9a255;
-    --rail-btn-bg: #f5f3ec;
-    --rail-btn-text: #0e2a22;
+    --rail-accent: #e5ae32;
+    --rail-btn-bg: #fbeecb;
+    --rail-btn-text: #0f3b2d;
 
     --shadow-surface: 0 1px 2px rgba(26, 29, 27, 0.04), 0 1px 3px rgba(26, 29, 27, 0.025);
     --shadow-modal: 0 24px 52px -14px rgba(14, 42, 34, 0.22), 0 4px 14px -2px rgba(14, 42, 34, 0.09);
