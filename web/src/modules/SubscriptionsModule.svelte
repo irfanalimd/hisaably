@@ -390,12 +390,12 @@
   }
 </script>
 
-<div class="space-y-8">
+<div class="space-y-6">
   <!-- Header + Segmented View Toggle -->
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
       <div class="text-xs font-medium text-[var(--text-muted)]">Monthly Fixed</div>
-      <h1 class="text-4xl font-semibold hero-num mt-1">
+      <h1 class="text-4xl hero-num mt-1 leading-none">
         {formatMoney(burnSummary.totalMonthlyFixed, currency)}
       </h1>
       <div class="text-xs text-[var(--text-muted)] mt-1.5 tabular">
@@ -405,10 +405,10 @@
 
     <div class="flex items-center gap-2">
       <!-- List | Calendar Segmented Control -->
-      <div class="flex rounded-full surface-subtle p-0.5 text-xs font-medium">
+      <div class="flex rounded-lg surface-subtle border border-[var(--border)] p-0.5 text-xs font-medium">
         <button
           type="button"
-          class="px-3 py-1.5 rounded-full inline-flex items-center gap-1.5 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {viewMode === 'list'
+          class="px-3 py-1.5 rounded-md inline-flex items-center gap-1.5 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {viewMode === 'list'
             ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
             : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
           onclick={() => (viewMode = 'list')}
@@ -418,7 +418,7 @@
         </button>
         <button
           type="button"
-          class="px-3 py-1.5 rounded-full inline-flex items-center gap-1.5 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {viewMode === 'calendar'
+          class="px-3 py-1.5 rounded-md inline-flex items-center gap-1.5 transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {viewMode === 'calendar'
             ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
             : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
           onclick={() => (viewMode = 'calendar')}
@@ -441,7 +441,7 @@
 
   <!-- Segregated Monthly Burn Summary Strip -->
   <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-    <div class="surface rounded-2xl p-4">
+    <div class="surface rounded-xl p-4">
       <div class="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
         <span class="w-2 h-2 rounded-full bg-[var(--fixed)]"></span>
         Subscriptions
@@ -454,7 +454,7 @@
       </div>
     </div>
 
-    <div class="surface rounded-2xl p-4">
+    <div class="surface rounded-xl p-4">
       <div class="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
         <span class="w-2 h-2 rounded-full bg-[var(--info)]"></span>
         Bills & EMIs
@@ -467,7 +467,7 @@
       </div>
     </div>
 
-    <div class="surface-subtle rounded-2xl p-4">
+    <div class="surface-subtle rounded-xl p-4">
       <div class="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
         <span class="w-2 h-2 rounded-full bg-[var(--accent)]"></span>
         Total Monthly
@@ -483,7 +483,7 @@
 
   <!-- Add New Recurring Item Form -->
   {#if showForm}
-    <form onsubmit={addSubscription} class="surface rounded-2xl p-4 space-y-3 text-xs">
+    <form onsubmit={addSubscription} class="surface rounded-xl p-4 space-y-3 text-xs">
       <div class="flex items-center justify-between">
         <span class="font-semibold">New Recurring</span>
         <button
@@ -548,7 +548,7 @@
 
   {#if viewMode === 'calendar'}
     <!-- Monthly Bill Calendar View -->
-    <div class="surface rounded-2xl overflow-hidden">
+    <div class="surface rounded-xl overflow-hidden">
       <div class="px-4 py-3 hairline-b flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-2">
           <button
@@ -707,7 +707,7 @@
   {:else}
     <!-- List View -->
     {#if upcoming30d.length > 0}
-      <div class="surface rounded-2xl p-4 space-y-2.5">
+      <div class="surface rounded-xl p-4 space-y-2.5">
         <div class="flex items-center justify-between text-xs">
           <span class="font-semibold">Upcoming in 30 Days</span>
           <span class="tabular font-semibold">{formatMoney(upcoming30dTotal, currency)}</span>
@@ -739,14 +739,14 @@
     {/if}
 
     {#if vaultStore.vault.subscriptions.length === 0}
-      <div class="surface-subtle rounded-2xl p-10 text-center">
+      <div class="surface-subtle rounded-xl p-10 text-center">
         <p class="text-sm font-medium">No recurring items yet</p>
         <p class="text-xs text-[var(--text-muted)] mt-1">
           Add one above or track detected items below.
         </p>
       </div>
     {:else}
-      <div class="surface rounded-2xl divide-y divide-[var(--border)]">
+      <div class="surface rounded-xl divide-y divide-[var(--border)]">
         {#each vaultStore.vault.subscriptions as sub (sub.id)}
           <!-- Mobile 1-tap row (opens iOS bottom sheet editor) -->
           <button
@@ -944,7 +944,7 @@
         </span>
       </div>
 
-      <div class="surface rounded-2xl divide-y divide-[var(--border)]">
+      <div class="surface rounded-xl divide-y divide-[var(--border)]">
         {#each detectedFromStatements as item (item.key)}
           <div class="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
             <div class="min-w-0">

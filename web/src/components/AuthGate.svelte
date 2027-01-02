@@ -77,7 +77,7 @@
 
 <div class="auth-shell min-h-dvh flex flex-col justify-between px-6 pt-[max(1.75rem,calc(env(safe-area-inset-top)+0.75rem))] pb-[max(1.75rem,calc(env(safe-area-inset-bottom)+0.75rem))] sm:px-10 sm:py-9">
   <header class="w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-    <span class="text-[26px] sm:text-[30px] font-semibold tracking-[-0.03em] leading-none">
+    <span class="font-editorial text-[28px] sm:text-[32px] font-medium tracking-[-0.02em] leading-none">
       Hisaably
     </span>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] sm:text-[12.5px] font-medium auth-meta">
@@ -101,7 +101,7 @@
   <main class="w-full max-w-[388px] mx-auto my-auto py-12 auth-rise">
     {#if needsUnlockOnly && vaultStore.user}
       <div class="mb-8">
-        <h1 class="text-[30px] font-medium tracking-[-0.02em] leading-tight">
+        <h1 class="font-editorial text-[32px] font-medium tracking-[-0.02em] leading-tight">
           Welcome back, {vaultStore.user.displayName}
         </h1>
       </div>
@@ -149,7 +149,7 @@
       </form>
     {:else}
       <div class="mb-7">
-        <h1 class="text-[30px] font-medium tracking-[-0.02em] leading-tight">
+        <h1 class="font-editorial text-[32px] font-medium tracking-[-0.02em] leading-tight">
           {#if !vaultStore.initialized}
             Set up Hisaably
           {:else if mode === 'login'}
@@ -341,36 +341,45 @@
 
 <style>
   .auth-shell {
-    --auth-bg: #f5f3ee;
-    --auth-ink: #1c1b19;
-    --auth-meta: #4f4c46;
-    --auth-muted: #8a867e;
-    --auth-line: #d9d5cc;
-    --auth-bad: #a8402f;
-    --auth-pill-hover: #ebe7de;
+    --auth-bg: #faf9f5;
+    --auth-ink: #1a1d1b;
+    --auth-meta: #65625a;
+    --auth-muted: #8e897f;
+    --auth-line: #dfdace;
+    --auth-accent: #0f5d43;
+    --auth-btn-bg: #0f5d43;
+    --auth-btn-ink: #faf9f5;
+    --auth-bad: #b84231;
+    --auth-pill-hover: #f0ece2;
     background: var(--auth-bg);
     color: var(--auth-ink);
   }
 
   :global(.dark) .auth-shell {
-    --auth-bg: #131312;
-    --auth-ink: #ecebe7;
-    --auth-meta: #bab6ad;
-    --auth-muted: #7b7871;
-    --auth-line: #2f2e2b;
-    --auth-bad: #e58a7c;
-    --auth-pill-hover: #1e1d1b;
+    --auth-bg: #141517;
+    --auth-ink: #eceae4;
+    --auth-meta: #a3a098;
+    --auth-muted: #76746d;
+    --auth-line: #2a2d34;
+    --auth-accent: #5fb892;
+    --auth-btn-bg: #eceae4;
+    --auth-btn-ink: #141517;
+    --auth-bad: #df7465;
+    --auth-pill-hover: #1e2126;
   }
 
   @media (prefers-color-scheme: dark) {
     :global(:root:not(.light)) .auth-shell {
-      --auth-bg: #131312;
-      --auth-ink: #ecebe7;
-      --auth-meta: #bab6ad;
-      --auth-muted: #7b7871;
-      --auth-line: #2f2e2b;
-      --auth-bad: #e58a7c;
-      --auth-pill-hover: #1e1d1b;
+      --auth-bg: #141517;
+      --auth-ink: #eceae4;
+      --auth-meta: #a3a098;
+      --auth-muted: #76746d;
+      --auth-line: #2a2d34;
+      --auth-accent: #5fb892;
+      --auth-btn-bg: #eceae4;
+      --auth-btn-ink: #141517;
+      --auth-bad: #df7465;
+      --auth-pill-hover: #1e2126;
     }
   }
 
@@ -426,7 +435,7 @@
     right: 0;
     bottom: -1px;
     height: 1.5px;
-    background: var(--auth-ink);
+    background: var(--auth-accent);
   }
 
   .auth-input {
@@ -449,7 +458,7 @@
 
   .auth-input:focus {
     outline: none;
-    border-bottom-color: var(--auth-ink);
+    border-bottom-color: var(--auth-accent);
   }
 
   .auth-eye {
@@ -476,18 +485,18 @@
     height: 48px;
     width: 100%;
     border: 0;
-    border-radius: 4px;
-    background: var(--auth-ink);
-    color: var(--auth-bg);
+    border-radius: 10px;
+    background: var(--auth-btn-bg);
+    color: var(--auth-btn-ink);
     font-size: 15px;
-    font-weight: 500;
+    font-weight: 600;
     letter-spacing: 0.01em;
     cursor: pointer;
     transition: opacity 0.2s ease;
   }
 
   .auth-submit:hover:not(:disabled) {
-    opacity: 0.84;
+    opacity: 0.9;
   }
 
   .auth-submit:disabled {

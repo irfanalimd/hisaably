@@ -481,7 +481,7 @@
         {/if}
       </div>
       <h1
-        class="text-3xl font-semibold tracking-tight hero-num mt-1 {directionFilter === 'credit'
+        class="text-4xl hero-num mt-1 leading-none {directionFilter === 'credit'
           ? 'text-[var(--accent)]'
           : ''}"
       >
@@ -552,7 +552,7 @@
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap items-center gap-2">
         <!-- Month Picker -->
-        <label class="inline-flex items-center gap-1.5 surface-subtle rounded-full px-2.5 py-1 text-xs">
+        <label class="inline-flex items-center gap-1.5 surface-subtle rounded-lg px-2.5 py-1 text-xs">
           <Calendar class="w-3.5 h-3.5 text-[var(--text-faint)] shrink-0" />
           <select
             class="bg-transparent text-xs font-medium text-[var(--text)] focus:outline-none cursor-pointer pr-1"
@@ -573,10 +573,10 @@
         </label>
 
         <!-- Direction Pill (All | Out | In) -->
-        <div class="flex rounded-full surface-subtle p-0.5 text-xs font-medium">
+        <div class="flex rounded-lg surface-subtle p-0.5 text-xs font-medium">
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {directionFilter === 'all'
+            class="px-2.5 py-1 rounded-md transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {directionFilter === 'all'
               ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (directionFilter = 'all')}
@@ -585,7 +585,7 @@
           </button>
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {directionFilter === 'debit'
+            class="px-2.5 py-1 rounded-md transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {directionFilter === 'debit'
               ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (directionFilter = 'debit')}
@@ -594,7 +594,7 @@
           </button>
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {directionFilter === 'credit'
+            class="px-2.5 py-1 rounded-md transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {directionFilter === 'credit'
               ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (directionFilter = 'credit')}
@@ -604,7 +604,7 @@
         </div>
 
         <!-- Sort Selector -->
-        <label class="inline-flex items-center gap-1.5 surface-subtle rounded-full px-2.5 py-1 text-xs">
+        <label class="inline-flex items-center gap-1.5 surface-subtle rounded-lg px-2.5 py-1 text-xs">
           <ArrowUpDown class="w-3 h-3 text-[var(--text-faint)] shrink-0" />
           <select
             class="bg-transparent text-xs font-medium text-[var(--text)] focus:outline-none cursor-pointer pr-1"
@@ -812,14 +812,14 @@
 
   <!-- Ledger List -->
   {#if filteredRows.length === 0}
-    <div class="surface-subtle rounded-2xl p-10 text-center">
+    <div class="surface-subtle rounded-xl p-10 text-center">
       <p class="text-sm font-medium">No matching transactions</p>
       <p class="text-xs text-[var(--text-muted)] mt-1">
         Try different filters or import a statement.
       </p>
     </div>
   {:else}
-    <div class="surface rounded-2xl overflow-hidden">
+    <div class="surface rounded-xl overflow-hidden">
       <!-- Slim Selection Header (mobile hides checkboxes until Select mode is toggled) -->
       <div class="px-4 py-1.5 sm:py-2 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
         <label
@@ -1044,7 +1044,7 @@
 <!-- Smart 1-Click Merchant Bulk-Apply Toast -->
 {#if merchantPrompt && selectedIds.length === 0}
   <div class="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3 w-full max-w-md">
-    <div class="surface rounded-2xl px-4 py-3 shadow-[var(--shadow-modal)] flex items-center justify-between gap-3 text-xs">
+    <div class="surface rounded-xl px-4 py-3 shadow-[var(--shadow-modal)] flex items-center justify-between gap-3 text-xs">
       <span class="min-w-0 truncate">
         Apply <strong>{merchantPrompt.bucketLabel}</strong> to {merchantPrompt.otherMatches} other "{merchantPrompt.merchant}"?
       </span>

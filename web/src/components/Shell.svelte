@@ -330,6 +330,9 @@
   };
 
   const navItems = MODULE_REGISTRY.map((mod) => ({ ...mod, Icon: iconMap[mod.icon] }));
+  const PRIMARY_IDS = new Set(['overview', 'expenses', 'investments', 'net-worth']);
+  const primaryNavItems = navItems.filter((mod) => PRIMARY_IDS.has(mod.id));
+  const toolNavItems = navItems.filter((mod) => !PRIMARY_IDS.has(mod.id));
 
   function toggleCurrency() {
     const next = vaultStore.vault.preferences.displayCurrency === 'INR' ? 'USD' : 'INR';
@@ -375,57 +378,82 @@
 </script>
 
 <div class="min-h-dvh flex flex-col md:flex-row">
-  <!-- Desktop Hairline Sidebar -->
-  <aside class="hidden md:flex md:w-[236px] md:shrink-0 md:flex-col bg-[var(--bg-rail)] hairline-r sticky top-0 h-dvh px-3.5 py-5 justify-between">
-    <div class="space-y-6">
-      <div class="flex items-center justify-center pt-1 pb-0.5">
-        <span class="text-[20px] font-semibold tracking-[-0.03em] text-[var(--text)]">Hisaably</span>
+  <!-- Desktop Emerald / Monolith Sidebar (Option A: Grouped Full Navigation) -->
+  <aside class="hidden md:flex md:w-[228px] md:shrink-0 md:flex-col bg-[var(--bg-rail)] border-r border-[var(--rail-border)] text-[var(--rail-text)] sticky top-0 h-dvh px-3.5 py-5 justify-between">
+    <div class="space-y-5">
+      <div class="flex items-center gap-2.5 px-2 pt-0.5">
+        <span class="w-7 h-7 rounded-lg border border-[var(--rail-accent)]/60 text-[var(--rail-accent)] flex items-center justify-center font-editorial text-sm font-medium shrink-0">
+          H
+        </span>
+        <span class="font-editorial text-[21px] font-medium tracking-[-0.02em] text-[var(--rail-text)]">Hisaably</span>
       </div>
 
       <button
         type="button"
-        class="w-full px-2.5 py-2 rounded-xl surface-subtle hover:border-[var(--border-strong)] flex items-center justify-between text-xs text-[var(--text-muted)] transition-[border-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
+        class="w-full px-2.5 py-2 rounded-lg bg-[var(--rail-surface)] border border-white/10 hover:border-white/20 flex items-center justify-between text-xs text-[var(--rail-muted)] hover:text-[var(--rail-text)] transition-[border-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
         onclick={() => (askOpen = true)}
       >
         <span class="inline-flex items-center gap-2">
           <Search class="w-3.5 h-3.5" />
           Ask vault...
         </span>
-        <kbd class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border)]">⌘K</kbd>
+        <kbd class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/20 border border-white/10 text-[var(--rail-muted)]">⌘K</kbd>
       </button>
 
-      <nav class="space-y-0.5">
-        {#each navItems as mod (mod.id)}
+      <nav class="space-y-0.5" aria-label="Primary navigation">
+        {#each primaryNavItems as mod (mod.id)}
           <button
             type="button"
-            class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[13px] transition-[background-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985] {isActive(mod)
-              ? 'bg-[var(--bg-active)] text-[var(--text)] font-semibold'
-              : 'text-[var(--text-muted)] font-medium hover:text-[var(--text)] hover:bg-[var(--bg-subtle)]'}"
+            class="w-full flex items-center gap-2.5 px-3 py-2 rounded-r-lg text-[13px] border-l-2 transition-[background-color,color,border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985] {isActive(mod)
+              ? 'border-[var(--rail-accent)] bg-[var(--rail-active-bg)] text-[var(--rail-text)] font-semibold'
+              : 'border-transparent text-[var(--rail-muted)] font-medium hover:text-[var(--rail-text)] hover:bg-[var(--rail-hover-bg)]'}"
             onpointerenter={() => prefetchModule(mod.id)}
             ontouchstart={() => prefetchModule(mod.id)}
             onclick={() => selectModule(mod.id)}
           >
-            <mod.Icon class="w-4 h-4 {isActive(mod) ? 'text-[var(--accent)]' : ''}" />
+            <mod.Icon class="w-4 h-4 {isActive(mod) ? 'text-[var(--rail-accent)]' : ''}" />
             <span>{mod.label}</span>
           </button>
         {/each}
+
+        <div class="pt-3 mt-3 border-t border-[var(--rail-border)]">
+          <div class="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--rail-faint)]">
+            Tools
+          </div>
+          <div class="space-y-0.5">
+            {#each toolNavItems as mod (mod.id)}
+              <button
+                type="button"
+                class="w-full flex items-center gap-2.5 px-3 py-2 rounded-r-lg text-[13px] border-l-2 transition-[background-color,color,border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985] {isActive(mod)
+                  ? 'border-[var(--rail-accent)] bg-[var(--rail-active-bg)] text-[var(--rail-text)] font-semibold'
+                  : 'border-transparent text-[var(--rail-muted)] font-medium hover:text-[var(--rail-text)] hover:bg-[var(--rail-hover-bg)]'}"
+                onpointerenter={() => prefetchModule(mod.id)}
+                ontouchstart={() => prefetchModule(mod.id)}
+                onclick={() => selectModule(mod.id)}
+              >
+                <mod.Icon class="w-4 h-4 {isActive(mod) ? 'text-[var(--rail-accent)]' : ''}" />
+                <span>{mod.label}</span>
+              </button>
+            {/each}
+          </div>
+        </div>
       </nav>
     </div>
 
-    <div class="space-y-2.5 px-1">
+    <div class="space-y-2.5 px-0.5">
       <button
         type="button"
-        class="btn-primary w-full py-2.5 text-xs inline-flex items-center justify-center gap-1.5"
+        class="w-full py-2.5 rounded-lg text-xs font-semibold bg-[var(--rail-btn-bg)] text-[var(--rail-btn-text)] hover:opacity-90 active:scale-[0.98] transition-[opacity,transform] duration-[120ms] ease-[var(--ease-out)] inline-flex items-center justify-center gap-1.5"
         onclick={() => (vaultStore.quickAddOpen = true)}
       >
         <Plus class="w-3.5 h-3.5" />
         Quick Expense
       </button>
 
-      <div class="flex items-center justify-between gap-2 px-1 pt-2 hairline-t">
+      <div class="flex items-center justify-between gap-2 px-0.5 pt-2.5 border-t border-[var(--rail-border)]">
         <button
           type="button"
-          class="text-[11px] font-semibold px-2.5 py-1 rounded-full surface-subtle hover:border-[var(--border-strong)] transition-[border-color,color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] tabular shrink-0"
+          class="text-[11px] font-semibold px-2.5 py-1 rounded-md bg-[var(--rail-surface)] border border-white/10 text-[var(--rail-text)] hover:border-white/25 transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.97] tabular shrink-0"
           title="Toggle INR / USD"
           onclick={toggleCurrency}
         >
@@ -435,7 +463,7 @@
         <div class="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
-            class="btn-ghost p-1.5"
+            class="rail-btn p-1.5"
             title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
             onclick={toggleTheme}
@@ -448,7 +476,7 @@
           </button>
           <button
             type="button"
-            class="btn-ghost p-1.5"
+            class="rail-btn p-1.5"
             title="Keyboard shortcuts (?)"
             aria-label="Keyboard shortcuts"
             onclick={() => (shortcutsOpen = !shortcutsOpen)}
@@ -457,7 +485,7 @@
           </button>
           <button
             type="button"
-            class="btn-ghost p-1.5"
+            class="rail-btn p-1.5"
             title="Lock Vault"
             aria-label="Lock Vault"
             onclick={() => vaultStore.lockVault()}
@@ -467,7 +495,7 @@
         </div>
       </div>
 
-      <div class="flex items-center justify-center gap-1.5 text-[11px] text-[var(--text-faint)]">
+      <div class="flex items-center justify-center gap-1.5 text-[11px] text-[var(--rail-faint)]">
         <span class="w-1.5 h-1.5 rounded-full {syncDotClass}"></span>
         <span>{syncLabel}</span>
       </div>
@@ -477,7 +505,7 @@
   <!-- Calm Mobile iOS Sticky Top Header -->
   <header class="md:hidden sticky top-0 z-30 chrome-bar hairline-b safe-top px-4 pb-2 flex items-center justify-between">
     <div class="inline-flex items-center gap-2">
-      <span class="text-[17px] font-semibold tracking-[-0.025em] text-[var(--text)]">Hisaably</span>
+      <span class="font-editorial text-[19px] font-medium tracking-[-0.02em] text-[var(--text)]">Hisaably</span>
       <span class="w-1.5 h-1.5 rounded-full {syncDotClass}" title={syncLabel} aria-label={syncLabel}></span>
     </div>
 
@@ -495,7 +523,7 @@
   </header>
 
   <!-- Main Content Canvas -->
-  <main class="flex-1 min-w-0 px-4 sm:px-8 lg:px-10 py-6 sm:py-8 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-12 max-w-5xl w-full mx-auto">
+  <main class="flex-1 min-w-0 px-4 sm:px-7 lg:px-9 py-6 sm:py-7 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-12 max-w-[1240px] w-full mx-auto">
     <!-- One-Time Recovery Key Reveal Banner -->
     {#if vaultStore.pendingRecoveryKey}
       <div class="mb-6 rounded-2xl p-4 sm:p-5 border border-[var(--accent)]/35 bg-[var(--accent-soft)] space-y-3">
@@ -618,7 +646,7 @@
 
       <button
         type="button"
-        class="w-11 h-11 mx-auto rounded-full bg-[var(--text)] text-[var(--bg)] shadow-[var(--shadow-surface)] flex items-center justify-center transition-[opacity,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.92]"
+        class="w-11 h-11 mx-auto rounded-full bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)] shadow-[var(--shadow-surface)] flex items-center justify-center transition-[opacity,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.92]"
         aria-label="Quick expense"
         onclick={() => (vaultStore.quickAddOpen = true)}
       >

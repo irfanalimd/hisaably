@@ -223,7 +223,7 @@
     <div class="flex flex-wrap items-center gap-2">
       {#each visibleRateEntries as { metal: m, quote } (m)}
         <div
-          class="surface rounded-xl px-3 py-2 flex items-center gap-2.5 text-xs tabular"
+          class="surface rounded-lg px-3 py-2 flex items-center gap-2.5 text-xs tabular"
           title={quote
             ? `${METAL_LABELS[m]} (${quote.symbol}) live spot: ${formatMoney(quote.pricePerOz, currency)}/oz · ${formatMoney(quote.pricePerGram, currency)}/g`
             : `${METAL_LABELS[m]} live quote loading or unavailable`}
@@ -251,7 +251,7 @@
     <div class="flex items-center gap-2">
       <button
         type="button"
-        class="btn-ghost h-8 px-3 border border-[var(--border)] bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-60"
+        class="btn-ghost h-8 px-3 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-60"
         onclick={refreshMetalsNow}
         disabled={refreshing}
         title="Refresh live metal & FX market prices"
@@ -272,7 +272,7 @@
 
   <!-- Add / Edit Lot Form -->
   {#if showForm}
-    <form onsubmit={saveLot} class="surface rounded-2xl p-4 space-y-3">
+    <form onsubmit={saveLot} class="surface rounded-xl p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <div class="text-xs font-semibold text-[var(--text)]">
           {editingId ? 'Edit Metal Purchase' : 'Log Metal Purchase'}
@@ -397,10 +397,10 @@
     </div>
   {:else}
     <!-- Hero + KPI Grid -->
-    <section class="surface rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-[minmax(285px,1fr)_2fr]">
+    <section class="surface rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-[minmax(285px,1fr)_2fr]">
       <div class="p-6 flex flex-col gap-3.5 border-b lg:border-b-0 lg:border-r border-[var(--border)]">
         <div class="text-xs font-medium text-[var(--text-muted)]">Total metals value</div>
-        <div class="text-4xl sm:text-[46px] font-semibold hero-num leading-none tracking-[-0.035em]">
+        <div class="text-4xl sm:text-[46px] hero-num leading-none">
           {formatMoney(analysis.summary.value, currency)}
         </div>
         <div class="space-y-1.5 text-xs tabular pt-0.5">
@@ -417,16 +417,11 @@
             </span>
           </div>
         </div>
-        <div
-          class="mt-auto rounded-xl bg-[var(--accent-soft)] px-3.5 py-2.5 text-xs leading-relaxed"
-          style="color: color-mix(in srgb, var(--accent) 58%, var(--text))"
-        >
-          <span class="inline-flex items-center gap-1.5 font-semibold text-[var(--text)]">
-            <ShieldCheck class="w-3.5 h-3.5 text-[var(--accent)]" />
-            Synced to Net Worth
-          </span>
+        <div class="mt-auto pt-3 hairline-t flex items-center gap-1.5 text-xs text-[var(--text-muted)] tabular">
+          <ShieldCheck class="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+          <span>Synced to Net Worth</span>
           {#if currency === 'INR'}
-            · USD/INR ₹{analysis.spotFxRate.toFixed(2)}
+            <span>· USD/INR ₹{analysis.spotFxRate.toFixed(2)}</span>
           {/if}
         </div>
       </div>
@@ -470,7 +465,7 @@
 
     <!-- Value Over Time Chart -->
     {#if rangeSlice && rangeSlice.dates.length > 0}
-      <section class="surface rounded-2xl p-5 space-y-3">
+      <section class="surface rounded-xl p-5 space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 class="text-sm font-semibold tracking-tight">Metals value over time</h3>
@@ -484,12 +479,12 @@
               {/if}
             </p>
           </div>
-          <div class="inline-flex rounded-full bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-[11px] font-medium" role="group" aria-label="Metals time range">
+          <div class="inline-flex rounded-lg bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-[11px] font-medium" role="group" aria-label="Metals time range">
             {#each RANGES as r (r)}
               <button
                 type="button"
                 aria-pressed={range === r}
-                class="px-2.5 py-1 rounded-full transition-colors duration-120 {range === r
+                class="px-2.5 py-1 rounded-md transition-colors duration-120 {range === r
                   ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
                   : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
                 onclick={() => (range = r)}
@@ -517,21 +512,21 @@
       <h2 class="text-[15px] font-semibold tracking-[-0.015em] text-[var(--text)]">
         Summary by metal
       </h2>
-      <div class="surface rounded-2xl overflow-x-auto">
+      <div class="surface rounded-xl overflow-x-auto">
         <table class="w-full text-xs">
           <thead>
-            <tr class="text-[11px] text-[var(--text-muted)] hairline-b bg-[var(--bg-subtle)]/55">
-              <th class="text-left font-medium px-4 py-2.5">Metal</th>
-              <th class="text-right font-medium px-4 py-2.5">Live Rate</th>
-              <th class="text-right font-medium px-4 py-2.5">Pure Weight</th>
-              <th class="text-right font-medium px-4 py-2.5">Avg Cost</th>
-              <th class="text-right font-medium px-4 py-2.5">Value</th>
-              <th class="text-right font-medium px-4 py-2.5">Return</th>
+            <tr class="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hairline-b bg-[var(--bg-subtle)]">
+              <th class="text-left px-4 py-2.5">Metal</th>
+              <th class="text-right px-4 py-2.5">Live Rate</th>
+              <th class="text-right px-4 py-2.5">Pure Weight</th>
+              <th class="text-right px-4 py-2.5">Avg Cost</th>
+              <th class="text-right px-4 py-2.5">Value</th>
+              <th class="text-right px-4 py-2.5">Return</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-[var(--border)] tabular">
             {#each analysis.byMetal as m (m.metal)}
-              <tr>
+              <tr class="hover:bg-[var(--bg-subtle)]/50 transition-colors">
                 <td class="px-4 py-3 font-medium text-[var(--text)]">
                   <div class="flex items-center gap-2">
                     <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${m.color}`}></span>
@@ -566,14 +561,14 @@
         </h2>
         <span class="text-xs text-[var(--text-muted)] tabular">{analysis.lots.length}</span>
       </div>
-      <div class="surface rounded-2xl divide-y divide-[var(--border)]">
+      <div class="surface rounded-xl divide-y divide-[var(--border)]">
         {#each analysis.lots as row (row.lot.id)}
-          <div class="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-[var(--bg-subtle)]/45 transition-colors duration-120 text-xs">
+          <div class="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-[var(--bg-subtle)]/50 transition-colors duration-120 text-xs">
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="w-2 h-2 rounded-full shrink-0" style={`background:${METAL_COLORS[row.lot.metal]}`}></span>
                 <span class="font-semibold text-[var(--text)] truncate">{row.lot.name}</span>
-                <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+                <span class="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[var(--text-muted)]">
                   {row.lot.purity}
                 </span>
                 <span class="text-[var(--text-faint)] tabular">{row.lot.date}</span>

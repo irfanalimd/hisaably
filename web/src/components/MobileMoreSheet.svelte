@@ -96,7 +96,7 @@
           {#each items as item (item.id)}
             <button
               type="button"
-              class="min-h-[68px] rounded-2xl p-3.5 text-left flex flex-col justify-between gap-2 border transition-[border-color,background-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.98] {item.active
+              class="min-h-[68px] rounded-xl p-3.5 text-left flex flex-col justify-between gap-2 border transition-[border-color,background-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.98] {item.active
                 ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--text)]'
                 : 'bg-[var(--bg-subtle)] border-[var(--border)] text-[var(--text)]'}"
               onpointerenter={() => onPrefetch?.(item.id)}
@@ -113,7 +113,7 @@
         </div>
 
         <!-- Utility List -->
-        <div class="rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border)] divide-y divide-[var(--border)] overflow-hidden">
+        <div class="rounded-xl bg-[var(--bg-subtle)] border border-[var(--border)] divide-y divide-[var(--border)] overflow-hidden">
           <button
             type="button"
             class="w-full min-h-[48px] px-4 py-2.5 flex items-center justify-between text-[13px] font-medium text-[var(--text)] active:bg-[var(--bg-active)]"

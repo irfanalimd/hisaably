@@ -130,9 +130,9 @@
   ];
 </script>
 
-<div class="surface rounded-2xl overflow-hidden">
+<div class="surface rounded-xl overflow-hidden">
   <!-- Filter toolbar -->
-  <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)]/40 flex flex-wrap items-center justify-between gap-2.5">
+  <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)]/55 flex flex-wrap items-center justify-between gap-2.5">
     <div class="relative flex-1 min-w-[180px] max-w-xs">
       <Search class="w-3.5 h-3.5 text-[var(--text-faint)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
       <input
@@ -155,7 +155,7 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2 text-[11px] font-medium">
-      <div class="inline-flex rounded-full bg-[var(--bg-subtle)] p-0.5">
+      <div class="inline-flex rounded-lg bg-[var(--bg-subtle)] p-0.5">
         {#each [
           ['all', 'All'],
           ['open', 'Open'],
@@ -163,7 +163,7 @@
         ] as [k, lbl] (k)}
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full transition-colors duration-120 {statusFilter === k
+            class="px-2.5 py-1 rounded-md transition-colors duration-120 {statusFilter === k
               ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (statusFilter = k as typeof statusFilter)}
@@ -173,11 +173,11 @@
         {/each}
       </div>
 
-      <div class="inline-flex rounded-full bg-[var(--bg-subtle)] p-0.5 overflow-x-auto no-scrollbar max-w-full">
+      <div class="inline-flex rounded-lg bg-[var(--bg-subtle)] p-0.5 overflow-x-auto no-scrollbar max-w-full">
         {#each ['all', 'Stock', 'ETF', 'Crypto'] as t (t)}
           <button
             type="button"
-            class="px-2.5 py-1 rounded-full shrink-0 transition-colors duration-120 {typeFilter === t
+            class="px-2.5 py-1 rounded-md shrink-0 transition-colors duration-120 {typeFilter === t
               ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (typeFilter = t as typeof typeFilter)}
@@ -188,7 +188,7 @@
       </div>
 
       <!-- Mobile sort selector -->
-      <div class="md:hidden inline-flex items-center gap-1 rounded-full bg-[var(--bg-subtle)] pl-2.5 pr-1 py-0.5">
+      <div class="md:hidden inline-flex items-center gap-1 rounded-lg bg-[var(--bg-subtle)] pl-2.5 pr-1 py-0.5">
         <select
           aria-label="Sort holdings"
           bind:value={sortKey}
@@ -203,7 +203,7 @@
         </select>
         <button
           type="button"
-          class="min-w-[28px] min-h-[28px] rounded-full inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)]"
+          class="min-w-[28px] min-h-[28px] rounded-md inline-flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)]"
           aria-label={sortAsc ? 'Sort descending' : 'Sort ascending'}
           onclick={() => (sortAsc = !sortAsc)}
         >
@@ -337,15 +337,15 @@
   <div class="hidden md:block overflow-x-auto">
     <table class="w-full border-collapse text-xs">
       <thead>
-        <tr class="bg-[var(--bg-subtle)]/70 hairline-b text-[11px] text-[var(--text-muted)]">
+        <tr class="bg-[var(--bg-subtle)] hairline-b text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
           {#each COLUMNS as col (col.key)}
             <th
-              class="py-2.5 px-3 font-medium whitespace-nowrap select-none cursor-pointer transition-colors duration-120 hover:text-[var(--text)] {col.align === 'left'
+              class="py-2.5 px-3 whitespace-nowrap select-none cursor-pointer transition-colors duration-120 hover:text-[var(--text)] {col.align === 'left'
                 ? 'text-left pl-4'
                 : 'text-right'}"
               onclick={() => toggleSort(col.key)}
             >
-              <span class={sortKey === col.key ? 'text-[var(--text)] font-semibold' : ''}>
+              <span class={sortKey === col.key ? 'text-[var(--text)]' : ''}>
                 {col.label}
                 {#if sortKey === col.key}
                   {sortAsc ? ' ↑' : ' ↓'}
@@ -353,7 +353,7 @@
               </span>
             </th>
           {/each}
-          <th class="py-2.5 px-3 pr-4 text-right font-medium whitespace-nowrap">Trend</th>
+          <th class="py-2.5 px-3 pr-4 text-right whitespace-nowrap">Trend</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-[var(--border)] tabular">
