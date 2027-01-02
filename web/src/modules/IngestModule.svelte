@@ -1598,7 +1598,7 @@
     <div class="grid grid-cols-2 gap-3">
       <button
         type="button"
-        class="surface rounded-2xl p-4 min-h-[104px] flex flex-col items-start justify-between gap-3 text-left transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
+        class="surface rounded-xl p-4 min-h-[104px] flex flex-col items-start justify-between gap-3 text-left transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
         onclick={() => photoInputEl?.click()}
       >
         <div class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center text-[var(--accent)]">
@@ -1612,7 +1612,7 @@
 
       <button
         type="button"
-        class="surface rounded-2xl p-4 min-h-[104px] flex flex-col items-start justify-between gap-3 text-left transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
+        class="surface rounded-xl p-4 min-h-[104px] flex flex-col items-start justify-between gap-3 text-left transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.985]"
         onclick={() => docInputEl?.click()}
       >
         <div class="w-9 h-9 rounded-xl surface-subtle flex items-center justify-center text-[var(--info)]">
@@ -1643,7 +1643,7 @@
   <button
     type="button"
     aria-label="Upload financial documents or screenshots"
-    class="hidden sm:block w-full rounded-2xl border-2 border-dashed p-8 sm:p-10 text-center transition-colors cursor-pointer {dragging
+    class="hidden sm:block w-full rounded-xl border-2 border-dashed p-8 sm:p-10 text-center transition-colors cursor-pointer {dragging
       ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
       : 'border-[var(--border-strong)] hover:border-[var(--text)] surface-subtle'}"
     ondragover={(e) => {
@@ -1670,7 +1670,7 @@
       }}
     />
 
-    <div class="w-11 h-11 rounded-2xl surface mx-auto flex items-center justify-center mb-3">
+    <div class="w-11 h-11 rounded-xl surface mx-auto flex items-center justify-center mb-3">
       <Upload class="w-5 h-5" />
     </div>
 
@@ -1698,7 +1698,7 @@
   </button>
 
   {#if processing}
-    <div class="surface rounded-2xl p-5 space-y-2.5">
+    <div class="surface rounded-xl p-5 space-y-2.5">
       <div class="flex items-center justify-between text-xs font-medium">
         <span class="truncate pr-3">{progressText || 'Extracting locally...'}</span>
         <span class="tabular text-[var(--text-muted)] shrink-0">{progressPct}%</span>
@@ -1739,7 +1739,7 @@
 
   <!-- Parsed Review & Confirm Studio -->
   {#if result}
-    <div class="surface rounded-2xl overflow-hidden">
+    <div class="surface rounded-xl overflow-hidden">
       <!-- Studio Header -->
       <div class="px-4 py-3.5 hairline-b flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-subtle)]">
         <div class="min-w-0">

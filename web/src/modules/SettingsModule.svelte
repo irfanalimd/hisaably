@@ -295,7 +295,7 @@
   </div>
 
   <!-- Personal Finance Preferences -->
-  <form onsubmit={savePreferences} class="surface rounded-2xl p-4 sm:p-5 space-y-5">
+  <form onsubmit={savePreferences} class="surface rounded-xl p-4 sm:p-5 space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 class="text-sm font-semibold">Preferences</h2>
       {#if savedPrefsNotice}
@@ -419,7 +419,7 @@
   </form>
 
   <!-- Merchant Auto-Rules -->
-  <div class="surface rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+  <div class="surface rounded-xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
     <div class="min-w-0">
       <div class="text-sm font-semibold flex items-center gap-2">
         <Sparkles class="w-4 h-4 text-[var(--accent)] shrink-0" />
@@ -442,7 +442,7 @@
   <QuickCaptureSettings />
 
   <!-- Vault Security Controls -->
-  <div class="surface rounded-2xl p-4 sm:p-5 space-y-4">
+  <div class="surface rounded-xl p-4 sm:p-5 space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0 flex-1">
         <div class="text-sm font-semibold flex items-start sm:items-center gap-2 min-w-0">
@@ -547,7 +547,7 @@
   </div>
 
   <!-- Encrypted Backups & Recovery-Key Restore (Available to Every User) -->
-  <div class="surface rounded-2xl p-4 sm:p-5 space-y-4">
+  <div class="surface rounded-xl p-4 sm:p-5 space-y-4">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0">
         <div class="text-sm font-semibold flex items-center gap-2">
@@ -616,7 +616,7 @@
   </div>
 
   <!-- Reset Vault Data -->
-  <div class="surface rounded-2xl p-4 sm:p-5 space-y-3.5">
+  <div class="surface rounded-xl p-4 sm:p-5 space-y-3.5">
     <div>
       <h2 class="text-sm font-semibold">Reset Data</h2>
       <p class="text-xs text-[var(--text-muted)] mt-0.5">
@@ -693,7 +693,7 @@
       </div>
 
       <!-- Private Encrypted GitHub Vault Repo -->
-      <div class="surface rounded-2xl p-4 sm:p-5 space-y-4">
+      <div class="surface rounded-xl p-4 sm:p-5 space-y-4">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0">
             <div class="text-sm font-semibold flex items-center gap-2">
@@ -774,7 +774,7 @@
       </div>
 
       <!-- Invite-Only Codes -->
-      <div class="surface rounded-2xl p-4 sm:p-5 space-y-4">
+      <div class="surface rounded-xl p-4 sm:p-5 space-y-4">
         <div>
           <div class="text-sm font-semibold">Invite Codes</div>
           <p class="text-xs text-[var(--text-muted)] mt-0.5">
@@ -844,7 +844,7 @@
       </div>
 
       <!-- Users List (Zero-Knowledge Metadata Only) -->
-      <div class="surface rounded-2xl p-4 sm:p-5 space-y-3">
+      <div class="surface rounded-xl p-4 sm:p-5 space-y-3">
         <div class="flex items-center justify-between">
           <div class="text-sm font-semibold flex items-center gap-2">
             <Users class="w-4 h-4" />

@@ -179,7 +179,7 @@
   }
 </script>
 
-<div class="space-y-8">
+<div class="space-y-6">
   <div class="flex items-center justify-between gap-3">
     <div class="min-w-0">
       <AccountSwitcher />
@@ -190,7 +190,7 @@
   </div>
 
   <!-- Hero Cashflow Header + Single Diverging Cashflow Plot -->
-  <section class="surface rounded-2xl p-4 sm:p-6">
+  <section class="surface rounded-xl p-4 sm:p-6">
     <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
       <div class="min-w-0">
         <div class="text-xs font-medium text-[var(--text-muted)] tracking-tight flex flex-wrap items-center gap-2">
@@ -230,7 +230,7 @@
         <div class="mt-1.5 flex flex-wrap items-baseline gap-2.5">
           {#if hasAnyEarningsInWindow}
             <div
-              class="text-[34px] sm:text-[44px] font-semibold leading-none hero-num {activeNet > 0
+              class="text-[36px] sm:text-[46px] leading-none hero-num {activeNet > 0
                 ? 'text-[var(--accent)]'
                 : activeNet < 0
                   ? 'text-[var(--danger)]'
@@ -250,7 +250,7 @@
               </span>
             {/if}
           {:else}
-            <div class="text-[34px] sm:text-[44px] font-semibold leading-none hero-num">
+            <div class="text-[36px] sm:text-[46px] leading-none hero-num">
               {formatMoney(activeSpent, currency)}
             </div>
           {/if}
@@ -260,7 +260,7 @@
       <div class="flex items-center gap-2 shrink-0">
         <button
           type="button"
-          class="btn-ghost px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 border border-[var(--border)] hover:border-[var(--border-strong)]"
+          class="btn-ghost px-3 py-2 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border border-[var(--border)] hover:border-[var(--border-strong)]"
           onclick={() => (vaultStore.activeModule = 'ingest')}
         >
           <ScanLine class="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -371,7 +371,7 @@
             <div class="min-w-[540px]">
               <!-- Table Header -->
               <div
-                class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 pr-3 py-2.5 hairline-b bg-[var(--bg-subtle)] text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
+                class="grid grid-cols-[minmax(108px,1.25fr)_repeat(4,minmax(82px,1fr))_minmax(60px,0.7fr)] gap-2 pr-3 py-2.5 hairline-b bg-[var(--bg-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]"
               >
                 <div class="sticky left-0 z-10 bg-[var(--bg-subtle)] pl-3 pr-2">Month</div>
                 <div class="text-right">Earned</div>
@@ -524,10 +524,10 @@
         {#if cashflowView === 'chart' && series.granularity.toLowerCase() !== 'monthly'}
           <span class="text-[11px] text-[var(--text-faint)] hidden sm:inline">{series.granularity}</span>
         {/if}
-        <div class="flex rounded-full surface-subtle p-0.5 text-[10px] font-medium">
+        <div class="flex rounded-lg surface-subtle p-0.5 text-[10px] font-medium">
           <button
             type="button"
-            class="px-2 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {cashflowView === 'chart'
+            class="px-2.5 py-1 rounded-md transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {cashflowView === 'chart'
               ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (cashflowView = 'chart')}
@@ -536,7 +536,7 @@
           </button>
           <button
             type="button"
-            class="px-2 py-0.5 rounded-full transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {cashflowView === 'monthly'
+            class="px-2.5 py-1 rounded-md transition-[background-color,color] duration-[120ms] ease-[var(--ease-out)] {cashflowView === 'monthly'
               ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-xs'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => {
@@ -638,7 +638,7 @@
         {#each ecosystem as inst (inst.id)}
           <button
             type="button"
-            class="surface rounded-2xl p-4 text-left hover:border-[var(--border-strong)] transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.99] space-y-3"
+            class="surface rounded-xl p-4 text-left hover:border-[var(--border-strong)] transition-[border-color,transform] duration-[120ms] ease-[var(--ease-out)] active:scale-[0.99] space-y-3"
             onclick={() => {
               if (inst.accounts.length === 0 && inst.investmentsValue > 0) {
                 vaultStore.activeModule = 'investments';
@@ -652,7 +652,7 @@
                 <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${inst.color}`}></span>
                 <span class="text-sm font-semibold truncate">{inst.institution}</span>
               </div>
-              <span class="text-[10px] font-medium px-2 py-0.5 rounded-full surface-subtle text-[var(--text-muted)] shrink-0">
+              <span class="text-[10px] font-medium px-2 py-0.5 rounded-md surface-subtle text-[var(--text-muted)] shrink-0">
                 {#if inst.accounts.length > 0 && inst.investmentsValue > 0}
                   {inst.accounts.length} {inst.accounts.length === 1 ? 'acct' : 'accts'} + inv
                 {:else if inst.accounts.length > 0}
@@ -716,7 +716,7 @@
     </div>
 
     {#if breakdown.length === 0}
-      <div class="surface-subtle rounded-2xl p-8 text-center">
+      <div class="surface-subtle rounded-xl p-8 text-center">
         <p class="text-sm font-medium">No spending in {range.label.toLowerCase()}</p>
         <p class="text-xs text-[var(--text-muted)] mt-1">
           Import a statement or add an entry to see where your money goes.
@@ -730,7 +730,7 @@
         </button>
       </div>
     {:else}
-      <div class="surface rounded-2xl overflow-hidden">
+      <div class="surface rounded-xl overflow-hidden">
         <div class="px-4 pt-4 pb-3 hairline-b">
           <div class="h-2.5 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
             {#each breakdown as item}
@@ -742,9 +742,14 @@
           </div>
         </div>
 
+        <div class="px-4 py-2 hairline-b bg-[var(--bg-subtle)] flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <span>Category</span>
+          <span>Amount / Share</span>
+        </div>
+
         <div class="divide-y divide-[var(--border)]">
           {#each visibleBreakdownRows as row (row.item.bucket.id)}
-            <div class="px-4 py-3.5 hover:bg-[var(--bg-subtle)]/40 transition-colors">
+            <div class="px-4 py-3.5 hover:bg-[var(--bg-subtle)]/55 transition-colors">
               <div class="flex items-center justify-between text-sm gap-3">
                 <div class="flex items-center gap-1.5 min-w-0 flex-1">
                   {#if row.item.subcategories.length > 0}

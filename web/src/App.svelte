@@ -71,10 +71,10 @@
 {#if vaultStore.booting || (vaultStore.unlocked && !ShellComp)}
   <div class="min-h-dvh flex items-center justify-center">
     <div class="flex items-center gap-2.5 text-sm text-[var(--text-muted)]">
-      <div class="w-6 h-6 rounded-lg bg-[var(--text)] text-[var(--bg)] flex items-center justify-center font-bold text-xs animate-pulse">
+      <div class="w-7 h-7 rounded-lg bg-[var(--bg-rail)] border border-[var(--rail-accent)]/50 text-[var(--rail-accent)] flex items-center justify-center font-editorial font-medium text-sm animate-pulse">
         H
       </div>
-      <span>Loading Hisaably...</span>
+      <span class="font-editorial text-base text-[var(--text)]">Loading Hisaably...</span>
     </div>
   </div>
 {:else if !vaultStore.unlocked}

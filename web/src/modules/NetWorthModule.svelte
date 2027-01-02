@@ -319,14 +319,14 @@
   }
 </script>
 
-<div class="space-y-8">
-  <section class="surface rounded-2xl p-5 sm:p-6">
+<div class="space-y-6">
+  <section class="surface rounded-xl p-5 sm:p-6">
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div>
         <div class="text-xs font-medium text-[var(--text-muted)]">
           {hovered ? hovered.label : 'Total Net Worth'}
         </div>
-        <h1 class="text-4xl sm:text-[44px] font-semibold hero-num mt-1">
+        <h1 class="text-4xl sm:text-[46px] hero-num mt-1 leading-none">
           {formatMoney(hovered ? hovered.value : summary.netWorth, currency)}
         </h1>
         <div class="mt-1.5 flex flex-wrap items-center gap-x-3 text-xs text-[var(--text-muted)] tabular">
@@ -444,7 +444,7 @@
   </section>
 
   {#if showForm}
-    <form onsubmit={saveAccount} class="surface rounded-2xl p-4 grid grid-cols-2 sm:grid-cols-6 gap-3">
+    <form onsubmit={saveAccount} class="surface rounded-xl p-4 grid grid-cols-2 sm:grid-cols-6 gap-3">
       <input
         type="text"
         class="input-clean text-xs col-span-2"
@@ -574,7 +574,7 @@
 
       <div class="space-y-4">
         {#each ecosystemViews as group (group.inst.id)}
-          <div class="surface rounded-2xl overflow-hidden">
+          <div class="surface rounded-xl overflow-hidden">
             <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)] flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center gap-2">
                 <span class="w-2.5 h-2.5 rounded-full shrink-0" style={`background:${group.inst.color}`}></span>
@@ -779,7 +779,7 @@
           {formatMoney(summary.assets, currency)}
         </span>
       </div>
-      <div class="surface rounded-2xl divide-y divide-[var(--border)]">
+      <div class="surface rounded-xl divide-y divide-[var(--border)]">
         <!-- Live synced investments line -->
         <button
           type="button"
@@ -909,11 +909,11 @@
         </span>
       </div>
       {#if liabilities.length === 0 && linkedLiabilities.length === 0}
-        <div class="surface-subtle rounded-2xl p-6 text-center text-xs text-[var(--text-muted)]">
+        <div class="surface-subtle rounded-xl p-6 text-center text-xs text-[var(--text-muted)]">
           No liabilities yet.
         </div>
       {:else}
-        <div class="surface rounded-2xl divide-y divide-[var(--border)]">
+        <div class="surface rounded-xl divide-y divide-[var(--border)]">
           {#each linkedLiabilities as acc (acc.id)}
             <div class="px-4 py-3 flex items-center justify-between gap-3">
               <div class="min-w-0">

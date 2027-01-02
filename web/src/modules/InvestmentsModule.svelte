@@ -1016,11 +1016,11 @@
   }
 </script>
 
-<div class="space-y-8">
+<div class="space-y-6">
   <!-- Always-visible Investments sub-tabs: Stocks & Market | Precious Metals -->
-  <div class="flex flex-wrap items-center justify-between gap-3 -mb-2">
+  <div class="flex flex-wrap items-center justify-between gap-3">
     <div
-      class="inline-flex h-9 items-center rounded-full bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-xs font-medium"
+      class="inline-flex h-9 items-center rounded-lg bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-xs font-medium"
       role="tablist"
       aria-label="Investments sections"
     >
@@ -1028,7 +1028,7 @@
         type="button"
         role="tab"
         aria-selected={vaultStore.investmentsSection === 'market'}
-        class="h-full px-3.5 rounded-full transition-colors duration-120 {vaultStore.investmentsSection === 'market'
+        class="h-full px-3.5 rounded-md transition-colors duration-120 {vaultStore.investmentsSection === 'market'
           ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
           : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
         onclick={() => switchInvestmentsSection('market')}
@@ -1039,14 +1039,14 @@
         type="button"
         role="tab"
         aria-selected={vaultStore.investmentsSection === 'metals'}
-        class="h-full px-3.5 rounded-full transition-colors duration-120 inline-flex items-center gap-1.5 {vaultStore.investmentsSection === 'metals'
+        class="h-full px-3.5 rounded-md transition-colors duration-120 inline-flex items-center gap-1.5 {vaultStore.investmentsSection === 'metals'
           ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
           : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
         onclick={() => switchInvestmentsSection('metals')}
       >
         <span>Precious Metals</span>
         {#if metalLotCount > 0}
-          <span class="text-[10px] tabular px-1.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-muted)]">
+          <span class="text-[10px] tabular px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-muted)]">
             {metalLotCount}
           </span>
         {/if}
@@ -1072,13 +1072,13 @@
         {/if}
         {#if hasMarketPositions}
           {#if marketRefreshing}
-            <span class="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+            <span class="inline-flex items-center gap-1.5 rounded-md bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
               <span class="w-1.5 h-1.5 rounded-full bg-[var(--accent)] animate-pulse"></span>
               Updating…
             </span>
           {:else if marketUpdatedLabel && vaultStore.marketRefreshState !== 'error'}
             <span
-              class="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium"
+              class="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium"
               style="color: color-mix(in srgb, var(--accent) 72%, var(--text))"
               title={`Public ticker quotes updated ${vaultStore.lastMarketRefreshAt} — share counts & balances stay 100% E2EE`}
             >
@@ -1087,7 +1087,7 @@
             </span>
           {:else if vaultStore.marketRefreshState === 'error'}
             <span
-              class="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--text-faint)]"
+              class="inline-flex items-center gap-1.5 rounded-md bg-[var(--bg-subtle)] px-2.5 py-0.5 text-[11px] text-[var(--text-faint)]"
               title={vaultStore.lastMarketError || 'Market quotes temporarily unreachable — using cached/local marks'}
             >
               <span class="w-1.5 h-1.5 rounded-full bg-[var(--text-faint)]"></span>
@@ -1114,7 +1114,7 @@
       </datalist>
 
       {#if !analysis}
-        <h1 class="text-4xl font-semibold hero-num mt-1.5">
+        <h1 class="text-4xl hero-num mt-1.5">
           {formatMoney(allHoldingsSummary.marketValue, currency)}
         </h1>
         <div class="mt-1.5 flex items-center gap-2 text-xs font-medium tabular">
@@ -1131,10 +1131,10 @@
 
     <div class="flex flex-wrap items-center gap-2">
       {#if hasActivities}
-        <div class="inline-flex h-8 items-center rounded-full bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-xs font-medium">
+        <div class="inline-flex h-8 items-center rounded-lg bg-[var(--bg-subtle)] border border-[var(--border)] p-0.5 text-xs font-medium">
           <button
             type="button"
-            class="h-full px-3 rounded-full transition-colors duration-120 {activeTab === 'dashboard'
+            class="h-full px-3 rounded-md transition-colors duration-120 {activeTab === 'dashboard'
               ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (activeTab = 'dashboard')}
@@ -1143,7 +1143,7 @@
           </button>
           <button
             type="button"
-            class="h-full px-3 rounded-full transition-colors duration-120 {activeTab === 'activity'
+            class="h-full px-3 rounded-md transition-colors duration-120 {activeTab === 'activity'
               ? 'bg-[var(--bg-elevated)] text-[var(--text)] shadow-[var(--shadow-surface)]'
               : 'text-[var(--text-muted)] hover:text-[var(--text)]'}"
             onclick={() => (activeTab = 'activity')}
@@ -1156,7 +1156,7 @@
       {#if hasMarketPositions}
         <button
           type="button"
-          class="btn-ghost h-8 px-3 border border-[var(--border)] bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-60"
+          class="btn-ghost h-8 px-3 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5 disabled:opacity-60"
           onclick={refreshPricesNow}
           disabled={marketRefreshing}
           title={vaultStore.marketRefreshState === 'error'
@@ -1170,7 +1170,7 @@
 
       <button
         type="button"
-        class="btn-ghost h-8 px-3.5 border border-[var(--border)] bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5"
+        class="btn-ghost h-8 px-3.5 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] text-xs font-medium inline-flex items-center gap-1.5"
         onclick={() => (vaultStore.activeModule = 'ingest')}
       >
         <FileUp class="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -1190,11 +1190,11 @@
 
   <!-- Optional Broker Filter Bar (when multiple brokerage CSVs exist) -->
   {#if activityBrokers.length > 1}
-    <div class="flex flex-wrap items-center gap-1.5 text-xs -mt-4">
+    <div class="flex flex-wrap items-center gap-1.5 text-xs -mt-2">
       <button
         type="button"
-        class="px-3 py-1 rounded-full font-medium transition-colors duration-120 {brokerFilter === 'all'
-          ? 'bg-[var(--text)] text-[var(--bg)]'
+        class="px-3 py-1 rounded-lg font-medium transition-colors duration-120 {brokerFilter === 'all'
+          ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]'
           : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text)]'}"
         onclick={() => (brokerFilter = 'all')}
       >
@@ -1203,8 +1203,8 @@
       {#each activityBrokers as b (b)}
         <button
           type="button"
-          class="px-3 py-1 rounded-full font-medium transition-colors duration-120 {brokerFilter === b
-            ? 'bg-[var(--text)] text-[var(--bg)]'
+          class="px-3 py-1 rounded-lg font-medium transition-colors duration-120 {brokerFilter === b
+            ? 'bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]'
             : 'bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text)]'}"
           onclick={() => (brokerFilter = b)}
         >
@@ -1216,7 +1216,7 @@
 
   <!-- Manual Add Form (Log Trade | Holding Snapshot) -->
   {#if showForm}
-    <div class="surface rounded-2xl p-4 space-y-3.5">
+    <div class="surface rounded-xl p-4 space-y-3.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="inline-flex rounded-full surface-subtle p-0.5 text-xs font-semibold">
           <button
@@ -1450,10 +1450,10 @@
   <!-- ====================================================================== -->
   {#if analysis && activeTab === 'dashboard'}
     <!-- Hero Value + 6 KPI Tiles -->
-    <section class="surface rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-[minmax(285px,1fr)_2fr]">
+    <section class="surface rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-[minmax(285px,1fr)_2fr]">
       <div class="p-6 flex flex-col gap-3.5 border-b lg:border-b-0 lg:border-r border-[var(--border)]">
         <div class="text-xs font-medium text-[var(--text-muted)]">Total portfolio value</div>
-        <div class="text-4xl sm:text-[46px] font-semibold hero-num leading-none tracking-[-0.035em]">
+        <div class="text-4xl sm:text-[46px] hero-num leading-none">
           {formatMoney(analysis.summary.value, currency)}
         </div>
         <div class="space-y-1.5 text-xs tabular pt-0.5">
@@ -1594,7 +1594,7 @@
       </div>
 
       <!-- Portfolio Value Chart -->
-      <section class="surface rounded-2xl p-5 space-y-3">
+      <section class="surface rounded-xl p-5 space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 class="text-sm font-semibold tracking-tight">Portfolio value</h3>
@@ -1652,7 +1652,7 @@
 
       <!-- Return vs Benchmark & Drawdown -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section class="surface rounded-2xl p-5 space-y-3">
+        <section class="surface rounded-xl p-5 space-y-3">
           <div class="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 class="text-sm font-semibold tracking-tight">
@@ -1686,7 +1686,7 @@
           />
         </section>
 
-        <section class="surface rounded-2xl p-5 space-y-3">
+        <section class="surface rounded-xl p-5 space-y-3">
           <div class="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 class="text-sm font-semibold tracking-tight">Drawdown</h3>
@@ -1733,7 +1733,7 @@
         </h2>
 
       <div class="grid grid-cols-1 lg:grid-cols-[2fr_3fr] gap-4">
-        <section class="surface rounded-2xl p-5 space-y-3">
+        <section class="surface rounded-xl p-5 space-y-3">
           <div>
             <h3 class="text-sm font-semibold tracking-tight">Allocation</h3>
             <p class="text-xs text-[var(--text-muted)] mt-0.5">
@@ -1749,7 +1749,7 @@
           />
         </section>
 
-        <section class="surface rounded-2xl p-5 space-y-3">
+        <section class="surface rounded-xl p-5 space-y-3">
           <h3 class="text-sm font-semibold tracking-tight">Value by holding</h3>
           <StackedHoldingsChart
             dates={rangeSlice.dates}
@@ -1761,7 +1761,7 @@
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section class="surface rounded-2xl p-5 space-y-3">
+        <section class="surface rounded-xl p-5 space-y-3">
           <div>
             <h3 class="text-sm font-semibold tracking-tight">Gain / loss by holding</h3>
             <p class="text-xs text-[var(--text-muted)] mt-0.5">Total P&amp;L incl. dividends</p>
@@ -1769,14 +1769,14 @@
           <HoldingPlChart holdings={analysis.holdings} {currency} />
         </section>
 
-        <section class="surface rounded-2xl p-5">
+        <section class="surface rounded-xl p-5">
           <MonthlyFlowsChart monthly={analysis.monthly} {currency} height={240} />
         </section>
       </div>
 
       <!-- Monthly Returns Heatmap -->
       {#if analysis.monthly.some((m) => m.ret !== null)}
-        <section class="surface rounded-2xl p-5 space-y-2">
+        <section class="surface rounded-xl p-5 space-y-2">
           <h3 class="text-sm font-semibold tracking-tight">Monthly returns</h3>
           <MonthlyReturnsHeatmap
             monthly={analysis.monthly}
@@ -1813,7 +1813,7 @@
 
       <!-- RISK & RETURN + INCOME & COSTS -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section class="surface rounded-2xl overflow-hidden">
+        <section class="surface rounded-xl overflow-hidden">
           <div class="px-3.5 sm:px-5 py-4 hairline-b">
             <h3 class="text-sm font-semibold tracking-tight">Risk &amp; return</h3>
             <p class="text-xs text-[var(--text-muted)] mt-0.5">
@@ -1900,7 +1900,7 @@
           {/if}
         </section>
 
-        <section class="surface rounded-2xl overflow-hidden">
+        <section class="surface rounded-xl overflow-hidden">
           <div class="px-3.5 sm:px-5 py-4 hairline-b">
             <h3 class="text-sm font-semibold tracking-tight">Income &amp; costs</h3>
           </div>
@@ -1978,7 +1978,7 @@
   <!-- IMPORTED BROKERAGE ACTIVITY LOG TAB                                    -->
   <!-- ====================================================================== -->
   {#if hasActivities && activeTab === 'activity'}
-    <section class="surface rounded-2xl overflow-hidden">
+    <section class="surface rounded-xl overflow-hidden">
       <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)]/50 flex flex-wrap items-center justify-between gap-2.5">
         <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
           <div class="relative flex-1 max-w-xs">
@@ -2412,7 +2412,7 @@
           </span>
         </div>
       {:else if standaloneSummary.allocation.length > 0}
-        <div class="surface rounded-2xl p-4 space-y-3">
+        <div class="surface rounded-xl p-4 space-y-3">
           <div class="h-2 w-full rounded-full overflow-hidden flex gap-0.5 bg-[var(--bg-subtle)]">
             {#each standaloneSummary.allocation as seg}
               <div
@@ -2433,7 +2433,7 @@
         </div>
       {/if}
 
-      <div class="surface rounded-2xl divide-y divide-[var(--border)]">
+      <div class="surface rounded-xl divide-y divide-[var(--border)]">
         {#each standaloneHoldingRows as { h, pnl, pnlPct } (h.id)}
           <div class="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-subtle)]/45 transition-colors duration-120">
             <div class="min-w-0">
@@ -2475,7 +2475,7 @@
       </div>
     </section>
   {:else if !hasActivities}
-    <div class="surface-subtle rounded-2xl p-10 text-center">
+    <div class="surface-subtle rounded-xl p-10 text-center">
       <p class="text-sm font-medium">No holdings yet</p>
       <p class="text-xs text-[var(--text-muted)] mt-1 max-w-md mx-auto">
         Import a brokerage CSV (Robinhood), a portfolio screenshot/PDF/CSV, an investment statement (MF CAS, Zerodha, Fidelity, Schwab, Vanguard), or log buys manually with + Add.
@@ -2494,7 +2494,7 @@
   <!-- DETECTED BROKERAGE CONTRIBUTIONS (YTD) FROM BANK STATEMENTS            -->
   <!-- ====================================================================== -->
   {#if brokerageContributions.count > 0}
-    <section class="surface rounded-2xl overflow-hidden">
+    <section class="surface rounded-xl overflow-hidden">
       <div class="px-4 py-3 hairline-b bg-[var(--bg-subtle)]/60 flex items-center justify-between gap-3">
         <div class="text-xs font-semibold tracking-tight">
           Brokerage Contributions ({ytdRange.label})
